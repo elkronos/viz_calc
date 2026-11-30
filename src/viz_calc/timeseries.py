@@ -121,7 +121,9 @@ def _dates(s: pd.Series, name: str, keep_tz: bool = False, dayfirst: bool = Fals
     def attempt(values, **kwargs):
         try:
             with warnings.catch_warnings():
-                warnings.simplefilter("ignore", FutureWarning)  # pandas 2.x warns about mixed offsets
+                # pandas 2.x warns about mixed UTC offsets, which the utc=True attempt below handles
+                warnings.filterwarnings("ignore", "In a future version of pandas, parsing datetimes with mixed time "
+                                        "zones", FutureWarning)
                 out = pd.to_datetime(values, **kwargs)
         except (ValueError, TypeError, OverflowError):
             return None
@@ -676,7 +678,7 @@ def _has_year(label: str) -> bool | None:
     """Whether the text *label* reads as a date that names its year (``None``: not a date at all)."""
     try:
         with warnings.catch_warnings():
-            warnings.simplefilter("ignore")  # e.g. dateutil's UnknownTimezoneWarning
+            warnings.simplefilter("ignore", dateparser.UnknownTimezoneWarning)
             # A date without a year ("1/2", "9am", "March") takes it from the default.
             years = {dateparser.parse(label, default=datetime.datetime(y, 1, 1)).year for y in (2000, 2004)}
     except (ValueError, OverflowError, TypeError):
@@ -833,7 +835,8 @@ def animated_bubble(
     if color is not None and data[color].isna().any():  # rows without a colour category are drawn grey, not dropped
         cats, cols = cats + [None], cols + [NEUTRAL]
     smax = float(data[size].max()) or 1.0
-    fig, ax = plt.subplots(figsize=(9, 6))
+    # layout="none": tight_layout below lays it out, and it warns if rcParams gave the figure constrained layout
+    fig, ax = plt.subplots(figsize=(9, 6), layout="none")
     # Missing values are skipped (pandas min/max ignore NaN) so the fixed limits stay finite.
     pad_x = 0.08 * ((data[x].max() - data[x].min()) or 1)
     pad_y = 0.08 * ((data[y].max() - data[y].min()) or 1)

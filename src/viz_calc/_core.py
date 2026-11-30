@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import functools
+import inspect
 import math
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
@@ -21,6 +23,7 @@ from matplotlib.axis import Axis
 from matplotlib.category import StrCategoryFormatter
 from matplotlib.colors import Colormap, is_color_like, to_hex, to_rgb, to_rgba
 from matplotlib.figure import FigureBase
+from matplotlib.projections.polar import PolarAxes
 from matplotlib.text import Text
 from matplotlib.ticker import FixedFormatter, FuncFormatter, ScalarFormatter
 from matplotlib.transforms import Bbox
@@ -55,14 +58,23 @@ class VizResult:
     Attributes
     ----------
     figure
-        The Matplotlib ``Figure`` (or a Plotly ``Figure`` for the interactive
-        functions).
+        The Matplotlib ``Figure``; a list of them for the multi-page results
+        of ``profile_bars``, ``profile_boxes`` and ``profile_scatters``; or a
+        Plotly ``Figure`` for ``sankey`` and ``network_map(interactive=True)``.
+        A chart drawn into an *ax* of a subfigure holds the whole figure.
     axes
-        The main ``Axes`` or an array of them. ``None`` for Plotly output.
+        The ``Axes`` of a single-panel chart. Charts made of panels hold a
+        NumPy array of them, also when there is only one panel: a 1-D array
+        for ``estimation_plot``, ``upset``, ``bullet`` and
+        ``calendar_heatmap``, a 2-D grid for ``histogram``, ``percent_grid``,
+        ``donut_grid`` and ``compare_correlations``. ``None`` for Plotly
+        output and for multi-page results.
     table
         A tidy ``DataFrame`` holding the values that were drawn.
     info
-        Extra scalar results (test statistics, parameters used, notes).
+        Extra results: tables (``DataFrame`` and ``Series``), test
+        statistics, the settings used, and objects such as the graph of
+        ``network_map`` or the animation of ``animated_bubble``.
 
     A result can be pickled, figure included (for a cache or a process
     pool), with two exceptions: ``animated_bubble``'s ``info["animation"]``,
@@ -75,20 +87,36 @@ class VizResult:
     table: pd.DataFrame = field(default_factory=pd.DataFrame)
     info: dict[str, Any] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        # A SubFigure cannot be saved or shown by itself, so a chart drawn into one of its Axes keeps the whole figure.
+        if isinstance(self.figure, FigureBase):
+            self.figure = self.figure.figure
+
     def save(self, path: str, **kwargs: Any) -> str | list[str]:
         """Save the figure to *path* (PNG/SVG/PDF for Matplotlib, HTML for Plotly).
 
         Multi-page results (a list of figures) are saved as ``name_1.png``,
-        ``name_2.png``, … and the list of paths is returned. A path without an
-        extension gets Matplotlib's default format (``.html`` for Plotly), and
-        the returned path includes it. File-like objects are passed through;
-        a multi-page result can be written to one only as a multi-page PDF
+        ``name_2.png``, … and the list of paths is returned. Files of the same
+        names are overwritten, and pages left over from an earlier save with
+        more pages (``name_5.png`` after a 4-page save) stay on disk. A path
+        without an extension gets Matplotlib's default format (``.html`` for
+        Plotly), and the returned path includes it. A path must name a file:
+        an empty path, an existing directory or a path ending in a separator
+        raises ``ValueError``. File-like objects are passed through; a
+        multi-page result can be written to one only as a multi-page PDF
         (``format="pdf"``).
         """
         import os
         from pathlib import Path
 
         is_path = isinstance(path, (str, os.PathLike))
+        if is_path:  # Path("") and Path("pages/") lose what made them unusable, so check the text
+            text = os.fsdecode(os.fspath(path))
+            if not text:
+                raise ValueError("path is empty; give a file name such as 'chart.png'")
+            if text.endswith(("/", os.sep)) or os.path.isdir(text):
+                raise ValueError(f"path {text!r} is a directory, not a file; give a file in it, such as "
+                                 f"{os.path.join(text, 'chart.png')!r}")
         if isinstance(self.figure, list):
             if not is_path:
                 return self._save_pages_pdf(path, **kwargs)
@@ -487,6 +515,155 @@ def _figures(result: Any) -> list[Any]:
     return [f for f in (figure if isinstance(figure, list) else [figure]) if isinstance(f, FigureBase)]
 
 
+#: The figures pyplot has made for the plotting call running in this thread, or ``None`` outside a call.
+_made: contextvars.ContextVar[list[Any] | None] = contextvars.ContextVar("viz_calc_made", default=None)
+
+#: ``rcParams["figure.hooks"]`` entry for :func:`_note_figure`, active while a plotting call runs.
+_NOTE_FIGURE = f"{__name__}:_note_figure"
+
+
+def _note_figure(figure: Any) -> None:
+    """Note *figure*, which ``plt.figure`` has just made, as made by the plotting call running in this thread."""
+    made = _made.get()
+    if made is not None:
+        made.append(figure)
+
+
+def _style(text: Text) -> tuple[Text, str, Any, bool]:
+    """A copy of *text*'s look (font, colour, alignment, rotation), its text, position and ``parse_math``."""
+    look = Text()
+    look.update_from(text)
+    return look, text.get_text(), text.get_position(), text.get_parse_math()
+
+
+def _set_style(text: Text, style: tuple[Text, str, Any, bool], own_transform: bool = False) -> None:
+    look, value, position, parse = style
+    transform = text.get_transform()
+    text.update_from(look)
+    if own_transform:  # a new tick's label, placed by that tick
+        text.set_transform(transform)
+    text.set_text(value)
+    text.set_position(position)
+    text.set_parse_math(parse)
+
+
+def _tick_labels(axis: Axis) -> list[Text]:
+    """The labels of the first major and minor tick, which Matplotlib copies to the ticks it adds."""
+    return [label for tick in (axis.majorTicks[0], axis.minorTicks[0]) for label in (tick.label1, tick.label2)]
+
+
+def _tick_params(axis: Axis) -> tuple[Any, ...]:
+    """What tick settings and tick label styling a chart may change on *axis*, in a form that compares."""
+    looks = [(t.get_rotation(), t.get_ha(), t.get_va(), t.get_fontsize(), to_rgba(t.get_color()), t.get_fontweight(),
+              t.get_visible(), t.get_parse_math()) for t in _tick_labels(axis)]
+    return axis.get_tick_params(which="major"), axis.get_tick_params(which="minor"), looks
+
+
+def _set_ticks(axis: Axis, params: tuple[Any, ...], labels: list[Any]) -> None:
+    """Make *axis*'s ticks afresh from *params*, their labels styled as *labels* (from :func:`_style`)."""
+    major, minor, _ = params
+    axis.set_tick_params(which="major", reset=True, **major)
+    axis.set_tick_params(which="minor", reset=True, **minor)
+    for label, style in zip(_tick_labels(axis), labels):
+        _set_style(label, style, own_transform=True)
+
+
+def _limits(ax: Axes) -> tuple[Any, Any, bool, bool]:
+    return ax.get_xlim(), ax.get_ylim(), ax.get_autoscalex_on(), ax.get_autoscaley_on()
+
+
+def _set_limits(ax: Axes, limits: tuple[Any, Any, bool, bool]) -> None:
+    xlim, ylim, x_auto, y_auto = limits
+    ax.set_autoscale_on(False)
+    ax.get_xlim()  # with autoscaling off, this drops the call's pending request to autoscale
+    ax.set_xlim(xlim)
+    ax.set_ylim(ylim)
+    ax.set_autoscalex_on(x_auto)
+    ax.set_autoscaley_on(y_auto)
+
+
+def _settings(ax: Axes) -> list[tuple[Callable[[], Any], Callable[[Any], Any]]]:
+    """``(get, set)`` pairs for what a chart may change on *ax*, in the order they are set back."""
+    def attribute(owner: Any, name: str) -> tuple[Callable[[], Any], Callable[[Any], Any]]:
+        return functools.partial(getattr, owner, name), functools.partial(setattr, owner, name)
+
+    pairs = [(ax.get_xscale, ax.set_xscale), (ax.get_yscale, ax.set_yscale)]
+    for axis in (ax.xaxis, ax.yaxis):
+        pairs += [(axis.get_major_locator, axis.set_major_locator), (axis.get_minor_locator, axis.set_minor_locator),
+                  (axis.get_major_formatter, axis.set_major_formatter),
+                  (axis.get_minor_formatter, axis.set_minor_formatter),
+                  *(attribute(axis, f"isDefault_{kind}") for kind in ("majloc", "minloc", "majfmt", "minfmt"))]
+    pairs += [
+        (lambda: ax.dataLim.get_points().copy(), ax.dataLim.set_points),
+        attribute(ax, "ignore_existing_data_limits"),
+        (ax.margins, lambda margins: ax.margins(*margins)),
+        (functools.partial(_limits, ax), functools.partial(_set_limits, ax)),
+        (ax.get_aspect, ax.set_aspect), (ax.get_adjustable, ax.set_adjustable),
+        (ax.get_subplotspec, lambda spec: spec is not None and ax.set_subplotspec(spec)),
+        (lambda: ax.get_position(original=True).bounds, ax.set_position), (ax.get_in_layout, ax.set_in_layout),
+        (ax.get_axisbelow, ax.set_axisbelow), (ax.get_facecolor, ax.set_facecolor),
+        (ax.get_frame_on, ax.set_frame_on), (ax.get_visible, ax.set_visible),
+        (lambda: ax.axison, lambda on: ax.set_axis_on() if on else ax.set_axis_off()),
+        *((spine.get_visible, spine.set_visible) for spine in ax.spines.values()),
+        attribute(ax, "legend_"),
+        (lambda: list(ax.containers), lambda containers: ax.containers.__setitem__(slice(None), containers)),
+    ]
+    if isinstance(ax, PolarAxes):
+        pairs += [(ax.get_theta_offset, ax.set_theta_offset), (ax.get_theta_direction, ax.set_theta_direction)]
+    return pairs
+
+
+def _differs(now: Any, before: Any) -> bool:
+    try:
+        return bool(now != before)
+    except ValueError:  # NumPy arrays
+        return True
+
+
+def _subfigures(figure: Any) -> Iterator[Any]:
+    """*figure* and the subfigures in it, at any depth."""
+    yield figure
+    for sub in figure.subfigs:
+        yield from _subfigures(sub)
+
+
+class _Drawing:
+    """The caller's Axes before a plotting call, so that a failed call can take back what it drew there."""
+
+    def __init__(self, axes: Iterable[Axes]) -> None:
+        self.axes = list(dict.fromkeys(axes))
+        figures = dict.fromkeys(ax.figure.figure for ax in self.axes)
+        parents = [*(sub for figure in figures for sub in _subfigures(figure)), *self.axes]
+        self.children = {parent: set(parent.get_children()) for parent in parents}
+        self.settings = [(get, set_, get()) for ax in self.axes for get, set_ in _settings(ax)]
+        self.ticks = {axis: (_tick_params(axis), [_style(label) for label in _tick_labels(axis)])
+                      for ax in self.axes for axis in (ax.xaxis, ax.yaxis)}
+        self.texts = {text: _style(text) for ax in self.axes
+                      for text in (*(c for c in ax.get_children() if isinstance(c, Text)), ax.xaxis.label,
+                                   ax.yaxis.label)}
+
+    def undo(self) -> None:
+        """Remove the artists, Axes and colour bars the call added, and set the caller's Axes back as they were."""
+        for ax in self.axes:  # a colour bar first: removing it also gives its Axes back the room it took
+            for artist in ax.get_children():
+                bar = getattr(artist, "colorbar", None)
+                if bar is not None and artist not in self.children[ax]:
+                    bar.remove()
+        for parent, before in self.children.items():
+            for artist in parent.get_children():
+                if artist not in before:
+                    with contextlib.suppress(NotImplementedError, ValueError):  # an artist that cannot be removed
+                        artist.remove()
+        for get, set_, value in self.settings:
+            if _differs(get(), value):
+                set_(value)
+        for axis, (params, labels) in self.ticks.items():
+            if _tick_params(axis) != params:  # new ticks only when needed: they can move a polar label a little
+                _set_ticks(axis, params, labels)
+        for text, style in self.texts.items():
+            _set_style(text, style)
+
+
 def cleanup_on_error(func: Callable[P, R]) -> Callable[P, R]:
     """Decorator for the plotting functions: their text is drawn as written, and a failed call closes its figures.
 
@@ -498,30 +675,79 @@ def cleanup_on_error(func: Callable[P, R]) -> Callable[P, R]:
     ``text.parse_math`` is off only while the call runs.
 
     A failed call would otherwise leave a half-drawn figure registered with
-    pyplot, which Jupyter or ``plt.show()`` would then display. Figures that
-    existed before the call (such as the one holding a caller's *ax*) are
-    left open.
+    pyplot, which Jupyter or ``plt.show()`` would then display. Only the
+    figures the call made are closed: those that existed before it (such as
+    the one holding a caller's *ax*) and those other threads make while it
+    runs are left open. What a failed call drew on a caller's *ax* is taken
+    off again: the artists, legends, colour bars and Axes it added are
+    removed, and the titles, axis labels, limits, scales, ticks, spines and
+    legend of *ax* are set back as they were.
+
+    An *ax* argument that is not one Matplotlib Axes (a figure, or the whole
+    array from ``plt.subplots``) raises ``TypeError`` before the call starts.
     """
+    names = list(inspect.signature(func).parameters)
+    ax_at = names.index("ax") if "ax" in names else None
+
     @functools.wraps(func)
     def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
-        before = set(plt.get_fignums())
-        text = _Text(a for a in (*args, *kwargs.values()) if isinstance(a, Axes))
+        if ax_at is not None:  # before anything is validated or drawn
+            ax = kwargs["ax"] if "ax" in kwargs else args[ax_at] if len(args) > ax_at else None
+            _check_ax_type(func.__name__, ax)
+        axes = [a for a in (*args, *kwargs.values()) if isinstance(a, Axes)]
+        text = _Text(axes)
         try:
-            with plt.rc_context(_NO_MATH):
+            drawing: _Drawing | None = _Drawing(axes)
+        except Exception:  # an Axes without the usual getters (a 3D one has no get_frame_on) is not taken back
+            drawing = None
+        hooks = plt.rcParams["figure.hooks"]
+        rc = {**_NO_MATH, "figure.hooks": hooks if _NOTE_FIGURE in hooks else [*hooks, _NOTE_FIGURE]}
+        outer, made = _made.get(), []
+        token = _made.set(made)
+        try:
+            with plt.rc_context(rc):
                 result = func(*args, **kwargs)
         except BaseException:
-            for num in set(plt.get_fignums()) - before:
-                plt.close(num)
+            for figure in made:
+                plt.close(figure)
+            if drawing is not None:
+                with contextlib.suppress(Exception):  # the call's own error is the one to report
+                    drawing.undo()
             raise
-        text.settle(_figures(result))
+        finally:
+            _made.reset(token)
+        if outer is not None:  # a plotting call made by another one: its figures are the outer call's too
+            outer.extend(made)
+        # The result holds the whole figure of a caller's Axes; outside its (sub)figure the call drew nothing.
+        callers = {a.figure.figure for a in axes}
+        text.settle([f for f in _figures(result) if f not in callers])
         return result
 
     return wrapper
 
 
+def _check_ax_type(name: str, ax: Any) -> None:
+    """Raise unless *ax* is ``None`` or one Matplotlib Axes (not a figure, or an array or list of Axes)."""
+    if ax is not None and not isinstance(ax, Axes):
+        raise TypeError(f"{name} needs ax to be one Matplotlib Axes, got {type(ax).__name__}; pass a single Axes, "
+                        "e.g. ax from fig, ax = plt.subplots() or axes[0] from a grid of them")
+
+
+def check_cartesian(ax: Axes | None) -> None:
+    """Raise unless *ax* is ``None`` or an ordinary Cartesian Axes (Matplotlib's ``"rectilinear"`` projection).
+
+    A chart drawn on a polar, map or 3D Axes would put its bars and points in
+    the wrong coordinates, or fail after drawing part of itself.
+    """
+    if ax is not None and ax.name != "rectilinear":
+        raise ValueError(f"this chart needs an ordinary (Cartesian) Axes, got a {ax.name!r} one; only radar and "
+                         "circular_bar draw on a polar Axes")
+
+
 def get_ax(ax: Axes | None = None, figsize: tuple[float, float] = (8, 5), **subplot_kw: Any) -> tuple[Any, Axes]:
-    """Return ``(figure, axes)``, creating a new figure only if *ax* is ``None``."""
+    """Return ``(figure, axes)``, creating a new figure only if *ax* is ``None``; a given *ax* must be Cartesian."""
     if ax is not None:
+        check_cartesian(ax)
         return ax.figure, ax
     fig, ax = plt.subplots(figsize=figsize, subplot_kw=subplot_kw or None)
     return fig, ax
@@ -916,7 +1142,8 @@ class AbbrevFormatter(ScalarFormatter):
         ticks = ticks[np.isfinite(ticks)]
         if ticks.size == 0 or np.max(np.abs(ticks)) < 1e4:
             return None
-        scale = self.axis.get_scale() if self.axis is not None else "linear"
+        get_scale = getattr(self.axis, "get_scale", None)  # the stand-in axis of create_dummy_axis has none
+        scale = get_scale() if get_scale is not None else "linear"
         steps = np.diff(np.sort(ticks))
         noise = 16 * np.spacing(np.max(np.abs(ticks)))  # float spacing at this magnitude
         if scale != "linear" or (steps.size and not np.allclose(steps, steps[0], rtol=1e-6, atol=noise)):
