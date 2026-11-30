@@ -207,6 +207,14 @@ def test_waterfall_rejects_a_total_named_like_a_step(kwargs):
         vc.waterfall(d, label="k", value="v", **kwargs)
 
 
+def test_waterfall_checks_start_and_total_against_the_bars_drawn():
+    d = pd.DataFrame({"k": ["a", "b"], "v": [1.0, 2.0]})
+    with pytest.raises(ValueError, match="start_label and total_label are both 'Total'"):
+        vc.waterfall(d, label="k", value="v", start_label="Total")
+    res = vc.waterfall(d, label="k", value="v", values_are="levels", start_label="Start", total_label="a")
+    assert _ticks(res.axes) == ["Start", "b", "a"]  # the first step's label is not drawn
+
+
 @pytest.mark.parametrize("labels", [["x", "x"], [None, "y"], [1, "1"]])
 def test_timeseries_fill_rejects_labels_that_do_not_tell_the_series_apart(labels):
     with pytest.raises(ValueError, match="two different names"):

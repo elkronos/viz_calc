@@ -633,7 +633,9 @@ def waterfall(
         this label. With ``values_are="levels"`` it defaults to the first
         row's label.
     total_label
-        Label for a final total bar; ``None`` omits it.
+        Label for a final total bar; ``None`` omits it. A *start_label* or
+        *total_label* that reads like a step drawn, or like the other total,
+        raises an error.
     colors
         A tuple of three colours: ``(increase, decrease, total)``.
     """
@@ -650,9 +652,14 @@ def waterfall(
     # The text drawn for each step; a missing label stays missing in the table and reads "(missing)" on the chart.
     labels = [np.nan if pd.api.types.is_scalar(v) and pd.isna(v) else level_label(v) for v in _scalars(data[label])]
     vals = data[value].to_numpy(dtype=float)
-    for name, given, steps in (("start_label", start_label, labels[1:]), ("total_label", total_label, labels)):
+    if start_label is not None and total_label is not None and str(start_label) == str(total_label):
+        raise ValueError(f"start_label and total_label are both {_plain(total_label)!r}; give the two totals "
+                         "different names")
+    drawn = labels if start_label is None else labels[1:]  # a given start_label takes the first step's place
+    for name, given, steps in (("start_label", start_label, labels[1:]), ("total_label", total_label, drawn)):
         if given is not None and str(given) in steps:  # the two bars could not be told apart
-            raise ValueError(f"{name}={given!r} is also the label of a step; choose another {name} or rename the step")
+            raise ValueError(f"{name}={_plain(given)!r} is also the label of a step; choose another {name} or rename "
+                             "the step")
     if values_are == "levels":
         changes = np.r_[vals[0], np.diff(vals)]
         if start_label is None:
