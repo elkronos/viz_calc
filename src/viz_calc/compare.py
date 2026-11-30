@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from decimal import Decimal
 from numbers import Real
 from typing import Any, Literal
 
@@ -494,7 +495,8 @@ def lollipop(
     if color is not None:  # None leaves the colour to Matplotlib
         check_color("color", color)
     if threshold is not None:
-        if isinstance(threshold, (bool, np.bool_)) or not isinstance(threshold, Real) or not np.isfinite(float(threshold)):
+        real = isinstance(threshold, (Real, Decimal)) and not isinstance(threshold, (bool, np.bool_))
+        if not real or not np.isfinite(float(threshold)):  # a Fraction or a Decimal is used as a float
             raise ValueError(f"threshold must be a finite number or None, got {threshold!r}")
         threshold = float(threshold)
     check_not_reserved(["value"], x=x)

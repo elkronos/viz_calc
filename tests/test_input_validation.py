@@ -770,6 +770,15 @@ def test_lollipop_threshold_must_be_a_finite_number(threshold):
         vc.lollipop(datasets.survey(), x="team", y="tenure_years", threshold=threshold)
 
 
+@pytest.mark.parametrize("threshold", [Decimal("4"), Fraction(4)], ids=["Decimal", "Fraction"])
+def test_lollipop_takes_an_exact_threshold_as_its_float(threshold):
+    def faded(t):
+        ax = vc.lollipop(datasets.survey(), x="team", y="tenure_years", threshold=t).axes
+        return [list(np.atleast_1d(c.get_alpha())) for c in ax.collections]
+
+    assert faded(threshold) == faded(4.0)
+
+
 @pytest.mark.parametrize("ref_line", [np.nan, np.inf, -np.inf])
 def test_histogram_ref_line_must_be_finite(ref_line):
     with pytest.raises(ValueError, match="ref_line must be 'mean', 'median', a number or None.*must be finite"):
