@@ -362,9 +362,12 @@ def quadrant_plot(
     ax.axvline(cx, color=foreground(ax), lw=0.8)
     ax.axhline(cy, color=foreground(ax), lw=0.8)
     if fit and np.ptp(xv) > 0:
-        slope, intercept = np.polyfit(xv, yv, 1)
+        # Fitted on values divided by powers of two (exact; see stats._unit_scale): the squares polyfit takes of
+        # values near 1e-200 underflow ("SVD did not converge") and those near 1e300 overflow (a flat line).
+        sx, sy = st._unit_scale(xv), st._unit_scale(yv)
+        slope, intercept = np.polyfit(xv / sx, yv / sy, 1)
         grid = np.linspace(xv.min(), xv.max(), 50)
-        ax.plot(grid, intercept + slope * grid, color=OKABE_ITO[5], lw=1.5)
+        ax.plot(grid, (intercept + slope * (grid / sx)) * sy, color=OKABE_ITO[5], lw=1.5)
     if label is not None:
         for xi, yi, t in zip(xv, yv, d[label]):
             ax.annotate(str(t), (xi, yi), xytext=(3, 3), textcoords="offset points", fontsize=7, color=NEUTRAL)

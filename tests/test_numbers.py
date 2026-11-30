@@ -199,6 +199,25 @@ def test_donut_grid_names_a_row_whose_values_overflow():
         vc.donut_grid(pd.DataFrame({"a": [1e308], "b": [1e308]}, index=["r"]))
 
 
+@pytest.mark.parametrize("factor", [1e-200, 1e300])
+def test_fitted_lines_do_not_depend_on_the_magnitude_of_the_data(factor):
+    # polyfit squares the values: near 1e-200 it failed with "SVD did not converge", near 1e300 it drew a flat line
+    d = datasets.measurements()[["length", "width"]]
+    big = d.assign(length=d["length"] * factor)
+
+    def lines(data):
+        quadrant = vc.quadrant_plot(data, x="length", y="width", standardize=False).axes
+        scatters = vc.profile_scatters(data, min_levels=2).figure[0].axes[0]
+        return [ax.lines[-1].get_ydata() for ax in (quadrant, scatters)]
+
+    expected = lines(d)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        got = lines(big)
+    for g, e in zip(got, expected):
+        assert g.tolist() == pytest.approx(e.tolist(), rel=1e-9)
+
+
 def test_quadrant_plot_of_values_near_the_float_limit_does_not_warn():
     meas = datasets.measurements()
     with warnings.catch_warnings():
