@@ -255,6 +255,17 @@ def test_lollipop_draws_a_nullable_group_with_no_values(stat):
     _render(res)
 
 
+@pytest.mark.parametrize("dtype", ["float64", "Float64"])
+@pytest.mark.parametrize("horizontal", [False, True])
+def test_lollipop_draws_a_group_with_no_values_without_warnings(dtype, horizontal):
+    d = pd.DataFrame({"g": list("aabbcc"), "y": pd.array([1.0, 2.0, None, None, 5.0, 6.0], dtype=dtype)})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # Matplotlib 3.7 warned "converting a masked element to nan" for the stem
+        res = vc.lollipop(d, x="g", y="y", horizontal=horizontal)
+        _render(res)
+    assert res.table["value"].isna().sum() == 1
+
+
 def test_lollipop_counts_of_a_nullable_column_are_int64():
     res = vc.lollipop(_trial_with_an_empty_arm(), x="arm", y="score", stat="count")
     assert res.table["value"].dtype == np.int64  # Int64 on pandas 3

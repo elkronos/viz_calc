@@ -517,6 +517,8 @@ def lollipop(
         pos = pos[::-1]  # first row at the top
     alphas = np.where(table["value"] < threshold, 0.3, 1.0) if threshold is not None else np.ones(len(table))
     for p, v, a, m in zip(pos, table["value"], alphas, missing):
+        if np.isnan(v):  # a group without values has no stem; Matplotlib 3.7 warns about a line to NaN
+            continue
         if horizontal:
             ax.hlines(p, 0, v, color=NEUTRAL if m else color, alpha=a, lw=1.5)
         else:
