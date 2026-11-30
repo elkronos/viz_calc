@@ -154,6 +154,15 @@ def test_float32_levels_read_with_their_own_digits():
     assert "r(0.2) \u2212 r(0.1)" in titles
 
 
+@pytest.mark.parametrize("dtype", [np.float32, "Float32"])
+def test_float32_steps_and_stages_read_with_their_own_digits(dtype):
+    d = pd.DataFrame({"k": pd.Series([0.1, None, 0.3], dtype=dtype), "v": [3.0, 2.0, 1.0]})
+    res = vc.waterfall(d, label="k", value="v")
+    assert _ticks(res.axes) == ["0.1", "(missing)", "0.3", "Total"]
+    assert res.table["label"].iloc[[0, 2]].tolist() == ["0.1", "0.3"] and pd.isna(res.table["label"].iloc[1])
+    assert _ticks(vc.funnel(d, stage="k", value="v").axes, "y") == ["0.1", "(missing)", "0.3"]
+
+
 # --- NumPy scalars in messages ----------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize(("draw", "text"), [

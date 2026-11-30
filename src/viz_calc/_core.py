@@ -563,7 +563,7 @@ def category_order(values: pd.Series, order: Sequence[Any] | None = None, comple
 
 
 def _scalars(values: pd.Series | pd.Index) -> list[Any]:
-    """*values* (none missing) as pandas or Python scalars; float32 and float16 values stay NumPy scalars.
+    """*values* as pandas or Python scalars; float32 and float16 values stay NumPy scalars (a missing one is NaN).
 
     ``tolist`` would turn a float32 0.1 into the Python float
     0.10000000149011612, which prints every digit of the widened value.
@@ -571,7 +571,7 @@ def _scalars(values: pd.Series | pd.Index) -> list[Any]:
     """
     dtype = getattr(values.dtype, "numpy_dtype", values.dtype)
     if isinstance(dtype, np.dtype) and dtype.kind == "f" and dtype.itemsize < 8:
-        return list(values.to_numpy(dtype=dtype))
+        return list(values.to_numpy(dtype=dtype, na_value=np.nan))
     return values.tolist()
 
 

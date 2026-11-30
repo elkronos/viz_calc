@@ -648,7 +648,7 @@ def waterfall(
         raise ValueError(f"{value!r} is missing for {missing}; a waterfall needs every step "
                          "(fill or drop those rows first)")
     # The text drawn for each step; a missing label stays missing in the table and reads "(missing)" on the chart.
-    labels = [np.nan if pd.api.types.is_scalar(v) and pd.isna(v) else level_label(v) for v in data[label]]
+    labels = [np.nan if pd.api.types.is_scalar(v) and pd.isna(v) else level_label(v) for v in _scalars(data[label])]
     vals = data[value].to_numpy(dtype=float)
     for name, given, steps in (("start_label", start_label, labels[1:]), ("total_label", total_label, labels)):
         if given is not None and str(given) in steps:  # the two bars could not be told apart
@@ -755,7 +755,7 @@ def funnel(
                     fontsize=9)
         if p != pos[0]:
             ax.text(vmax / 2 * 1.02, p + 0.5, f"↓ {pct(pp)} of previous", va="center", fontsize=8, color=NEUTRAL)
-    ax.set_yticks(pos, [level_label(v) for v in t[stage]])
+    ax.set_yticks(pos, [level_label(v) for v in _scalars(t[stage])])
     ax.set_xlim(-vmax / 2 * 1.05, vmax / 2 * 1.6)
     ax.set_xticks([])
     ax.spines[["top", "right", "bottom", "left"]].set_visible(False)
