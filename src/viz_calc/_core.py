@@ -162,7 +162,7 @@ def check_dataframe(data: Any, columns: Iterable[str | None] = ()) -> pd.DataFra
 
 
 def check_unique_labels(data: pd.DataFrame, columns: Iterable[Any], name: str = "data") -> None:
-    """Raise if a label in *columns* selects more than one column of *data* (called *name*); ``None`` is skipped."""
+    """Raise unless each label in *columns* selects one column of *data* (called *name*) as a Series; ``None`` is skipped."""
     for c in columns:
         if c is None or data.columns.is_unique and not isinstance(data.columns, pd.MultiIndex):
             continue
@@ -170,11 +170,16 @@ def check_unique_labels(data: pd.DataFrame, columns: Iterable[Any], name: str = 
         if isinstance(loc, (int, np.integer)):
             continue
         labels = list(data.columns[loc])
+        partial = isinstance(data.columns, pd.MultiIndex) and not (isinstance(c, tuple) and len(c) == data.columns.nlevels)
+        if len(labels) == 1 and not partial:  # pandas 2: a full tuple found once, in columns where others repeat
+            repeated = list(dict.fromkeys(data.columns[data.columns.duplicated()]))
+            raise ValueError(f"column {c!r} cannot be used while {name} repeats the column label(s) {repeated}: pandas "
+                             "then selects it as a frame; give each column its own label")
+        if len(labels) > 1 and len({str(lab) for lab in labels}) == 1:  # one label repeated, a full tuple too
+            raise ValueError(f"column {c!r} appears {len(labels)} times in {name}; give each column its own label")
         if isinstance(data.columns, pd.MultiIndex):
             raise ValueError(f"column {c!r} matches {len(labels)} columns in {name}, {labels}; "
                              "name one of them by its full label")
-        if len({str(lab) for lab in labels}) == 1:
-            raise ValueError(f"column {c!r} appears {len(labels)} times in {name}; give each column its own label")
         raise ValueError(f"column {c!r} matches {len(labels)} columns in {name}, {labels}: pandas treats these labels "
                          "as one (as it does 0 and False, and 1 and True), so they cannot be used as different "
                          "columns; rename one of them")

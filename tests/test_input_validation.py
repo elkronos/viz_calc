@@ -383,9 +383,24 @@ def test_a_role_label_with_a_zero_false_twin_raises_naming_both(trial):
     d.columns = pd.Index(["arm", 0, False], dtype=object)
     for y in (0, False):
         with pytest.raises(ValueError, match=r"column \w+ matches 2 columns in data, \[0, False\]: pandas treats"):
-            vc.estimation_plot(d, x="arm", y=y)  # read column False's values for y=0 before
+            vc.estimation_plot(d, x="arm", y=y)  # reported "must be numeric" for a numeric column
     assert vc.estimation_plot(d.iloc[:, :2], x="arm", y=0).table["mean"].tolist() == pytest.approx(
         trial.groupby("arm", observed=True)["score"].mean().tolist())
+
+
+def test_a_repeated_tuple_label_is_reported_as_repeated(trial):
+    d = _repeat(trial, "score")
+    d.columns = pd.MultiIndex.from_tuples([("m", c) for c in d.columns])
+    with pytest.raises(ValueError, match=r"column \('m', 'score'\) appears 2 times in data; give each column its own"):
+        vc.histogram(d, x=("m", "score"))
+    with pytest.raises(ValueError, match=r"column 'm' matches 6 columns in data, .*; name one of them by its full label"):
+        vc.histogram(d, x="m")
+    if isinstance(d.columns.get_loc(("m", "baseline")), int):  # pandas 3: a tuple named once selects its column
+        assert vc.histogram(d, x=("m", "baseline")).table["n"].tolist() == [120]
+    else:  # pandas 2 selects it as a one-column frame (or fails), which "must be numeric" reported
+        with pytest.raises(ValueError, match=r"column \('m', 'baseline'\) cannot be used while data repeats the "
+                                             r"column label\(s\) \[\('m', 'score'\)\]"):
+            vc.histogram(d, x=("m", "baseline"))
 
 
 @pytest.mark.parametrize("call, name", [
