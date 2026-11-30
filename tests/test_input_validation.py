@@ -582,6 +582,17 @@ def test_calendar_heatmap_checks_its_missing_colour():
         vc.calendar_heatmap(datasets.sales().head(60), date="date", value="online", missing_color="nope")
 
 
+@pytest.mark.parametrize("name", ["lollipop", "quadrant_plot", "profile_bars", "period_bars"])
+def test_a_colour_of_none_is_left_to_matplotlib(name):
+    SINGLE_COLOUR_CALLS[name](None, color=None)
+
+
+def test_calendar_heatmap_keeps_the_colormaps_missing_colour_for_none():
+    res = vc.calendar_heatmap(datasets.sales().head(60), date="date", value="online", missing_color=None)
+    (mesh,) = [c for ax in np.atleast_1d(res.axes) for c in ax.collections]
+    assert tuple(mesh.get_cmap().get_bad()) == (0.0, 0.0, 0.0, 0.0)  # the colormap's own: transparent
+
+
 @pytest.mark.parametrize("call", [
     lambda: vc.palette(3, "notacmap"),
     lambda: vc.waffle(datasets.survey(), category="team", colors="notacmap"),

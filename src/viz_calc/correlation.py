@@ -351,7 +351,8 @@ def quadrant_plot(
     check_finite(data, x, y)
     check_choice("center", center, ["mean", "median"])
     check_choice("method", method, ["pearson", "spearman"])
-    check_color("color", color)
+    if color is not None:  # None leaves the colour to Matplotlib
+        check_color("color", color)
     check_has_values(data, x, y, label)
     d = select_columns(data, [c for c in dict.fromkeys([x, y, label]) if c is not None]).dropna(subset=[x, y])
     if len(d) < 3:

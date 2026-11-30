@@ -491,7 +491,8 @@ def lollipop(
     check_distinct(x=x, y=y)
     check_choice("stat", stat, ["mean", "median", "sum", "count"])
     check_choice("sort", sort, ["descending", "ascending", None])
-    check_color("color", color)
+    if color is not None:  # None leaves the colour to Matplotlib
+        check_color("color", color)
     if threshold is not None:
         if isinstance(threshold, (bool, np.bool_)) or not isinstance(threshold, Real) or not np.isfinite(float(threshold)):
             raise ValueError(f"threshold must be a finite number or None, got {threshold!r}")

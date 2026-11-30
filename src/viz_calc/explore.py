@@ -99,7 +99,8 @@ def profile_bars(
     check_count("max_levels", max_levels)
     check_count("per_page", per_page)
     check_count("ncols", ncols)
-    check_color("color", color)
+    if color is not None:  # None leaves the colour to Matplotlib
+        check_color("color", color)
     if cols is None:
         cols = [c for c, s in column_items(data) if s.nunique() <= max_levels]
         check_dataframe(data, cols)  # a column picked by default may have a repeated label

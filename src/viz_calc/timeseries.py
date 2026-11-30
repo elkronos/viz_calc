@@ -224,7 +224,8 @@ def period_bars(
     check_finite(data, value)
     check_choice("freq", freq, list(_PERIOD))
     check_choice("stat", stat, ["sum", "mean", "median", "count", "max", "min"])
-    check_color("color", color)
+    if color is not None:  # None leaves the colour to Matplotlib
+        check_color("color", color)
     if trend_window is not None:
         check_count("trend_window", trend_window, minimum=0)
     check_has_values(data, date, value)
@@ -398,7 +399,8 @@ def calendar_heatmap(
         check_finite(data, value)
     check_has_values(data, date, value)
     check_cmap("cmap", cmap)
-    check_color("missing_color", missing_color)
+    if missing_color is not None:  # None keeps the colormap's own colour for missing days
+        check_color("missing_color", missing_color)
     cm = plt.get_cmap(cmap).with_extremes(bad=missing_color)
     d = pd.DataFrame({"day": _dates(data[date], date).dt.normalize()})  # tz-aware dates: local calendar day
     if value is None:
