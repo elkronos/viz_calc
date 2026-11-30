@@ -753,9 +753,9 @@ def short_label(text: str, limit: int = 30) -> str:
 
     Longer text would not fit beside the other panels of a page, and
     ``tight_layout`` would leave the page unarranged, with labels overlapping
-    the panels around them. The start and the end are kept, so answers that
-    share a long opening, or questions that share a long ending, still read
-    apart.
+    the panels around them. The start and the end are kept, so texts that
+    share a long opening or a long ending still read apart (``"I strongly
+    agree that the price is fair"`` and ``"... is unfair"``).
     """
     if len(text) <= limit:
         return text
