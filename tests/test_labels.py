@@ -332,6 +332,14 @@ def test_tied_values_keep_label_or_row_order_under_sort():
     assert bench.table["g"].tolist() == [f"g{i:02d}" for i in range(24)]
 
 
+def test_profile_pages_keep_column_order_for_tied_pairs():
+    columns = [f"n{i:02d}" for i in range(24)]
+    d = pd.DataFrame({c: np.arange(40.0) for c in columns}).assign(g=["a", "b"] * 20)
+    assert vc.profile_boxes(d, categorical=["g"]).table["numeric"].tolist() == columns
+    table = vc.profile_scatters(d[columns[:8]]).table
+    assert list(zip(table["x"], table["y"])) == [(a, b) for i, a in enumerate(columns[:8]) for b in columns[i + 1:8]]
+
+
 def test_likert_ties_keep_the_order_of_items():
     items = [f"q{i:02d}" for i in range(24)]
     d = pd.DataFrame({q: ["a", "b"] * 5 for q in items})

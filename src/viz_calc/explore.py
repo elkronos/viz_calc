@@ -153,9 +153,10 @@ def profile_boxes(
     Categorical columns have at most *max_levels* distinct values; numeric
     columns have more. The table ranks pairs by eta-squared (the share of the
     numeric column's variance explained by the grouping), so the strongest
-    associations can be looked at first. Columns with no values are left
-    out; a pair given explicitly that has no complete rows gets ``n=0``, a
-    missing eta-squared and an empty panel. A constant numeric column has no
+    associations can be looked at first; pairs with the same eta-squared keep
+    the order of the columns. Columns with no values are left out; a pair
+    given explicitly that has no complete rows gets ``n=0``, a missing
+    eta-squared and an empty panel. A constant numeric column has no
     variance to explain, so its eta-squared is missing too. *categorical* and
     *numeric*, when both are given, may not name the same column. Every
     panel of a categorical column shows all of its levels; a level with no
@@ -195,7 +196,7 @@ def profile_boxes(
         # of squares would hold only rounding noise, and their ratio is meaningless.
         eta = ss_between / ss_tot if ss_tot and np.ptp(v) > 0 else np.nan
         rows.append({"categorical": c, "numeric": n, "n": len(d), "eta_squared": eta})
-    table = pd.DataFrame(rows).sort_values("eta_squared", ascending=False, ignore_index=True)
+    table = pd.DataFrame(rows).sort_values("eta_squared", ascending=False, ignore_index=True, kind="stable")
     figs = []
     for start, fig, axes in _pages(len(table), per_page, ncols):
         for ax, r in zip(axes, table.iloc[start:].itertuples()):
@@ -243,7 +244,8 @@ def profile_scatters(
     :func:`viz_calc.stats.correlation_test`), so a tiny pair does not get a
     near-zero p-value from the large-sample approximation. Large data are
     subsampled to *max_points* points per panel for drawing only (statistics
-    use all rows).
+    use all rows). Pairs with the same absolute correlation keep the order of
+    the columns.
     """
     columns = None if columns is None else column_list("columns", columns, distinct=True)
     check_dataframe(data, columns or [])
@@ -266,7 +268,7 @@ def profile_scatters(
 
     table = pd.DataFrame([{"x": a, "y": b, **st.correlation_test(values(a), values(b), method)} for a, b in pairs])
     table["p_adjusted"] = st.adjust_pvalues(table["p"], p_adjust)
-    table = table.reindex(table["r"].abs().sort_values(ascending=False).index).reset_index(drop=True)
+    table = table.reindex(table["r"].abs().sort_values(ascending=False, kind="stable").index).reset_index(drop=True)
     figs = []
     for start, fig, axes in _pages(len(table), per_page, ncols):
         for ax, r in zip(axes, table.iloc[start:].itertuples()):
