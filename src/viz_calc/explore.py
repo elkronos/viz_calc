@@ -77,6 +77,12 @@ def _categorical(values: pd.Series) -> pd.Series:
     return values
 
 
+def _tick_labels(names: list[str]) -> list[str]:
+    """*names* shortened by :func:`short_label`, or in full if two of them would then read the same."""
+    ticks = [short_label(n) for n in names]
+    return ticks if len(set(ticks)) == len(set(names)) else names
+
+
 @cleanup_on_error
 def profile_bars(
     data: pd.DataFrame,
@@ -95,8 +101,9 @@ def profile_bars(
     are in category order for a ``Categorical`` (unused categories are left
     out) and sorted otherwise. Charts are laid out *per_page* to a figure;
     ``figure`` is the list of figures and ``table`` has the counts. Tick
-    labels and titles longer than 30 characters are cut short with an
-    ellipsis; the table keeps the full level text.
+    labels and titles longer than 30 characters are cut to 30, an ellipsis
+    in place of their middle, unless two tick labels of a chart would then
+    read the same; the table keeps the full level text.
     """
     cols = None if columns is None else column_list("columns", columns, distinct=True)
     check_dataframe(data, cols or [])
@@ -118,7 +125,7 @@ def profile_bars(
             if missing:
                 check_labels(c, levels, missing=True)
                 names, counts = names + ["(missing)"], counts + [missing]
-            ticks = [short_label(n) for n in names]
+            ticks = _tick_labels(names)
             bars = ax.bar(range(len(counts)), counts, color=color)
             if labels:
                 ax.bar_label(bars, labels=[f"{v:,}" for v in counts], fontsize=7, padding=1)  # exact counts
@@ -154,7 +161,8 @@ def profile_boxes(
     panel of a categorical column shows all of its levels; a level with no
     values of the panel's numeric column has an empty slot labelled
     ``(n=0)``. Tick labels and the column names in titles longer than 30
-    characters are cut short with an ellipsis.
+    characters are cut to 30, an ellipsis in place of their middle, unless
+    two tick labels of a panel would then read the same.
     """
     check_dataframe(data)
     check_count("max_levels", max_levels)
@@ -203,7 +211,8 @@ def profile_boxes(
             boxes = [d.iloc[:, 1][level_mask(d.iloc[:, 0], lv)].to_numpy(dtype=float) for lv in levels]
             ax.boxplot(boxes, showfliers=True,
                        flierprops={"markersize": 2, "markeredgecolor": NEUTRAL}, medianprops={"color": OKABE_ITO[5]})
-            ticks = [short_label(level_label(lv)) + ("" if b.size else " (n=0)") for lv, b in zip(levels, boxes)]
+            ticks = _tick_labels([level_label(lv) for lv in levels])
+            ticks = [t + ("" if b.size else " (n=0)") for t, b in zip(ticks, boxes)]
             ax.set_xticks(range(1, len(levels) + 1), ticks, rotation=45, ha="right")
             ax.set_title(f"{pair}  (η²={r.eta_squared:.2f})", fontsize="small", loc="left")
         fig.tight_layout()

@@ -421,8 +421,24 @@ def test_long_levels_and_column_names_do_not_break_the_profile_pages():
         boxes = vc.profile_boxes(d)
     assert long in bars.table["level"].tolist()  # the table keeps the full text
     ticks = _ticks(bars.figure[0].axes[0])
-    assert max(map(len, ticks)) <= 30 and any(t.endswith("\u2026") for t in ticks)
+    assert max(map(len, ticks)) <= 30 and any("\u2026" in t for t in ticks)
     assert all(len(ax.get_title(loc="left")) < 100 for f in boxes.figure for ax in f.axes)
+
+
+def test_shortened_levels_and_column_names_still_read_apart():
+    opening = "I strongly agree that the product is "
+    d = pd.DataFrame({"How satisfied are you with the price": [opening + "good", opening + "bad", "No"] * 20,
+                      "How satisfied are you with the service": ["a", "b", "c"] * 20, "num": np.arange(60.0)})
+    bars = vc.profile_bars(d, columns=list(d.columns[:2]))
+    ticks = _ticks(bars.figure[0].axes[0])
+    assert len(set(ticks)) == 3 and max(map(len, ticks)) <= 30
+    titles = [ax.get_title(loc="left") for ax in bars.figure[0].axes if ax.get_visible()]
+    assert len(set(titles)) == 2
+    boxes = vc.profile_boxes(d, categorical=[d.columns[0]], numeric=["num"])
+    assert len(set(_ticks(boxes.figure[0].axes[0]))) == 3
+    middle = ["x" * 20 + "A" + "y" * 20, "x" * 20 + "B" + "y" * 20]  # they differ only where the ellipsis would go
+    ticks = _ticks(vc.profile_bars(pd.DataFrame({"q": middle * 3})).figure[0].axes[0])
+    assert ticks == middle
 
 
 def test_profile_bars_leaves_out_unused_categories():

@@ -748,13 +748,18 @@ def abbreviate_axes(*axes: Axis) -> None:
 
 
 def short_label(text: str, limit: int = 30) -> str:
-    """*text* cut to *limit* characters, the last an ellipsis, for a tick label or title in a small panel.
+    """*text* cut to *limit* characters, an ellipsis in place of its middle, for a tick label or title in a small panel.
 
     Longer text would not fit beside the other panels of a page, and
     ``tight_layout`` would leave the page unarranged, with labels overlapping
-    the panels around them.
+    the panels around them. The start and the end are kept, so answers that
+    share a long opening, or questions that share a long ending, still read
+    apart.
     """
-    return text if len(text) <= limit else f"{text[:limit - 1]}\u2026"
+    if len(text) <= limit:
+        return text
+    tail = (limit - 1) // 2
+    return f"{text[:limit - 1 - tail]}\u2026{text[len(text) - tail:]}"
 
 
 def legend_label(value: Any) -> str:
