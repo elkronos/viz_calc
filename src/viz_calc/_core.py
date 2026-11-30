@@ -7,6 +7,7 @@ import contextvars
 import functools
 import inspect
 import math
+import warnings
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -180,7 +181,8 @@ def check_dataframe(data: Any, columns: Iterable[str | None] = ()) -> pd.DataFra
         hint = "; convert it first with .to_pandas()" if hasattr(data, "to_pandas") else ""
         raise TypeError(f"data must be a pandas DataFrame, got {name}{hint}")
     columns = [c for c in columns if c is not None]
-    missing = [c for c in columns if c not in data.columns]
+    with _no_lexsort_warning():
+        missing = [c for c in columns if c not in data.columns]
     if missing:
         raise KeyError(f"column(s) not found in data: {missing}. Available: {list(data.columns)}")
     check_unique_labels(data, columns)
@@ -189,12 +191,26 @@ def check_dataframe(data: Any, columns: Iterable[str | None] = ()) -> pd.DataFra
     return data
 
 
+@contextlib.contextmanager
+def _no_lexsort_warning() -> Iterator[None]:
+    """Hide pandas 2's lexsort PerformanceWarning while a label is looked up in MultiIndex columns.
+
+    pandas 2 warns when unsorted columns repeat a label or the label is
+    partial; the lookup then ends in an error naming the label, so the
+    warning adds nothing to it.
+    """
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", pd.errors.PerformanceWarning)
+        yield
+
+
 def check_unique_labels(data: pd.DataFrame, columns: Iterable[Any], name: str = "data") -> None:
     """Raise unless each label in *columns* selects one column of *data* (called *name*) as a Series; ``None`` is skipped."""
     for c in columns:
         if c is None or data.columns.is_unique and not isinstance(data.columns, pd.MultiIndex):
             continue
-        loc = data.columns.get_loc(c)
+        with _no_lexsort_warning():
+            loc = data.columns.get_loc(c)
         if isinstance(loc, (int, np.integer)):
             continue
         labels = list(data.columns[loc])

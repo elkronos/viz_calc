@@ -388,6 +388,7 @@ def test_a_role_label_with_a_zero_false_twin_raises_naming_both(trial):
         trial.groupby("arm", observed=True)["score"].mean().tolist())
 
 
+@pytest.mark.filterwarnings("error::pandas.errors.PerformanceWarning")  # pandas 2: lexsort depth of the repeat
 def test_a_repeated_tuple_label_is_reported_as_repeated(trial):
     d = _repeat(trial, "score")
     d.columns = pd.MultiIndex.from_tuples([("m", c) for c in d.columns])
@@ -395,7 +396,10 @@ def test_a_repeated_tuple_label_is_reported_as_repeated(trial):
         vc.histogram(d, x=("m", "score"))
     with pytest.raises(ValueError, match=r"column 'm' matches 6 columns in data, .*; name one of them by its full label"):
         vc.histogram(d, x="m")
-    if isinstance(d.columns.get_loc(("m", "baseline")), int):  # pandas 3: a tuple named once selects its column
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", pd.errors.PerformanceWarning)
+        named_once = isinstance(d.columns.get_loc(("m", "baseline")), int)
+    if named_once:  # pandas 3: a tuple named once selects its column
         assert vc.histogram(d, x=("m", "baseline")).table["n"].tolist() == [120]
     else:  # pandas 2 selects it as a one-column frame (or fails), which "must be numeric" reported
         with pytest.raises(ValueError, match=r"column \('m', 'baseline'\) cannot be used while data repeats the "
