@@ -559,9 +559,9 @@ def correlation_test(x: Sequence[float], y: Sequence[float], method: Literal["pe
     """Correlation with p-value and Fisher-*z* confidence interval.
 
     *x* and *y* are paired by position, so they must have the same length,
-    and a set, which has no order of its own, is rejected. Pairs with a
-    missing value in either variable are dropped. Returns ``r``, ``ci_low``,
-    ``ci_high``, ``p`` and ``n``.
+    and a set or a dict view (such as ``dict.values()``) is rejected. Pairs
+    with a missing value in either variable are dropped. Returns ``r``,
+    ``ci_low``, ``ci_high``, ``p`` and ``n``.
 
     The Pearson p-value is the usual *t* test. For Spearman with at most 9
     complete pairs the p-value is exact: the share of all ``n!`` pairings of

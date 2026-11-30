@@ -268,11 +268,13 @@ same thing everywhere. The exceptions are listed here.
   `period_bars`, `timeseries_fill` (a numeric time column included),
   `calendar_heatmap` and `animated_bubble`, and in `pca_plot` and `radar`.
   `sankey` and `network_map` reject infinite flows and edge weights. Missing
-  values are handled as each function describes; a chart that would have
-  nothing to draw, because no row holds all the values it needs (such as
-  both dates of a task), raises an error instead. A complex column raises an
-  error naming it wherever a chart expects numbers, rather than being drawn by
-  its real part, and the columns a chart picks by default leave it out.
+  values are handled as each function describes; `gantt`, `duration_plot`,
+  `raincloud`, `timeseries_fill`, `correlogram` and `compare_correlations`
+  raise an error when no row holds all the values they need (such as both
+  dates of a task), as there would be nothing to draw. A complex column
+  raises an error naming it wherever a chart expects numbers, rather than
+  being drawn by its real part, and the numeric columns a chart picks by
+  default leave it out.
 * **Missing groups.** Rows whose group is missing are not dropped by the
   charts that describe the data: `lollipop`, `divergent_bar`,
   `stacked_percentages` (`group`), `percent_grid` (`facet`), `histogram`
@@ -301,7 +303,7 @@ same thing everywhere. The exceptions are listed here.
   in any role, since `None` means "no column", and a list of columns may not
   hold it. In a frame with MultiIndex columns, a column is named by its full
   tuple label. An index level named like a column, as
-  set_index("date", drop=False) leaves, does not change the result.
+  `set_index("date", drop=False)` leaves, does not change the result.
 
 ## Example datasets
 

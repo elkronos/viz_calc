@@ -662,7 +662,7 @@ def _apart(data, first, second):
     (lambda: vc.raincloud(_apart(datasets.trial(), "arm", "score"), x="arm", y="score"),
      r"no row has a value in each of \['arm', 'score'\]"),
     (lambda: vc.timeseries_fill(_apart(datasets.sales(), "online", "store"), time="date", series=["online", "store"]),
-     "no time has both a 'online' and a 'store' value"),
+     "no time has values of both 'online' and 'store', so there is nothing to compare"),
 ], ids=["correlogram", "compare_correlations", "gantt", "duration_plot", "raincloud", "timeseries_fill"])
 def test_a_chart_with_no_complete_row_raises_before_drawing(call, message):
     with pytest.raises(ValueError, match=message):

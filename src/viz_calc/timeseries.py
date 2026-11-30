@@ -337,7 +337,7 @@ def timeseries_fill(
     check_finite(d, time)  # a numeric time column too, also years stored as objects or in a Categorical
     d = plain_index(d).dropna(subset=[time]).groupby(time, as_index=False).mean().sort_values(time)
     if not (d[a].notna() & d[b].notna()).any():
-        raise ValueError(f"no time has both a {a!r} and a {b!r} value, so there is nothing to compare")
+        raise ValueError(f"no time has values of both {a!r} and {b!r}, so there is nothing to compare")
     t = d[time]
     tz = getattr(t.dtype, "tz", None)
     # Matplotlib converts tz-aware values one Timestamp at a time; their UTC date numbers draw the same, fast
