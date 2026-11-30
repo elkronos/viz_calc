@@ -90,7 +90,7 @@ def _threshold(values: pd.Series, threshold: Any) -> tuple[float, float]:
     v = values.to_numpy(dtype=float, na_value=np.nan)
     v = v[~np.isnan(v)]
     if v.size == 0:
-        raise ValueError(f"threshold={threshold!r} needs a value of {values.name!r} in one of the groups drawn")
+        raise ValueError(f"threshold={_plain(threshold)!r} needs a value of {values.name!r} in one of the groups drawn")
     if threshold == "median":
         return float(np.median(v)), 0.0
     thr, scale = exact_mean(v), float(np.mean(np.abs(v)))

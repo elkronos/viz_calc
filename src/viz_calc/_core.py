@@ -446,10 +446,10 @@ def slot_colors(colors: Any, slots: Sequence[str], name: str = "colors") -> list
         raise ValueError(f"{name} must be a tuple of {layout}, got {_plain(colors)!r}")
     colors = list(colors)
     if len(colors) != len(slots):
-        raise ValueError(f"{name} must be a tuple of {layout}, got {len(colors)}: {colors!r}")
+        raise ValueError(f"{name} must be a tuple of {layout}, got {len(colors)}: {_plain(colors)!r}")
     bad = [c for c in colors if not is_color_like(c)]
     if bad:
-        raise ValueError(f"{name} contains invalid colour(s): {bad}")
+        raise ValueError(f"{name} contains invalid colour(s): {_plain(bad)}")
     return colors
 
 
@@ -609,9 +609,10 @@ def check_labels(name: Any, levels: Sequence[Any], missing: bool = False) -> Non
     for level in levels:
         text = group_label(level)
         if text in seen:
+            hint = (f"convert the column to one type first, e.g. data[{_plain(name)!r}].astype(str)"
+                    if type(seen[text]) is not type(level) else "rename one of them")
             raise ValueError(f"levels {_plain(seen[text])!r} and {_plain(level)!r} of column {_plain(name)!r} would "
-                             f"both be labelled {text!r}; convert the column to one type first, e.g. "
-                             f"data[{_plain(name)!r}].astype(str)")
+                             f"both be labelled {text!r}; {hint}")
         seen[text] = level
     if missing and "(missing)" in seen:
         raise ValueError(f"column {_plain(name)!r} has a level {_plain(seen['(missing)'])!r} and missing values, "

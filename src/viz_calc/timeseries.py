@@ -314,6 +314,9 @@ def timeseries_fill(
     if len(names) != 2:
         raise ValueError(f"labels must be a list of two names, one per series, got {_plain(labels)!r}")
     if any(pd.api.types.is_scalar(n) and pd.isna(n) for n in names) or str(names[0]) == str(names[1]):
+        if labels is None:
+            raise ValueError(f"the series {_plain(a)!r} and {_plain(b)!r} need two different names, so the legend "
+                             "and the table's leader column tell them apart; pass them as labels")
         raise ValueError(f"labels must be two different names, so the legend and the table's leader column tell "
                          f"the series apart, got {_plain(labels)!r}")
     colors = slot_colors(colors, ("first series", "second series"))

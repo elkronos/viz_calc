@@ -175,6 +175,10 @@ def test_float32_steps_and_stages_read_with_their_own_digits(dtype):
                               order=np.array([1, 2, 9])), "not in the data: [9]"),
     (lambda: vc.histogram(datasets.trial(), x="score", col_wrap=np.float64(2.0)), "got the float 2.0"),
     (lambda: vc.histogram(datasets.trial(), x="score", bins=np.float32(0.1)), "got 0.1"),
+    (lambda: vc.dumbbell(pd.DataFrame({"k": ["a"], "a": [1.0], "b": [2.0]}), "k", "a", "b",
+                         colors=np.array(["red", "blue", "green"])), "got 3: ['red', 'blue', 'green']"),
+    (lambda: vc.waterfall(pd.DataFrame({"k": ["a", "b"], "v": [1.0, 2.0]}), label="k", value="v",
+                          total_label=np.str_("a")), "total_label='a'"),
 ])
 def test_messages_show_numpy_scalars_as_python_values(draw, text):
     with pytest.raises(ValueError) as error:
@@ -198,6 +202,17 @@ def test_levels_that_read_alike_are_rejected():
     d = pd.DataFrame({"g": pd.Series([1, "1", 2, 1, "1", 2], dtype=object), "y": np.arange(6.0)})
     with pytest.raises(ValueError, match="would both be labelled '1'"):
         vc.benchmark_bar(d, x="g", y="y")
+    d = pd.DataFrame({"g": ["a\x01", "a\x02"] * 3, "y": np.arange(6.0)})  # one type: converting it would not help
+    with pytest.raises(ValueError, match="would both be labelled 'a\ufffd'; rename one of them"):
+        vc.benchmark_bar(d, x="g", y="y")
+
+
+def test_timeseries_fill_names_columns_that_read_alike():
+    s = datasets.sales().head(30)
+    d = pd.DataFrame({"t": s["date"], 1: s["online"], "1": s["store"]})
+    with pytest.raises(ValueError, match="the series 1 and '1' need two different names.*pass them as labels"):
+        vc.timeseries_fill(d, time="t", series=[1, "1"])
+    assert list(vc.timeseries_fill(d, time="t", series=[1, "1"], labels=["online", "store"]).table["leader"].unique())
 
 
 @pytest.mark.parametrize("kwargs", [{}, {"start_label": "b"}, {"total_label": "c"}])
