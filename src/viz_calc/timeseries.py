@@ -230,7 +230,7 @@ def period_bars(
         raise ValueError(f"no row has both a date in {date!r} and a value in {value!r}")
     grouped = d.groupby("period")["v"]
     if stat == "sum":
-        bars = _sum_by(d["v"], d["period"])
+        bars = _sum_by(d["v"].rename(value), d["period"])  # an overflow error names the user's column
     elif stat == "mean":  # correctly rounded: the same values in another row order give the same bar
         bars = group_mean(d["v"], d["period"], sort=True)
     else:
@@ -409,7 +409,7 @@ def calendar_heatmap(
     else:
         d["v"] = _numpy_numbers(data[value]).to_numpy()  # nullable Int64 sums guarded against wrapping too
         grouped = d.groupby("day")["v"]
-        daily = (_sum_by(d["v"], d["day"]) if stat == "sum" else group_mean(d["v"], d["day"], sort=True)
+        daily = (_sum_by(d["v"].rename(value), d["day"]) if stat == "sum" else group_mean(d["v"], d["day"], sort=True)
                  if stat == "mean" else grouped.agg(stat)).astype(float)
         if stat != "count":
             daily[grouped.count() == 0] = np.nan  # a day whose values are all missing is "no data", not 0

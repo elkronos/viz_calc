@@ -126,6 +126,17 @@ def test_category_sums_beyond_the_largest_float_name_the_column(draw):
         draw(d)
 
 
+@pytest.mark.parametrize("draw", [
+    lambda d: vc.period_bars(d, date="date", value="amount"),
+    lambda d: vc.calendar_heatmap(d, date="date", value="amount"),
+], ids=["period_bars", "calendar_heatmap"])
+def test_sums_per_date_beyond_the_largest_float_name_the_column(draw):
+    # The error named the internal column 'v'; before that, the sum was inf
+    d = pd.DataFrame({"date": pd.to_datetime(["2024-01-01", "2024-01-01", "2024-02-01"]), "amount": [1e308, 1e308, 1.0]})
+    with pytest.raises(ValueError, match=r"the 'amount' values of .*2024-01.* add up to more than the largest float"):
+        draw(d)
+
+
 @pytest.mark.filterwarnings("ignore:overflow encountered:RuntimeWarning")  # Matplotlib's own box statistics
 def test_summary_mean_of_values_whose_sum_overflows_is_finite():
     y = np.random.default_rng(0).uniform(1, 2, 200) * 1e306  # the sum is beyond the largest float, the mean is not
