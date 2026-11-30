@@ -18,13 +18,17 @@ from ._core import (
     VizResult,
     category_order,
     check_choice,
+    check_color,
     check_count,
     check_dataframe,
     check_finite,
+    check_has_values,
     check_numeric,
     check_range,
     cleanup_on_error,
+    column_items,
     column_list,
+    is_number_column,
     level_label,
     level_mask,
     require,
@@ -37,11 +41,10 @@ __all__ = ["profile_bars", "profile_boxes", "profile_scatters", "to_pptx"]
 def _split(data: pd.DataFrame, max_levels: int) -> tuple[list[str], list[str]]:
     """Columns treated as categorical (few levels) and as continuous numeric; empty columns are neither."""
     cat, num = [], []
-    for c in data.columns:
-        s = data[c]
+    for c, s in column_items(data):
         if not s.notna().any():
             continue
-        is_num = pd.api.types.is_numeric_dtype(s) and not pd.api.types.is_bool_dtype(s)
+        is_num = is_number_column(s)
         if is_num and s.nunique() > max_levels:
             num.append(c)
         elif s.nunique() <= max_levels:
@@ -96,8 +99,11 @@ def profile_bars(
     check_count("max_levels", max_levels)
     check_count("per_page", per_page)
     check_count("ncols", ncols)
+    if color is not None:  # None leaves the colour to Matplotlib
+        check_color("color", color)
     if cols is None:
-        cols = [c for c in data.columns if data[c].nunique() <= max_levels]
+        cols = [c for c, s in column_items(data) if s.nunique() <= max_levels]
+        check_dataframe(data, cols)  # a column picked by default may have a repeated label
     if not cols:
         raise ValueError(f"no columns with at most {max_levels} distinct values")
     figs, rows = [], []
@@ -217,18 +223,20 @@ def profile_scatters(
     :func:`viz_calc.stats.correlation_test`), so a tiny pair does not get a
     near-zero p-value from the large-sample approximation. Large data are
     subsampled to *max_points* points per panel for drawing only (statistics
-    use all rows).
+    use all rows). A pair with no complete rows gets ``n=0`` and an empty
+    panel saying so.
     """
     columns = None if columns is None else column_list("columns", columns, distinct=True)
     check_dataframe(data, columns or [])
+    check_has_values(data, *(columns or []))
     check_choice("method", method, ["pearson", "spearman"])
     check_choice("p_adjust", p_adjust, ["holm", "fdr_bh", "bonferroni", "none"])
     for name, value in (("per_page", per_page), ("ncols", ncols), ("max_points", max_points)):
         check_count(name, value)
     check_count("min_levels", min_levels, minimum=0)
     if columns is None:
-        columns = [c for c in data.columns if pd.api.types.is_numeric_dtype(data[c])
-                   and not pd.api.types.is_bool_dtype(data[c]) and data[c].nunique() >= min_levels]
+        columns = [c for c, s in column_items(data) if is_number_column(s) and s.nunique() >= min_levels]
+        check_dataframe(data, columns)  # a column picked by default may have a repeated label
     check_numeric(data, *columns)
     check_finite(data, *columns)
     pairs = list(combinations(columns, 2))
@@ -255,7 +263,11 @@ def profile_scatters(
                 ax.plot(gx, icpt + slope * gx, color=OKABE_ITO[5], lw=1.2)
             ax.set_xlabel(r.x, fontsize=8)
             ax.set_ylabel(r.y, fontsize=8)
-            ax.set_title(f"r={r.r:.2f}, p_adj={r.p_adjusted:.2g}", fontsize="small", loc="left")
+            if r.n == 0:
+                ax.text(0.5, 0.5, "no complete rows", transform=ax.transAxes, ha="center", va="center", color=NEUTRAL)
+                ax.set_title("n=0", fontsize="small", loc="left")
+            else:
+                ax.set_title(f"r={r.r:.2f}, p_adj={r.p_adjusted:.2g}", fontsize="small", loc="left")
             ax.spines[["top", "right"]].set_visible(False)
         fig.tight_layout()
         figs.append(fig)

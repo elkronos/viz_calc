@@ -25,12 +25,16 @@ from ._core import (
     VizResult,
     category_order,
     check_choice,
+    check_cmap,
+    check_color,
+    check_complete,
     check_count,
     check_dataframe,
     check_finite,
     check_has_values,
     check_not_reserved,
     check_numeric,
+    check_range,
     cleanup_on_error,
     column_list,
     foreground,
@@ -38,6 +42,7 @@ from ._core import (
     level_codes,
     level_label,
     palette,
+    plain_index,
     safe_sum,
     select_columns,
     slot_colors,
@@ -219,6 +224,8 @@ def period_bars(
     check_finite(data, value)
     check_choice("freq", freq, list(_PERIOD))
     check_choice("stat", stat, ["sum", "mean", "median", "count", "max", "min"])
+    if color is not None:  # None leaves the colour to Matplotlib
+        check_color("color", color)
     if trend_window is not None:
         check_count("trend_window", trend_window, minimum=0)
     check_has_values(data, date, value)
@@ -302,8 +309,7 @@ def timeseries_fill(
     check_not_reserved(["difference", "leader"], time=time, **{"first series": a, "second series": b})
     check_numeric(data, a, b)
     check_finite(data, a, b)
-    if isinstance(alpha, bool) or not isinstance(alpha, numbers.Real) or not 0 <= alpha <= 1:
-        raise ValueError(f"alpha must be a number from 0 to 1, got {alpha!r}")
+    alpha = check_range("alpha", alpha, 0, 1)
     if labels is None:
         names = [a, b]
     else:  # a lone string or number is one name, not a list of them
@@ -329,7 +335,9 @@ def timeseries_fill(
         col = numeric if numeric is not None else _dates(col, time, keep_tz=True)
     d[time] = _numpy_numbers(col)
     check_finite(d, time)  # a numeric time column too, also years stored as objects or in a Categorical
-    d = d.dropna(subset=[time]).groupby(time, as_index=False).mean().sort_values(time)
+    d = plain_index(d).dropna(subset=[time]).groupby(time, as_index=False).mean().sort_values(time)
+    if not (d[a].notna() & d[b].notna()).any():
+        raise ValueError(f"no time has values of both {a!r} and {b!r}, so there is nothing to compare")
     t = d[time]
     tz = getattr(t.dtype, "tz", None)
     # Matplotlib converts tz-aware values one Timestamp at a time; their UTC date numbers draw the same, fast
@@ -337,8 +345,8 @@ def timeseries_fill(
     ya = d[a].to_numpy(dtype=float, na_value=np.nan)  # nullable dtypes with NA on pandas 2.0
     yb = d[b].to_numpy(dtype=float, na_value=np.nan)
     fig, ax = get_ax(ax, figsize=(10, 4.5))
-    ax.plot(x, ya, color=colors[0], lw=1.8, label=names[0])
-    ax.plot(x, yb, color=colors[1], lw=1.8, label=names[1])
+    ax.plot(x, ya, color=colors[0], lw=1.8, label=str(names[0]))  # a tuple label is one name
+    ax.plot(x, yb, color=colors[1], lw=1.8, label=str(names[1]))
     ax.fill_between(x, ya, yb, where=ya >= yb, interpolate=True, color=colors[0], alpha=alpha, lw=0)
     ax.fill_between(x, ya, yb, where=ya < yb, interpolate=True, color=colors[1], alpha=alpha, lw=0)
     if tz is not None:
@@ -390,7 +398,10 @@ def calendar_heatmap(
         check_numeric(data, value)
         check_finite(data, value)
     check_has_values(data, date, value)
-    cm = plt.get_cmap(cmap).with_extremes(bad=missing_color)  # an unknown cmap fails before any work is done
+    check_cmap("cmap", cmap)
+    if missing_color is not None:  # None keeps the colormap's own colour for missing days
+        check_color("missing_color", missing_color)
+    cm = plt.get_cmap(cmap).with_extremes(bad=missing_color)
     d = pd.DataFrame({"day": _dates(data[date], date).dt.normalize()})  # tz-aware dates: local calendar day
     if value is None:
         daily = d.groupby("day").size().astype(float)
@@ -466,6 +477,13 @@ def _timeline_columns(d: pd.DataFrame, columns: Sequence[str]) -> Any:
     return tz
 
 
+def _flat(table: pd.DataFrame) -> pd.DataFrame:
+    """*table* with MultiIndex columns turned into one level of tuple labels, so plain labels can be added to it."""
+    if isinstance(table.columns, pd.MultiIndex):
+        table.columns = pd.Index(list(table.columns), tupleize_cols=False)
+    return table
+
+
 def _timeline(ax: Axes, labels: list[str], starts: pd.Series, ends: pd.Series, colors: list[str], height: float,
               alpha: float = 1.0, zorder: int = 2) -> None:
     pos = np.arange(len(labels))[::-1]
@@ -498,11 +516,13 @@ def gantt(
     ``"duration_days"``, which names the table's own column.
     """
     check_dataframe(data, [task, start, end, group])
+    check_choice("sort", sort, [True, False])
     _check_distinct(task=task, start=start, end=end)
     _check_distinct(group=group, start=start, end=end)
     check_not_reserved(["duration_days"], task=task, start=start, end=end, group=group)
-    check_has_values(data, start, end)
-    d = data.copy()
+    check_has_values(data, task, start, end)
+    check_complete(data, start, end)
+    d = plain_index(data).copy()
     tz = _timeline_columns(d, [start, end])
     bad = d[d[end] < d[start]]
     if len(bad):
@@ -545,7 +565,7 @@ def gantt(
     ax.set_axisbelow(True)
     ax.spines[["top", "right"]].set_visible(False)
     table = d[list(dict.fromkeys([task, start, end, group] if group is not None else [task, start, end]))]
-    table = table.reset_index(drop=True)
+    table = _flat(table.reset_index(drop=True))
     table["duration_days"] = (table[end] - table[start]).dt.total_seconds() / 86400
     return VizResult(fig, ax, table)
 
@@ -581,6 +601,7 @@ def duration_plot(
         A tuple of two colours: ``(outer, inner)``.
     """
     check_dataframe(data, [label, start, end, inner_start, inner_end])
+    check_choice("sort", sort, [True, False])
     _check_distinct(label=label, start=start, end=end)
     _check_distinct(label=label, inner_start=inner_start, inner_end=inner_end)
     _check_distinct(start=start, inner_end=inner_end)
@@ -588,8 +609,9 @@ def duration_plot(
     check_not_reserved(["outer_days", "inner_days", "inner_share"], label=label, start=start, end=end,
                        inner_start=inner_start, inner_end=inner_end)
     colors = slot_colors(colors, ("outer", "inner"))
-    check_has_values(data, start, end)
-    d = data.copy()
+    check_has_values(data, label, start, end)
+    check_complete(data, start, end)
+    d = plain_index(data).copy()
     # dict.fromkeys: the inner window may reuse the outer window's columns, which must be selected once
     columns = list(dict.fromkeys([label, start, end, inner_start, inner_end]))
     tz = _timeline_columns(d, columns[1:])
@@ -611,7 +633,7 @@ def duration_plot(
     ax.grid(axis="x", color=foreground(ax, "#eeeeee"))
     ax.set_axisbelow(True)
     ax.spines[["top", "right"]].set_visible(False)
-    table = d[columns].reset_index(drop=True)
+    table = _flat(d[columns].reset_index(drop=True))
     table["outer_days"] = (table[end] - table[start]).dt.total_seconds() / 86400
     table["inner_days"] = (table[inner_end] - table[inner_start]).dt.total_seconds() / 86400
     table["inner_share"] = table["inner_days"] / table["outer_days"].replace(0, np.nan)

@@ -1,6 +1,10 @@
 """Input checks shared by the charts: column roles, infinite and missing values, read-only columns, sums."""
 
 import contextlib
+import re
+import warnings
+from decimal import Decimal
+from fractions import Fraction
 from io import BytesIO
 
 import matplotlib.pyplot as plt
@@ -295,3 +299,721 @@ def test_safe_sum_groups_by_several_keys_and_keeps_missing_keys():
     assert kept.dtype == np.int64 and kept.sum() == 7 and len(kept) == 4
     dropped = safe_sum(v, [a, b])
     assert dropped.dtype == np.int64 and dropped.to_dict() == {("x", "p"): 1, ("x", "q"): 2}
+
+
+# --- a label that selects more than one column ---------------------------------------------------------------------
+
+LIKERT_LEVELS = ["Strongly disagree", "Disagree", "Neutral", "Agree", "Strongly agree"]
+REPEATED_CALLS = {
+    "waffle": ("survey", "team", lambda d: vc.waffle(d, category="team")),
+    "percent_grid": ("trial", "arm", lambda d: vc.percent_grid(d, column="improved", facet="arm")),
+    "stacked_percentages": ("trial", "site", lambda d: vc.stacked_percentages(d, group="arm", category="site")),
+    "donut_grid default columns": ("small", "a", lambda d: vc.donut_grid(d)),
+    "nested_pie": ("small", "a", lambda d: vc.nested_pie(d, outer="o", inner="k", value="a")),
+    "circular_bar": ("small", "k", lambda d: vc.circular_bar(d, label="k", value="a")),
+    "waterfall": ("small", "a", lambda d: vc.waterfall(d, label="k", value="a")),
+    "funnel": ("small", "k", lambda d: vc.funnel(d, stage="k", value="a")),
+    "bullet": ("small", "b", lambda d: vc.bullet(d, label="k", value="a", target="b")),
+    "estimation_plot": ("trial", "score", lambda d: vc.estimation_plot(d, x="arm", y="score", n_resamples=50)),
+    "benchmark_bar": ("trial", "arm", lambda d: vc.benchmark_bar(d, x="arm", y="score", threshold=50)),
+    "lollipop": ("trial", "arm", lambda d: vc.lollipop(d, x="arm", y="score")),
+    "dumbbell": ("small", "k", lambda d: vc.dumbbell(d, label="k", start="a", end="b")),
+    "divergent_bar": ("small", "b", lambda d: vc.divergent_bar(d, category="k", left="a", right="b")),
+    "centered_bar": ("trial", "score", lambda d: vc.centered_bar(d, x="arm", y="score")),
+    "likert": ("survey", "Tools are adequate",
+               lambda d: vc.likert(d, items=["Tools are adequate"], levels=LIKERT_LEVELS)),
+    "correlogram default columns": ("measurements", "length", lambda d: vc.correlogram(d)),
+    "compare_correlations default columns": ("measurements", "length",
+                                             lambda d: vc.compare_correlations(d, group="group")),
+    "quadrant_plot": ("trial", "score", lambda d: vc.quadrant_plot(d, x="baseline", y="score")),
+    "histogram": ("trial", "score", lambda d: vc.histogram(d, x="score")),
+    "ridgeplot": ("trial", "arm", lambda d: vc.ridgeplot(d, x="score", group="arm")),
+    "raincloud": ("trial", "score", lambda d: vc.raincloud(d, x="arm", y="score")),
+    "profile_bars default columns": ("survey", "team", lambda d: vc.profile_bars(d)),
+    "profile_boxes default columns": ("trial", "arm", lambda d: vc.profile_boxes(d)),
+    "profile_scatters default columns": ("measurements", "length", lambda d: vc.profile_scatters(d)),
+    "pca": ("measurements", "width", lambda d: vc.pca(d, features=["length", "width", "depth"])),
+    "pca_plot": ("measurements", "group", lambda d: vc.pca_plot(d, features=["length", "width"], group="group")),
+    "radar": ("measurements", "group", lambda d: vc.radar(d, metrics=["length", "width", "depth"], group="group")),
+    "sankey": ("network", "strength", lambda d: vc.sankey(d, source="source", target="target", value="strength")),
+    "period_bars": ("sales", "online", lambda d: vc.period_bars(d, date="date", value="online")),
+    "timeseries_fill": ("sales", "date", lambda d: vc.timeseries_fill(d, time="date", series=["online", "store"])),
+    "calendar_heatmap": ("sales", "date", lambda d: vc.calendar_heatmap(d, date="date", value="online")),
+    "gantt": ("projects", "start", lambda d: vc.gantt(d, task="task", start="start", end="end")),
+    "duration_plot": ("projects", "end", lambda d: vc.duration_plot(d, label="task", start="start", end="end",
+                                                                    inner_start="work_start", inner_end="work_end")),
+    "animated_bubble": ("trial", "score", lambda d: vc.animated_bubble(d, time="site", x="baseline", y="score",
+                                                                      size="baseline")),
+}
+
+
+def _repeat(data, column):
+    return pd.concat([data, data[[column]]], axis=1)
+
+
+@pytest.mark.parametrize("name", list(REPEATED_CALLS))
+def test_a_repeated_label_in_a_role_raises_naming_it(name):
+    source, column, call = REPEATED_CALLS[name]
+    if name == "sankey":
+        pytest.importorskip("plotly")
+    with pytest.raises(ValueError, match=rf"column '{column}' appears 2 times in data; give each column its own label"):
+        call(_repeat(_frame(source), column))
+    assert plt.get_fignums() == []
+
+
+def test_network_map_rejects_a_repeated_label():
+    pytest.importorskip("networkx")
+    d = _repeat(datasets.network(), "strength")
+    with pytest.raises(ValueError, match="column 'strength' appears 2 times"):
+        vc.network_map(d, source="source", target="target", weight="strength")
+
+
+@pytest.mark.parametrize("call", [
+    lambda d: vc.benchmark_bar(d, x="arm", y="score"),
+    lambda d: vc.profile_boxes(d, categorical=["arm"], numeric=["score"]),  # profile_boxes scans every column
+    lambda d: vc.correlogram(d, columns=["baseline", "score"]),
+], ids=["benchmark_bar", "profile_boxes", "correlogram"])
+def test_a_repeated_label_the_chart_does_not_use_is_ignored(trial, call):
+    expected = call(trial).table
+    pd.testing.assert_frame_equal(call(_repeat(trial, "site")).table, expected)
+
+
+def test_a_role_label_with_a_zero_false_twin_raises_naming_both(trial):
+    d = pd.DataFrame({"arm": trial["arm"], "score": trial["score"], "flat": 1000.0})
+    d.columns = pd.Index(["arm", 0, False], dtype=object)
+    for y in (0, False):
+        with pytest.raises(ValueError, match=r"column \w+ matches 2 columns in data, \[0, False\]: pandas treats"):
+            vc.estimation_plot(d, x="arm", y=y)  # reported "must be numeric" for a numeric column
+    assert vc.estimation_plot(d.iloc[:, :2], x="arm", y=0).table["mean"].tolist() == pytest.approx(
+        trial.groupby("arm", observed=True)["score"].mean().tolist())
+
+
+def test_a_repeated_tuple_label_is_reported_as_repeated(trial):
+    d = _repeat(trial, "score")
+    d.columns = pd.MultiIndex.from_tuples([("m", c) for c in d.columns])
+    with pytest.raises(ValueError, match=r"column \('m', 'score'\) appears 2 times in data; give each column its own"):
+        vc.histogram(d, x=("m", "score"))
+    with pytest.raises(ValueError, match=r"column 'm' matches 6 columns in data, .*; name one of them by its full label"):
+        vc.histogram(d, x="m")
+    if isinstance(d.columns.get_loc(("m", "baseline")), int):  # pandas 3: a tuple named once selects its column
+        assert vc.histogram(d, x=("m", "baseline")).table["n"].tolist() == [120]
+    else:  # pandas 2 selects it as a one-column frame (or fails), which "must be numeric" reported
+        with pytest.raises(ValueError, match=r"column \('m', 'baseline'\) cannot be used while data repeats the "
+                                             r"column label\(s\) \[\('m', 'score'\)\]"):
+            vc.histogram(d, x=("m", "baseline"))
+
+
+@pytest.mark.parametrize("call, name", [
+    (lambda d: vc.profile_boxes(d, categorical=[None], numeric=["width"]), "categorical"),
+    (lambda d: vc.correlogram(d, columns=["length", None]), "columns"),
+    (lambda d: vc.pca(d, features=["length", "width", None]), "features"),
+    (lambda d: vc.radar(d, metrics=[None, "width"], group="group"), "metrics"),
+], ids=["profile_boxes", "correlogram", "pca", "radar"])
+def test_none_in_a_list_of_columns_is_rejected(call, name):
+    with pytest.raises(ValueError, match=f"{name} contains None, which names no column"):
+        call(datasets.measurements())
+
+
+class _Frame:
+    """Stands in for a polars DataFrame or a pyarrow Table: not pandas, but convertible with ``to_pandas``."""
+
+    def to_pandas(self):
+        return datasets.trial()
+
+
+def test_a_frame_from_another_library_gets_a_conversion_hint():
+    with pytest.raises(TypeError, match=r"got test_input_validation\._Frame; convert it first with \.to_pandas\(\)"):
+        vc.lollipop(_Frame(), x="arm", y="score")
+    with pytest.raises(TypeError, match=r"data must be a pandas DataFrame, got list$"):
+        vc.lollipop([1, 2], x="arm", y="score")
+    pa = pytest.importorskip("pyarrow")
+    with pytest.raises(TypeError, match=r"got pyarrow\.lib\.Table; convert it first with \.to_pandas\(\)"):
+        vc.lollipop(pa.table({"arm": ["a"], "score": [1.0]}), x="arm", y="score")
+
+
+# --- complex numbers ------------------------------------------------------------------------------------------------
+
+# These calls pick their columns by default, and a complex column is not picked (see the next tests).
+COMPLEX_CALLS = [name for name in INFINITE_CALLS if name not in ("correlogram default columns", "compare_correlations")]
+
+
+@pytest.mark.parametrize("name", COMPLEX_CALLS)
+def test_a_complex_column_in_a_numeric_role_raises_naming_it(name):
+    call, column = INFINITE_CALLS[name]
+    d = NUMBERS.assign(**{column: NUMBERS[column] + 1j})
+    with pytest.raises(TypeError, match=rf"column\(s\) must hold real numbers, not complex: \['{column}'\]"):
+        call(d)
+    assert plt.get_fignums() == []
+
+
+@pytest.mark.parametrize("call", [
+    lambda d: vc.pca(d, ["v", "w", "u"]),
+    lambda d: vc.period_bars(d.assign(t=pd.date_range("2024-01-01", periods=12)), date="t", value="u"),
+], ids=["pca", "period_bars"])
+def test_more_charts_reject_complex_columns(call):
+    with pytest.raises(TypeError, match=r"not complex: \['u'\]"):
+        call(NUMBERS.assign(u=NUMBERS["u"] * 1j))
+
+
+def test_charts_leave_complex_columns_out_of_their_default_columns():
+    d = NUMBERS.assign(z=NUMBERS["u"] + 1j)
+    assert list(vc.correlogram(d).info["matrix"].columns) == ["v", "w", "u"]
+    assert vc.donut_grid(d.head(3)).table["category"].unique().tolist() == ["v", "w", "u"]
+    assert set(vc.profile_scatters(d, min_levels=2).table[["x", "y"]].stack()) == {"v", "w", "u"}
+    assert set(vc.compare_correlations(d, group="g").table[["var1", "var2"]].stack()) == {"v", "w", "u"}
+
+
+@pytest.mark.parametrize("call, name", [
+    (lambda v: st.mean_ci(v), "x"),
+    (lambda v: st.welch_test([1.0, 2.0, 3.0], v), "b"),
+    (lambda v: st.hedges_g(v, [1.0, 2.0, 3.0]), "a"),
+    (lambda v: st.bootstrap_ci(v, n_resamples=10), "samples"),
+    (lambda v: st.correlation_test([1.0, 2.0, 3.0], v), "y"),
+    (lambda v: st.histogram_bins(v), "x"),
+    (lambda v: st.largest_remainder(v, 10), "values"),
+], ids=["mean_ci", "welch_test", "hedges_g", "bootstrap_ci", "correlation_test", "histogram_bins", "largest_remainder"])
+@pytest.mark.parametrize("kind", ["array", "Series", "list"])
+def test_statistics_reject_complex_numbers(call, name, kind):
+    values = [1 + 2j, 3 + 0j, 4 + 1j]
+    values = {"array": np.array(values), "Series": pd.Series(values), "list": values}[kind]
+    with pytest.raises(TypeError, match=f"{name} must be real numbers, not complex"):
+        call(values)
+
+
+# --- inputs to the statistics functions -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("call, message", [
+    (lambda: st.mean_ci("123"), "x must be numbers, not the str '123'"),
+    (lambda: st.mean_ci(b"5"), "x must be numbers, not the bytes b'5'"),
+    (lambda: st.welch_test("12", "34"), "a must be numbers"),
+    (lambda: st.adjust_pvalues("0.5"), "p must be numbers"),
+    (lambda: st.histogram_bins("5"), "x must be numbers"),
+    (lambda: st.largest_remainder("12", 3), "values must be numbers"),
+    (lambda: st.wilson_ci("12", 40), "successes must be numbers"),
+    (lambda: st.correlation_test([1.0, 2.0, 3.0], "123"), "y must be numbers"),
+], ids=["mean_ci", "mean_ci bytes", "welch_test", "adjust_pvalues", "histogram_bins", "largest_remainder",
+        "wilson_ci", "correlation_test"])
+def test_statistics_do_not_read_a_string_as_a_number(call, message):
+    with pytest.raises(TypeError, match=message):
+        call()
+
+
+def test_statistics_read_iterables_that_are_not_sequences():
+    expected = st.mean_ci([1.0, 2.0, 4.0])
+    assert st.mean_ci(v for v in [1.0, 2.0, 4.0]) == expected
+    assert st.mean_ci({"a": 1.0, "b": 2.0, "c": 4.0}.values()) == expected
+    assert st.mean_ci(map(float, [1, 2, 4])) == expected
+    pairs = st.correlation_test((v for v in [1.0, 2.0, 3.0, 4.0]), iter([1.0, 2.0, 3.0, 5.0]))
+    assert pairs == st.correlation_test([1.0, 2.0, 3.0, 4.0], [1.0, 2.0, 3.0, 5.0])
+
+
+@pytest.mark.parametrize("x, y", [
+    ([1.0, 2.0, 3.0], [1.0, 2.0, 3.0, 4.0]),
+    ([1.0, 2.0, 3.0, 4.0], [1.0]),  # raised an IndexError
+], ids=["3 and 4", "4 and 1"])
+def test_correlation_test_needs_paired_values(x, y):
+    with pytest.raises(ValueError, match=r"x and y must have the same length, since their values are paired"):
+        st.correlation_test(x, y)
+
+
+def test_correlation_test_rejects_unordered_values():
+    with pytest.raises(TypeError, match="x must be a sequence such as a list or an array, not a set"):
+        st.correlation_test({1.0, 2.0, 3.0, 4.0}, [1.0, 2.0, 3.0, 5.0])
+    with pytest.raises(TypeError, match="y must be a sequence .* not a dict_values"):
+        st.correlation_test([1.0, 2.0, 3.0, 4.0], {"a": 1.0, "b": 2.0, "c": 3.0, "d": 5.0}.values())
+
+
+def test_elementwise_statistics_name_their_arguments_when_shapes_differ():
+    with pytest.raises(ValueError, match=r"successes and n must have the same length.*\(3,\) and \(2,\)"):
+        st.wilson_ci([1, 2, 3], [10, 10])
+    with pytest.raises(ValueError, match=r"r1, n1, r2 and n2 must have matching shapes.*r1 \(3,\), n1 \(2,\)"):
+        st.compare_correlations_test([0.1, 0.2, 0.3], [10, 10], [0.3, 0.4], 10)
+    low, high = st.wilson_ci([1, 2, 3], 10)  # a single number still pairs with every element
+    assert low.shape == high.shape == (3,)
+    z, p = st.compare_correlations_test([0.1, 0.2], 10, [0.3, 0.4], 10)
+    assert z.shape == p.shape == (2,)
+
+
+# --- colour, colormap and count arguments ---------------------------------------------------------------------------
+
+SINGLE_COLOUR_CALLS = {
+    "lollipop": lambda ax, **kw: vc.lollipop(datasets.survey(), x="team", y="tenure_years", ax=ax, **kw),
+    "funnel": lambda ax, **kw: vc.funnel(SMALL, stage="k", value="a", ax=ax, **kw),
+    "bullet": lambda ax, **kw: vc.bullet(SMALL.head(1), label="k", value="a", ax=ax, **kw),
+    "upset": lambda ax, **kw: vc.upset(datasets.memberships(), **kw),
+    "quadrant_plot": lambda ax, **kw: vc.quadrant_plot(datasets.trial(), x="baseline", y="score", ax=ax, **kw),
+    "profile_bars": lambda ax, **kw: vc.profile_bars(datasets.survey(), columns=["team"], **kw),
+    "period_bars": lambda ax, **kw: vc.period_bars(datasets.sales().head(60), date="date", value="online", ax=ax,
+                                                   **kw),
+}
+
+
+@pytest.mark.parametrize("value", ["x", ["red", "blue"], ["red"]], ids=["unknown", "two colours", "a list of one"])
+@pytest.mark.parametrize("name", list(SINGLE_COLOUR_CALLS))
+def test_a_single_colour_argument_must_be_one_colour(name, value):
+    argument = "bar_color" if name == "bullet" else "color"
+    fig, ax = plt.subplots()
+    with pytest.raises(ValueError, match=rf"{argument} must be one colour, such as 'red'.*got {re.escape(repr(value))}"):
+        SINGLE_COLOUR_CALLS[name](ax, **{argument: value})
+    assert not (ax.lines or ax.collections or ax.patches)  # nothing drawn on the caller's Axes
+    assert plt.get_fignums() == [fig.number]
+    plt.close("all")
+    SINGLE_COLOUR_CALLS[name](None, **{argument: (0.2, 0.4, 0.6)})  # an RGB tuple is one colour
+
+
+@pytest.mark.parametrize("call, argument", [
+    (lambda **kw: vc.correlogram(datasets.measurements(), **kw), "cmap"),
+    (lambda **kw: vc.compare_correlations(datasets.measurements(), group="group", **kw), "cmap"),
+    (lambda **kw: vc.calendar_heatmap(datasets.sales().head(60), date="date", value="online", **kw), "cmap"),
+], ids=["correlogram", "compare_correlations", "calendar_heatmap"])
+def test_a_colormap_argument_must_name_a_colormap(call, argument):
+    with pytest.raises(ValueError, match=r"cmap must be a Matplotlib colormap name such as 'viridis', got 'C0', "
+                                         "which is a colour, not a colormap"):
+        call(**{argument: "C0"})
+    with pytest.raises(ValueError, match=r"cmap must be a Matplotlib colormap name such as 'viridis', got 'nope'$"):
+        call(**{argument: "nope"})
+    assert plt.get_fignums() == []
+    call(**{argument: plt.get_cmap("viridis")})  # a Colormap object is still accepted
+
+
+def test_calendar_heatmap_checks_its_missing_colour():
+    with pytest.raises(ValueError, match="missing_color must be one colour, such as 'red'.*got 'nope'"):
+        vc.calendar_heatmap(datasets.sales().head(60), date="date", value="online", missing_color="nope")
+
+
+@pytest.mark.parametrize("name", ["lollipop", "quadrant_plot", "profile_bars", "period_bars"])
+def test_a_colour_of_none_is_left_to_matplotlib(name):
+    SINGLE_COLOUR_CALLS[name](None, color=None)
+
+
+def test_calendar_heatmap_keeps_the_colormaps_missing_colour_for_none():
+    res = vc.calendar_heatmap(datasets.sales().head(60), date="date", value="online", missing_color=None)
+    (mesh,) = [c for ax in np.atleast_1d(res.axes) for c in ax.collections]
+    assert tuple(mesh.get_cmap().get_bad()) == (0.0, 0.0, 0.0, 0.0)  # the colormap's own: transparent
+
+
+@pytest.mark.parametrize("call", [
+    lambda: vc.palette(3, "notacmap"),
+    lambda: vc.waffle(datasets.survey(), category="team", colors="notacmap"),
+    lambda: vc.ridgeplot(datasets.measurements(), x="depth", group="group", colors="notacmap"),
+], ids=["palette", "waffle", "ridgeplot"])
+def test_colors_name_the_argument_for_an_unknown_colormap(call):
+    with pytest.raises(ValueError, match="colors must be a Matplotlib colormap name or a list of colours, "
+                                         "got 'notacmap'$"):
+        call()
+
+
+def test_palette_suggests_a_list_for_one_colour():
+    with pytest.raises(ValueError, match=r"got 'red'; for one colour use \['red'\]"):
+        vc.palette(3, "red")
+    assert vc.palette(3, ["red"]) == ["red"] * 3
+
+
+@pytest.mark.parametrize("n", [2.5, 2.0, -2, True, "3"])
+def test_palette_needs_a_whole_number_of_colours(n):
+    with pytest.raises(ValueError, match="n must be a whole number of at least 0"):
+        vc.palette(n)
+
+
+def test_palette_takes_zero_and_numpy_integers():
+    assert vc.palette(0) == []
+    assert vc.palette(np.int64(2)) == list(vc.OKABE_ITO[:2])
+
+
+@pytest.mark.parametrize("call, name", [
+    (lambda: vc.waffle(datasets.survey(), category="team", rows=2.0), "rows"),
+    (lambda: vc.waffle(datasets.survey(), category="team", columns=5.0), "columns"),
+    (lambda: vc.percent_grid(datasets.trial(), column="improved", facet="arm", col_wrap=2.0), "col_wrap"),
+    (lambda: vc.donut_grid(SMALL, col_wrap=2.0), "col_wrap"),
+    (lambda: vc.circular_bar(SMALL, label="k", value="a", gap=1.0), "gap"),
+    (lambda: vc.upset(datasets.memberships(), max_intersections=3.0), "max_intersections"),
+    (lambda: vc.histogram(datasets.trial(), x="score", facet="arm", col_wrap=2.0), "col_wrap"),
+], ids=["waffle rows", "waffle columns", "percent_grid", "donut_grid", "circular_bar", "upset", "histogram"])
+def test_counts_given_as_whole_floats_get_the_same_message_everywhere(call, name):
+    with pytest.raises(ValueError, match=rf"{name} must be a whole number of at least \d given as an int, "
+                                         rf"got the float \d\.0; use \d$"):
+        call()
+
+
+# --- no row holds every value a chart needs -------------------------------------------------------------------------
+
+
+def _apart(data, first, second):
+    """*data* with *first* missing in its first half and *second* in its second half: no row has both."""
+    d = data.copy().reset_index(drop=True)
+    half = len(d) // 2
+    d.loc[: half - 1, first] = None
+    d.loc[half:, second] = None
+    return d
+
+
+@pytest.mark.parametrize("call, message", [
+    (lambda: vc.correlogram(_apart(datasets.measurements(), "length", "width"), columns=["length", "width"]),
+     r"no row has a value in two of the columns \['length', 'width'\]"),
+    (lambda: vc.compare_correlations(_apart(datasets.measurements(), "length", "width"), group="group",
+                                     columns=["length", "width"]),
+     r"no row has a value in two of the columns \['length', 'width'\]"),
+    (lambda: vc.gantt(_apart(datasets.projects(), "start", "end"), task="task", start="start", end="end"),
+     r"no row has a value in each of \['start', 'end'\]"),
+    (lambda: vc.duration_plot(_apart(datasets.projects(), "start", "end"), "task", "start", "end", "work_start",
+                              "work_end"),
+     r"no row has a value in each of \['start', 'end'\]"),
+    (lambda: vc.raincloud(_apart(datasets.trial(), "arm", "score"), x="arm", y="score"),
+     r"no row has a value in each of \['arm', 'score'\]"),
+    (lambda: vc.timeseries_fill(_apart(datasets.sales(), "online", "store"), time="date", series=["online", "store"]),
+     "no time has values of both 'online' and 'store', so there is nothing to compare"),
+], ids=["correlogram", "compare_correlations", "gantt", "duration_plot", "raincloud", "timeseries_fill"])
+def test_a_chart_with_no_complete_row_raises_before_drawing(call, message):
+    with pytest.raises(ValueError, match=message):
+        call()
+    assert plt.get_fignums() == []
+
+
+def test_charts_still_draw_when_some_rows_are_complete():
+    d = _apart(datasets.measurements(), "length", "width")
+    d.loc[0, "length"] = 5.0
+    d.loc[1, "length"] = 4.0  # two complete rows
+    assert vc.correlogram(d, columns=["length", "width", "depth"]).table["n"].tolist() == [2, 77, 75]
+    p = datasets.projects()
+    p.loc[:2, "end"] = pd.NaT
+    assert vc.gantt(p, task="task", start="start", end="end").table["duration_days"].notna().sum() == 3
+    inner = datasets.projects().assign(work_start=pd.NaT)  # a missing inner window is documented: no inner bar
+    assert vc.duration_plot(inner, "task", "start", "end", "work_start", "work_end").table["inner_days"].isna().all()
+    # Rows of one time are averaged before the series are compared, so values on different rows still pair up.
+    long = pd.DataFrame({"t": [1, 1, 2, 2], "a": [1.0, None, 3.0, None], "b": [None, 2.0, None, 1.0]})
+    assert vc.timeseries_fill(long, time="t", series=["a", "b"]).table["difference"].tolist() == [-1.0, 2.0]
+
+
+def test_profile_scatters_marks_a_pair_with_no_complete_rows():
+    d = _apart(datasets.measurements(), "length", "width")
+    res = vc.profile_scatters(d, columns=["length", "width", "depth"])
+    empty = res.table.index[res.table["n"] == 0].tolist()
+    assert len(empty) == 1
+    ax = res.figure[0].axes[empty[0]]
+    assert ax.get_title(loc="left") == "n=0"
+    assert [t.get_text() for t in ax.texts] == ["no complete rows"]
+
+
+# --- a role column with no values -----------------------------------------------------------------------------------
+
+MEASURES = ["length", "width", "depth", "mass"]
+
+
+@pytest.mark.parametrize("call, column", [
+    (lambda: vc.dumbbell(SMALL.assign(k=np.nan), label="k", start="a", end="b"), "k"),
+    (lambda: vc.gantt(datasets.projects().assign(task=np.nan), task="task", start="start", end="end"), "task"),
+    (lambda: vc.duration_plot(datasets.projects().assign(task=np.nan), "task", "start", "end", "work_start",
+                              "work_end"), "task"),
+    (lambda: vc.quadrant_plot(datasets.measurements().assign(lab=np.nan), x="length", y="width", label="lab"), "lab"),
+    (lambda: vc.radar(datasets.measurements().assign(length=np.nan), metrics=MEASURES, group="group"), "length"),
+    (lambda: vc.pca(datasets.measurements().assign(length=np.nan), MEASURES), "length"),
+    (lambda: vc.pca_plot(datasets.measurements().assign(length=np.nan), MEASURES, group="group"), "length"),
+    (lambda: vc.profile_scatters(datasets.measurements().assign(length=np.nan), columns=["length", "width"]),
+     "length"),
+], ids=["dumbbell", "gantt", "duration_plot", "quadrant_plot", "radar", "pca", "pca_plot", "profile_scatters"])
+def test_an_all_missing_role_column_raises_naming_it(call, column):
+    with pytest.raises(ValueError, match=f"column '{column}' has no non-missing values"):
+        call()
+    assert plt.get_fignums() == []
+
+
+def test_quadrant_plot_writes_no_label_for_a_point_without_one():
+    d = datasets.measurements().head(10).assign(lab=list("abcdefghi") + [None])
+    texts = [t.get_text() for t in vc.quadrant_plot(d, x="length", y="width", label="lab").axes.texts]
+    assert "nan" not in texts and "None" not in texts
+    assert sum(len(t) == 1 for t in texts) == 9
+
+
+# --- options -------------------------------------------------------------------------------------------------------
+
+SORT_CALLS = {
+    "benchmark_bar": lambda sort: vc.benchmark_bar(datasets.trial(), x="arm", y="score", sort=sort),
+    "dumbbell": lambda sort: vc.dumbbell(SMALL, label="k", start="a", end="b", sort=sort),
+    "divergent_bar": lambda sort: vc.divergent_bar(SMALL, category="k", left="a", right="b", sort=sort),
+    "likert": lambda sort: vc.likert(datasets.survey(), items=["Tools are adequate"], levels=LIKERT_LEVELS, sort=sort),
+    "circular_bar": lambda sort: vc.circular_bar(SMALL, label="k", value="a", sort=sort),
+    "gantt": lambda sort: vc.gantt(datasets.projects(), task="task", start="start", end="end", sort=sort),
+    "duration_plot": lambda sort: vc.duration_plot(datasets.projects(), "task", "start", "end", "work_start",
+                                                   "work_end", sort=sort),
+}
+
+
+@pytest.mark.parametrize("sort", ["asc", "no", "False", None])
+@pytest.mark.parametrize("name", list(SORT_CALLS))
+def test_a_sort_flag_must_be_true_or_false(name, sort):
+    with pytest.raises(ValueError, match=rf"sort must be one of \[True, False\], got {re.escape(repr(sort))}"):
+        SORT_CALLS[name](sort)
+    assert plt.get_fignums() == []
+    SORT_CALLS[name](np.False_)
+
+
+@pytest.mark.parametrize("bw_method", ["asc", 0.0, -1.0, np.nan, np.inf, True, [0.5]])
+@pytest.mark.parametrize("call", [
+    lambda bw: vc.ridgeplot(datasets.measurements(), x="depth", group="group", bw_method=bw),
+    lambda bw: vc.raincloud(datasets.trial(), x="arm", y="score", bw_method=bw),
+], ids=["ridgeplot", "raincloud"])
+def test_bw_method_is_checked_before_drawing(call, bw_method):
+    with pytest.raises(ValueError, match="bw_method must be 'scott', 'silverman', a positive number or a callable"):
+        call(bw_method)
+    assert plt.get_fignums() == []
+
+
+@pytest.mark.parametrize("bw_method", [None, "scott", "silverman", 0.5, Fraction(1, 2), lambda kde: 0.4])
+def test_bw_method_accepts_what_scipy_accepts(bw_method):
+    vc.ridgeplot(datasets.measurements(), x="depth", group="group", bw_method=bw_method)
+
+
+@pytest.mark.parametrize("threshold", ["50", np.nan, np.inf, True])
+def test_lollipop_threshold_must_be_a_finite_number(threshold):
+    with pytest.raises(ValueError, match="threshold must be a finite number or None"):
+        vc.lollipop(datasets.survey(), x="team", y="tenure_years", threshold=threshold)
+
+
+@pytest.mark.parametrize("threshold", [Decimal("4"), Fraction(4)], ids=["Decimal", "Fraction"])
+def test_lollipop_takes_an_exact_threshold_as_its_float(threshold):
+    def faded(t):
+        ax = vc.lollipop(datasets.survey(), x="team", y="tenure_years", threshold=t).axes
+        return [list(np.atleast_1d(c.get_alpha())) for c in ax.collections]
+
+    assert faded(threshold) == faded(4.0)
+
+
+@pytest.mark.parametrize("ref_line", [np.nan, np.inf, -np.inf])
+def test_histogram_ref_line_must_be_finite(ref_line):
+    with pytest.raises(ValueError, match="ref_line must be 'mean', 'median', a number or None.*must be finite"):
+        vc.histogram(datasets.trial(), x="score", ref_line=ref_line)
+
+
+@pytest.mark.parametrize("value", [Fraction(1, 2), Decimal("0.5"), np.float32(0.5)], ids=["Fraction", "Decimal",
+                                                                                          "float32"])
+def test_exact_numbers_are_accepted_by_every_real_option(value):
+    expected = vc.circular_bar(SMALL, label="k", value="a", inner_radius=0.5).axes.get_ylim()
+    assert vc.circular_bar(SMALL, label="k", value="a", inner_radius=value).axes.get_ylim() == expected
+    vc.donut_grid(SMALL, min_label=value)
+    vc.stacked_percentages(datasets.trial(), group="arm", category="site", min_label=value)
+    vc.timeseries_fill(datasets.sales().head(30), time="date", series=["online", "store"], alpha=value)
+
+
+def test_stacked_percentages_rejects_an_order_given_twice():
+    with pytest.raises(TypeError, match="give category_order only; category_order_ is its deprecated alias"):
+        vc.stacked_percentages(datasets.survey(), group="team", category="remote", category_order=[False, True],
+                               category_order_=[True, False])
+
+
+# --- index level names and tuple column labels ---------------------------------------------------------------------
+
+INDEXED_CALLS = {
+    "lollipop": ("survey", "team", lambda d: vc.lollipop(d, x="team", y="tenure_years")),
+    "nested_pie": ("small", "o", lambda d: vc.nested_pie(d, outer="o", inner="k", value="a")),
+    "circular_bar": ("small", "a", lambda d: vc.circular_bar(d, label="k", value="a")),
+    "radar": ("measurements", "group", lambda d: vc.radar(d, metrics=["length", "width", "depth"], group="group")),
+    "sankey": ("network", "source", lambda d: vc.sankey(d, source="source", target="target", value="strength")),
+    "timeseries_fill": ("sales", "date", lambda d: vc.timeseries_fill(d, time="date", series=["online", "store"])),
+    "gantt": ("projects", "start", lambda d: vc.gantt(d, task="task", start="start", end="end")),
+    "duration_plot": ("projects", "start", lambda d: vc.duration_plot(d, "task", "start", "end", "work_start",
+                                                                      "work_end")),
+}
+
+
+@pytest.mark.parametrize("name", list(INDEXED_CALLS))
+def test_an_index_named_like_a_column_gives_the_same_table(name):
+    source, column, call = INDEXED_CALLS[name]
+    if name == "sankey":
+        pytest.importorskip("plotly")
+    data = _frame(source)
+    expected = call(data).table
+    indexed = data.set_index(data[column].rename(column))  # as set_index(column, drop=False) gives
+    res = call(indexed)
+    pd.testing.assert_frame_equal(res.table.reset_index(drop=True), expected.reset_index(drop=True))
+    assert indexed.index.name == column  # the caller's frame is left as it was
+
+
+def _tuple_labels(data):
+    d = data.copy()
+    d.columns = pd.MultiIndex.from_tuples([("m", c) for c in d.columns])
+    return d
+
+
+def _m(*columns):
+    return [("m", c) for c in columns]
+
+
+TUPLE_CALLS = {
+    "lollipop": ("survey", lambda d, c: vc.lollipop(d, x=c("team")[0], y=c("tenure_years")[0])),
+    "divergent_bar": ("small", lambda d, c: vc.divergent_bar(d, *c("k", "a", "b"))),
+    "radar": ("measurements", lambda d, c: vc.radar(d, c("length", "width", "depth"), c("group")[0])),
+    "sankey": ("network", lambda d, c: vc.sankey(d, *c("source", "target", "strength"))),
+    "timeseries_fill": ("sales", lambda d, c: vc.timeseries_fill(d, c("date")[0], c("online", "store"))),
+    "gantt": ("projects", lambda d, c: vc.gantt(d, *c("task", "start", "end"))),
+    "duration_plot": ("projects", lambda d, c: vc.duration_plot(d, *c("task", "start", "end", "work_start",
+                                                                      "work_end"))),
+    "donut_grid": ("small", lambda d, c: vc.donut_grid(d, columns=c("a", "b"))),
+}
+
+
+@pytest.mark.parametrize("name", list(TUPLE_CALLS))
+def test_tuple_column_labels_work_like_plain_ones(name):
+    source, call = TUPLE_CALLS[name]
+    if name == "sankey":
+        pytest.importorskip("plotly")
+    data = _frame(source)
+    expected = call(data, lambda *c: list(c)).table
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # pandas 3 warns when a short key adds a column to MultiIndex columns
+        res = call(_tuple_labels(data), _m)
+    assert res.table.shape == expected.shape
+    numbers = [i for i in range(expected.shape[1]) if pd.api.types.is_numeric_dtype(expected.iloc[:, i])]
+    assert numbers
+    for i in numbers:  # the numbers match; labels in the table are the tuples given
+        np.testing.assert_array_equal(res.table.iloc[:, i].to_numpy(), expected.iloc[:, i].to_numpy())
+
+
+# --- float32 and float16 values against a float64 threshold or centre ---------------------------------------------
+
+
+def _precision_frame(kind):
+    values = np.array([0.7] * 4 + [0.9] * 4, dtype=kind.lower())
+    return pd.DataFrame({"g": ["a"] * 4 + ["b"] * 4, "y": pd.array(values, dtype=kind)})
+
+
+@pytest.mark.parametrize("threshold", [0.7, "mean"])
+@pytest.mark.parametrize("call", [
+    lambda d, t: vc.centered_bar(d, x="g", y="y", threshold=t).table["n_above"],
+    lambda d, t: vc.benchmark_bar(d, x="g", y="y", threshold=t, classify="mean").table["status"],
+], ids=["centered_bar", "benchmark_bar"])
+@pytest.mark.parametrize("dtype", ["float32", "Float32", "float16"])
+def test_lower_precision_values_are_classified_as_in_float64(dtype, call, threshold):
+    assert call(_precision_frame(dtype), threshold).tolist() == call(_precision_frame("float64"), threshold).tolist()
+
+
+@pytest.mark.parametrize("dtype", ["float32", "Float32", "float16"])
+def test_lower_precision_values_on_the_threshold_or_centre_count_as_at_or_above(dtype):
+    frame = _precision_frame
+    assert vc.centered_bar(frame(dtype), x="g", y="y", threshold=0.7).table["n_above"].tolist() == [4, 4]
+    assert vc.centered_bar(frame(dtype), x="g", y="y", threshold=0.7).info["threshold"] == 0.7
+    points = pd.DataFrame({"x": [1.6, 6.8, 7.2, 5.2], "y": [1.0, 3, 2, 4]})  # 5.2 is the mean of x
+    expected = vc.quadrant_plot(points, x="x", y="y").table["n"].tolist()
+    assert vc.quadrant_plot(points.astype(dtype), x="x", y="y").table["n"].tolist() == expected == [2, 0, 1, 1]
+    groups = points.assign(g=["a", "b", "c", "d"], x=points["x"].astype(dtype))
+    assert vc.centered_bar(groups, x="g", y="x").table["n_above"].tolist() == [0, 1, 1, 1]
+
+
+def test_lower_precision_values_just_below_a_threshold_stay_below():
+    d = pd.DataFrame({"g": ["a"] * 3, "y": np.array([0.7, 0.6999999, 0.71], dtype="float32")})
+    assert vc.centered_bar(d, x="g", y="y", threshold=0.7).table["n_above"].tolist() == [2]
+    assert (pd.Series(d["y"]) >= 0.7).sum() == 2  # as pandas counts them
+
+
+# --- seeds and dataset sizes ----------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("seed, message", [
+    (True, "seed must be a whole number of at least 0, got True"),
+    (-1, "seed must be a whole number of at least 0, got -1"),
+    (2.0, "seed must be a whole number of at least 0 given as an int, got the float 2.0; use 2"),
+    ("1", "seed must be a whole number of at least 0, got '1'"),
+])
+@pytest.mark.parametrize("call", [
+    lambda seed: datasets.trial(seed=seed),
+    lambda seed: datasets.sales(seed=seed),
+    lambda seed: datasets.memberships(seed=seed),
+    lambda seed: vc.raincloud(datasets.trial(), x="arm", y="score", seed=seed),
+    lambda seed: vc.estimation_plot(datasets.trial(), x="arm", y="score", n_resamples=50, seed=seed),
+], ids=["trial", "sales", "memberships", "raincloud", "estimation_plot"])
+def test_a_seed_must_be_a_whole_number_of_at_least_zero(call, seed, message):
+    with pytest.raises(ValueError, match=re.escape(message)):
+        call(seed)
+    assert plt.get_fignums() == []
+
+
+def test_seeds_may_be_numpy_integers_and_generators():
+    assert datasets.trial(seed=np.int64(1)).equals(datasets.trial(seed=1))
+    vc.raincloud(datasets.trial(), x="arm", y="score", seed=np.random.default_rng(1))
+    assert datasets.survey(seed=None).shape == (300, 8)
+
+
+@pytest.mark.parametrize("seed, message", [
+    (2.7, "seed must be a whole number of at least 0, got 2.7"),  # was truncated to 2
+    (-1, "seed must be a whole number of at least 0, got -1"),
+    (2**40, "seed must be below 2**32"),
+    (np.random.default_rng(1), "seed must be a whole number of at least 0, got Generator"),
+])
+def test_network_map_seed_is_what_networkx_takes(seed, message):
+    pytest.importorskip("networkx")
+    with pytest.raises(ValueError, match=re.escape(message)):
+        vc.network_map(datasets.network(), "source", "target", "strength", seed=seed)
+    vc.network_map(datasets.network(), "source", "target", "strength", seed=np.int64(3))
+
+
+@pytest.mark.parametrize("call, name", [
+    (lambda size: datasets.trial(n_per_group=size), "n_per_group"),
+    (lambda size: datasets.survey(n=size), "n"),
+])
+@pytest.mark.parametrize("size", [0, -1, 2.0, True])
+def test_dataset_sizes_must_be_whole_numbers_of_at_least_one(call, name, size):
+    with pytest.raises(ValueError, match=f"{name} must be a whole number of at least 1"):
+        call(size)
+
+
+# --- nothing to analyse ---------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("value", [0.0, 5.0, 0.1])
+@pytest.mark.parametrize("call", [
+    lambda d: vc.pca(d, MEASURES, scale=False),
+    lambda d: vc.pca_plot(d, MEASURES, scale=False),
+], ids=["pca", "pca_plot"])
+def test_unscaled_pca_of_constant_features_raises(call, value):
+    d = datasets.measurements().assign(**{c: value for c in MEASURES})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # gave NaN ratios with "invalid value encountered in divide"
+        with pytest.raises(ValueError, match=r"every feature is constant, so there is no variance to analyse"):
+            call(d)
+    assert plt.get_fignums() == []
+    one_varies = d.assign(length=datasets.measurements()["length"])
+    assert vc.pca(one_varies, MEASURES, scale=False)["explained_variance_ratio"].iloc[0] == 1.0
+
+
+# --- upset input forms ----------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("sets", [[[1, 2, 3], [3, 4]], [{1, 2, 3}, {3, 4}], "abc", 3],
+                         ids=["list of lists", "list of sets", "str", "int"])
+def test_upset_needs_a_mapping_or_a_frame(sets):
+    with pytest.raises(TypeError, match="sets must be a mapping of set names to members, such as"):
+        vc.upset(sets)
+
+
+@pytest.mark.parametrize("members", ["abc", b"abc"], ids=["str", "bytes"])
+def test_upset_does_not_split_a_text_member_into_characters(members):
+    with pytest.raises(TypeError, match=r"the members of set\(s\) \['A', 'B'\] are given as one"):
+        vc.upset({"A": members, "B": members})
+    assert vc.upset({"A": [members], "B": [members, "x"]}).table["size"].tolist() == [1, 1]
+
+
+def test_upset_accepts_a_series_of_sets_and_rejects_a_bool_min_size():
+    assert vc.upset(pd.Series({"A": {1, 2}, "B": {2, 3}})).table["size"].sum() == 3
+    with pytest.raises(ValueError, match="min_size must be a finite number, got True"):
+        vc.upset({"A": [1, 2], "B": [2, 3]}, min_size=True)
+    with pytest.raises(ValueError, match="column 'A' appears 2 times in sets"):
+        vc.upset(pd.DataFrame([[True, False, True]], columns=["A", "B", "A"]))
+
+
+# --- negative flows and weights -------------------------------------------------------------------------------------
+
+FLOWS = pd.DataFrame({"from": ["a", "b"], "to": ["b", "c"], "amount": [1.0, -1.0]})
+
+
+def test_sankey_names_the_column_with_a_negative_flow():
+    pytest.importorskip("plotly")
+    with pytest.raises(ValueError, match="flow values in 'amount' must be non-negative"):
+        vc.sankey(FLOWS, "from", "to", "amount")
+    with pytest.raises(ValueError, match="flow values in 'amount' must be finite"):  # not "non-negative" for -inf
+        vc.sankey(FLOWS.assign(amount=[1.0, -np.inf]), "from", "to", "amount")
+
+
+def test_network_map_names_the_column_with_a_negative_weight():
+    pytest.importorskip("networkx")
+    with pytest.raises(ValueError, match="edge weights in 'amount' must be non-negative"):
+        vc.network_map(FLOWS, "from", "to", "amount")

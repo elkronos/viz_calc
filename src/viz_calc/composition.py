@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import numbers
 from collections.abc import Iterable, Mapping, Sequence
+from decimal import Decimal
 from typing import Any, Literal
 
 import matplotlib.pyplot as plt
@@ -25,24 +26,30 @@ from ._core import (
     abbreviate,
     center_labels,
     check_choice,
+    check_color,
+    check_count,
     check_dataframe,
     check_distinct,
     check_finite,
     check_has_values,
     check_not_reserved,
     check_numeric,
+    check_unique_labels,
     cleanup_on_error,
+    column_items,
     column_list,
     foreground,
     get_ax,
     group_key,
     group_label,
     group_mask,
+    is_number_column,
     level_codes,
     level_label,
     level_mask,
     level_percent,
     palette,
+    plain_index,
     safe_sum,
     select_columns,
     slot_colors,
@@ -57,17 +64,18 @@ __all__ = ["waffle", "percent_grid", "stacked_percentages", "donut_grid", "neste
            "waterfall", "funnel", "bullet", "upset"]
 
 
-def _check_count(name: str, value: Any, minimum: int = 1) -> None:
-    """Raise unless *value* is an integer of at least *minimum* (a grid size, a gap)."""
-    if isinstance(value, bool) or not isinstance(value, (int, np.integer)) or value < minimum:
-        raise ValueError(f"{name} must be an integer >= {minimum}, got {value!r}")
+def _check_real(name: str, value: Any, minimum: float = -math.inf) -> float:
+    """*value* as a float, after checking it is a finite number of at least *minimum* (a label threshold, a radius).
 
-
-def _check_real(name: str, value: Any, minimum: float = -math.inf) -> None:
-    """Raise unless *value* is a finite number of at least *minimum* (a label threshold, a radius)."""
-    if isinstance(value, bool) or not isinstance(value, numbers.Real) or not minimum <= value < math.inf:
+    A ``Fraction`` or a ``Decimal`` is accepted, as in :func:`check_range`, and
+    comes back as a float that Matplotlib can use.
+    """
+    real = isinstance(value, (numbers.Real, Decimal)) and not isinstance(value, (bool, np.bool_))
+    number = float(value) if real else math.nan
+    if not minimum <= number < math.inf:
         at_least = f" >= {minimum:g}" if minimum > -math.inf else ""
         raise ValueError(f"{name} must be a finite number{at_least}, got {value!r}")
+    return number
 
 
 def _missing_rows(data: pd.DataFrame, columns: Sequence[str], label: str | None = None) -> list[Any]:
@@ -115,8 +123,8 @@ def waffle(
     check_dataframe(data, [category, value])
     check_distinct(category=category, value=value)
     check_not_reserved(["value", "percent", "tiles"], category=category)
-    _check_count("rows", rows)
-    _check_count("columns", columns)
+    check_count("rows", rows)
+    check_count("columns", columns)
     check_has_values(data, category, value)
     totals = _aggregate(data, category, value)
     unknown = data[category].isna()  # rows without a category still count towards the total
@@ -207,7 +215,7 @@ def percent_grid(
     """
     check_dataframe(data, [column, facet])
     check_distinct(column=column, facet=facet)
-    _check_count("col_wrap", col_wrap)
+    check_count("col_wrap", col_wrap)
     st._check_level(level)
     colors = slot_colors(colors, ("success", "other"))
     check_has_values(data, column)
@@ -283,21 +291,24 @@ def stacked_percentages(
     scale. A group with no non-missing answers is drawn empty, with ``n=0``
     and ``nan`` percentages in the table.
 
-    ``category_order_`` is a deprecated alias of *category_order*.
+    ``category_order_`` is a deprecated alias of *category_order*; passing
+    both raises ``TypeError``.
     """
     if category_order_ is not None:
         import warnings
 
+        if category_order is not None:
+            raise TypeError("give category_order only; category_order_ is its deprecated alias")
         # stacklevel 3: past cleanup_on_error's wrapper to the caller's line
         warnings.warn("category_order_ is deprecated; use category_order", FutureWarning, stacklevel=3)
-        category_order = category_order if category_order is not None else category_order_
+        category_order = category_order_
     check_dataframe(data, [group, category])
     if group == category:
         raise ValueError(f"group and category must be different columns; both are {group!r}")
     reserved = [c for c in (group, category) if c in ("n", "percent")]
     if reserved:
         raise ValueError(f"rename column(s) {reserved}: 'n' and 'percent' are the names of the output columns")
-    _check_real("min_label", min_label)
+    min_label = _check_real("min_label", min_label)
     groups = with_missing(_levels(data[group], group_order), data[group])
     cats = _levels(data[category], category_order, complete=True, allow_absent=True)
     # crosstab aligns its inputs on the index, which fails on repeated labels (pd.concat) in pandas 3
@@ -362,10 +373,11 @@ def donut_grid(
     """
     columns = None if columns is None else column_list("columns", columns, distinct=True)
     check_dataframe(data, columns or [])
-    _check_count("col_wrap", col_wrap)
-    _check_real("min_label", min_label)
+    check_count("col_wrap", col_wrap)
+    min_label = _check_real("min_label", min_label)
     columns = columns if columns is not None else [
-        c for c in data.columns if pd.api.types.is_numeric_dtype(data[c]) and not pd.api.types.is_bool_dtype(data[c])]
+        c for c, s in column_items(data) if is_number_column(s)]
+    check_dataframe(data, columns)  # a column picked by default may have a repeated label
     if not columns:
         raise ValueError("donut_grid needs at least one category column: columns= is empty or data has no "
                          "numeric (non-boolean) columns")
@@ -405,7 +417,7 @@ def donut_grid(
     share = values / np.where(totals == 0, np.nan, totals)[:, None] * 100  # nan for an all-zero row
     # Built column by column (not with melt), so data columns named "row" or "percent" cannot collide.
     row_labels = data.index.to_flat_index().take(np.tile(np.arange(n), len(columns)))  # keeps the index dtype
-    table = pd.DataFrame({"row": row_labels, "category": pd.Index(columns).repeat(n),
+    table = pd.DataFrame({"row": row_labels, "category": pd.Index(columns, tupleize_cols=False).repeat(n),
                           "percent": share.ravel(order="F")})
     return VizResult(fig, axes, table)
 
@@ -531,16 +543,17 @@ def circular_bar(
     if ax is not None and getattr(ax, "name", None) != "polar":
         raise ValueError("circular_bar needs a polar Axes, e.g. plt.subplot(projection='polar')")
     check_dataframe(data, [label, value, group])
+    check_choice("sort", sort, [True, False])
     check_distinct(value=value, group=group)
     check_numeric(data, value)
     check_finite(data, value)
     check_has_values(data, label, value)
-    _check_count("gap", gap, minimum=0)
-    _check_real("inner_radius", inner_radius, minimum=0)
+    check_count("gap", gap, minimum=0)
+    inner_radius = _check_real("inner_radius", inner_radius, minimum=0)
     if (data[value] < 0).any():
         raise ValueError("circular_bar values must be non-negative")
     # dict.fromkeys: one column may play two roles (label="city", group="city"), but must be selected once
-    d = select_columns(data, dict.fromkeys([label, value] + ([group] if group is not None else []))).copy()
+    d = plain_index(select_columns(data, dict.fromkeys([label, value] + ([group] if group is not None else []))))
     # a group column with no values: every row goes to the "(missing)" cluster below
     groups = (_levels(d[group]) if d[group].notna().any() else []) if group is not None else [None]
     cols = palette(len(groups), colors)
@@ -707,6 +720,7 @@ def funnel(
     check_numeric(data, value)
     check_finite(data, value)
     check_has_values(data, stage, value)
+    check_color("color", color)
     missing = _missing_rows(data, [value], stage)
     if missing:
         raise ValueError(f"{value!r} is missing for stage(s) {missing}; a funnel needs a value for every stage")
@@ -804,7 +818,7 @@ def bullet(
     ----------
     Few, S. (2013). *Bullet Graph Design Specification*. Perceptual Edge.
     """
-    bands = [] if bands is None else column_list("bands", bands)  # also accepts NumPy arrays and Series
+    bands = [] if bands is None else column_list("bands", bands, allow_none=True)  # also NumPy arrays and Series
     data = check_dataframe(data)
     names = [b for b in bands if isinstance(b, str) or b in data.columns]  # numbers may label columns too
     band_cols = names if len(names) == len(bands) else [b for b in bands if isinstance(b, str)]
@@ -821,6 +835,8 @@ def bullet(
     check_numeric(data, value, *([target] if target is not None else []), *band_cols)
     check_finite(data, value, *([target] if target is not None else []), *band_cols)
     check_has_values(data, label, value)
+    if bar_color is not None:
+        check_color("bar_color", bar_color)
     n = len(data)
     if ax is not None and n != 1:
         raise ValueError(f"bullet draws one panel per row, so ax= needs data with a single row, got {n} rows; "
@@ -892,14 +908,17 @@ def upset(
     Parameters
     ----------
     sets
-        A mapping ``{name: iterable of members}`` or a DataFrame of boolean
-        membership columns (one row per element). Missing values (``None``,
-        ``NaN``, ``NaT``, ``pd.NA``) are not members, in either form. One set
-        or more, with at least one member between them; ``"size"`` and
-        ``"degree"`` cannot be set names, as they name the table's count
-        columns.
+        A mapping ``{name: iterable of members}`` (a text value is one
+        member, so ``{"A": ["abc"]}``, not ``{"A": "abc"}``) or a DataFrame
+        of boolean membership columns (one row per element). Missing values
+        (``None``, ``NaN``, ``NaT``, ``pd.NA``) are not members, in either
+        form. One set or more, with at least one member between them;
+        ``"size"`` and ``"degree"`` cannot be set names, as they name the
+        table's count columns.
     min_size
-        Hide intersections smaller than this (a number).
+        Hide intersections smaller than this (a number, not a bool). Above
+        the largest intersection it hides them all, leaving the bars and the
+        table empty.
     max_intersections
         Show at most this many, keeping the largest (a positive integer;
         ``None`` shows all).
@@ -919,10 +938,22 @@ def upset(
     UpSet: visualization of intersecting sets. *IEEE TVCG*, 20(12), 1983–1992.
     """
     check_choice("sort_by", sort_by, ["size", "degree"])
-    if not (isinstance(min_size, numbers.Real) and math.isfinite(min_size)):
+    if isinstance(min_size, bool) or not (isinstance(min_size, numbers.Real) and math.isfinite(min_size)):
         raise ValueError(f"min_size must be a finite number, got {min_size!r}")
     if max_intersections is not None:
-        _check_count("max_intersections", max_intersections)
+        check_count("max_intersections", max_intersections)
+    if color is not None:
+        check_color("color", color)
+    if isinstance(sets, pd.DataFrame):
+        check_unique_labels(sets, sets.columns, "sets")
+    elif isinstance(sets, (str, bytes)) or not hasattr(sets, "items"):  # a Mapping, or a Series of sets
+        raise TypeError("sets must be a mapping of set names to members, such as {'A': [1, 2], 'B': [2, 3]}, or a "
+                        f"DataFrame of True/False membership columns; got {type(sets).__name__}")
+    else:
+        text = [k for k, v in sets.items() if isinstance(v, (str, bytes))]
+        if text:  # its characters would be read as the members
+            raise TypeError(f"the members of set(s) {text} are given as one {type(sets[text[0]]).__name__}; give a "
+                            f"list or set of members, such as {{{text[0]!r}: [{sets[text[0]]!r}]}}")
     if isinstance(sets, pd.DataFrame):
         for c in sets.columns:
             bad = [v for v in pd.unique(sets[c].dropna()) if v not in (True, False)]  # 0/1 compare equal to bools

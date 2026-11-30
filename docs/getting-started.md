@@ -25,8 +25,9 @@ Matplotlib already install.
 
 ## The one pattern to learn
 
-Every chart function takes a DataFrame first (`upset` also accepts a dict of
-sets) and column names as keywords, and returns a
+Every chart function takes a pandas DataFrame first (`upset` also accepts a
+dict of sets; convert a polars DataFrame or a pyarrow Table with
+`.to_pandas()`) and column names as keywords, and returns a
 [`VizResult`](api.md#viz_calc.VizResult):
 
 ```python
@@ -165,6 +166,11 @@ additions. How you change a chart's colours depends on what it colours:
 In `animated_bubble`, `color=` names the **column** whose categories set the
 bubble colours; the colours themselves go in `colors=`.
 
+A `color=` or `bar_color=` that is not one colour (a list included), a colour
+in `colors=` that Matplotlib does not know, and a name that is not one of
+Matplotlib's colormaps raise a `ValueError` naming the argument before
+anything is drawn.
+
 viz_calc leaves the Matplotlib style to you. Marks drawn straight on the axes
 background (means and confidence intervals, error bars, reference and zero
 lines, labels beside bars, `pca_plot`'s loading labels, `upset`'s bars and
@@ -262,7 +268,13 @@ same thing everywhere. The exceptions are listed here.
   `period_bars`, `timeseries_fill` (a numeric time column included),
   `calendar_heatmap` and `animated_bubble`, and in `pca_plot` and `radar`.
   `sankey` and `network_map` reject infinite flows and edge weights. Missing
-  values are handled as each function describes.
+  values are handled as each function describes; `gantt`, `duration_plot`,
+  `raincloud`, `timeseries_fill`, `correlogram` and `compare_correlations`
+  raise an error when no row holds all the values they need (such as both
+  dates of a task), as there would be nothing to draw. A complex column
+  raises an error naming it wherever a chart expects numbers, rather than
+  being drawn by its real part, and the numeric columns a chart picks by
+  default leave it out.
 * **Missing groups.** Rows whose group is missing are not dropped by the
   charts that describe the data: `lollipop`, `divergent_bar`,
   `stacked_percentages` (`group`), `percent_grid` (`facet`), `histogram`
@@ -283,8 +295,15 @@ same thing everywhere. The exceptions are listed here.
   selected as a column. One known limitation comes from pandas itself, which
   treats the labels 0 and False, and 1 and True, as the same key: in a frame
   with both 0 and False (or 1 and True) as column labels, selecting either
-  label returns both columns, and viz_calc treats them as one column passed
-  twice. Rename one of them first.
+  label returns both columns, so a chart given either label raises an error
+  that names both. Rename one of them first. A label that appears twice in
+  the frame (joining frames side by side can give one) raises an error too
+  when a chart uses that column or would pick it by default; repeated labels
+  a chart does not use are ignored. A column labelled `None` cannot be used
+  in any role, since `None` means "no column", and a list of columns may not
+  hold it. In a frame with MultiIndex columns, a column is named by its full
+  tuple label. An index level named like a column, as
+  set_index("date", drop=False) leaves, does not change the result.
 
 ## Example datasets
 

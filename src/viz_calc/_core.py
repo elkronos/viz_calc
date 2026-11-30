@@ -12,13 +12,14 @@ from decimal import Decimal
 from fractions import Fraction
 from typing import Any, ParamSpec, TypeVar
 
+import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from matplotlib.axes import Axes
 from matplotlib.axis import Axis
 from matplotlib.category import StrCategoryFormatter
-from matplotlib.colors import is_color_like, to_hex, to_rgb, to_rgba
+from matplotlib.colors import Colormap, is_color_like, to_hex, to_rgb, to_rgba
 from matplotlib.figure import FigureBase
 from matplotlib.text import Text
 from matplotlib.ticker import FixedFormatter, FuncFormatter, ScalarFormatter
@@ -139,22 +140,69 @@ class VizResult:
 
 
 def check_dataframe(data: Any, columns: Iterable[str | None] = ()) -> pd.DataFrame:
-    """Raise a clear error unless *data* is a DataFrame containing *columns*."""
+    """Raise a clear error unless *data* is a DataFrame containing *columns*, each as one column.
+
+    A label that selects more than one column (a repeated label, or 0 next
+    to False and 1 next to True, which pandas treats as one label) is
+    rejected, since ``data[label]`` would then be a frame.
+    """
     if not isinstance(data, pd.DataFrame):
-        raise TypeError(f"data must be a pandas DataFrame, got {type(data).__name__}")
-    missing = [c for c in columns if c is not None and c not in data.columns]
+        kind = type(data)
+        name = kind.__qualname__ if kind.__module__ == "builtins" else f"{kind.__module__}.{kind.__qualname__}"
+        hint = "; convert it first with .to_pandas()" if hasattr(data, "to_pandas") else ""
+        raise TypeError(f"data must be a pandas DataFrame, got {name}{hint}")
+    columns = [c for c in columns if c is not None]
+    missing = [c for c in columns if c not in data.columns]
     if missing:
         raise KeyError(f"column(s) not found in data: {missing}. Available: {list(data.columns)}")
+    check_unique_labels(data, columns)
     if data.empty:
         raise ValueError("data has no rows")
     return data
 
 
+def check_unique_labels(data: pd.DataFrame, columns: Iterable[Any], name: str = "data") -> None:
+    """Raise unless each label in *columns* selects one column of *data* (called *name*) as a Series; ``None`` is skipped."""
+    for c in columns:
+        if c is None or data.columns.is_unique and not isinstance(data.columns, pd.MultiIndex):
+            continue
+        loc = data.columns.get_loc(c)
+        if isinstance(loc, (int, np.integer)):
+            continue
+        labels = list(data.columns[loc])
+        partial = isinstance(data.columns, pd.MultiIndex) and not (isinstance(c, tuple) and len(c) == data.columns.nlevels)
+        if len(labels) == 1 and not partial:  # pandas 2: a full tuple found once, in columns where others repeat
+            repeated = list(dict.fromkeys(data.columns[data.columns.duplicated()]))
+            raise ValueError(f"column {c!r} cannot be used while {name} repeats the column label(s) {repeated}: pandas "
+                             "then selects it as a frame; give each column its own label")
+        if len(labels) > 1 and len({str(lab) for lab in labels}) == 1:  # one label repeated, a full tuple too
+            raise ValueError(f"column {c!r} appears {len(labels)} times in {name}; give each column its own label")
+        if isinstance(data.columns, pd.MultiIndex):
+            raise ValueError(f"column {c!r} matches {len(labels)} columns in {name}, {labels}; "
+                             "name one of them by its full label")
+        raise ValueError(f"column {c!r} matches {len(labels)} columns in {name}, {labels}: pandas treats these labels "
+                         "as one (as it does 0 and False, and 1 and True), so they cannot be used as different "
+                         "columns; rename one of them")
+
+
 def check_numeric(data: pd.DataFrame, *columns: str) -> None:
-    """Raise unless every column in *columns* has a numeric dtype."""
+    """Raise unless every column in *columns* has a numeric dtype of real numbers.
+
+    A complex column is rejected too: it would be drawn and summarised by
+    its real part alone.
+    """
     bad = [c for c in columns if not pd.api.types.is_numeric_dtype(data[c])]
     if bad:
         raise TypeError(f"column(s) must be numeric: {bad}")
+    complex_ = [c for c in columns if pd.api.types.is_complex_dtype(data[c])]
+    if complex_:
+        raise TypeError(f"column(s) must hold real numbers, not complex: {complex_}")
+
+
+def is_number_column(values: pd.Series) -> bool:
+    """Whether *values* holds real numbers other than booleans, the kind of column a chart picks by default."""
+    return (pd.api.types.is_numeric_dtype(values) and not pd.api.types.is_bool_dtype(values)
+            and not pd.api.types.is_complex_dtype(values))
 
 
 def check_finite(data: pd.DataFrame, *columns: str) -> None:
@@ -195,6 +243,23 @@ def check_count(name: str, value: Any, minimum: int = 1) -> None:
         raise ValueError(f"{name} must be a whole number of at least {minimum}, got {value!r}")
 
 
+def check_seed(seed: Any, generators: bool = True) -> None:
+    """Raise unless *seed* is ``None``, an ``int`` of at least 0, or a NumPy ``Generator``, ``BitGenerator`` or ``SeedSequence``.
+
+    These are the seeds :func:`numpy.random.default_rng` takes, as
+    :func:`viz_calc.stats.bootstrap_ci` checks them. With
+    ``generators=False`` (networkx layouts) only ``None`` or an ``int``
+    below 2**32 is accepted.
+    """
+    if seed is None:
+        return
+    if generators and isinstance(seed, (np.random.Generator, np.random.BitGenerator, np.random.SeedSequence)):
+        return
+    check_count("seed", seed, minimum=0)
+    if not generators and seed >= 2**32:
+        raise ValueError(f"seed must be below 2**32, got {seed!r}")
+
+
 def check_range(name: str, value: Any, low: float, high: float, include_high: bool = True) -> float:
     """*value* as a float, after checking it is a real number from *low* to *high* (inclusive unless told otherwise).
 
@@ -212,11 +277,51 @@ def check_range(name: str, value: Any, low: float, high: float, include_high: bo
     return number
 
 
+def float_eps(values: Any) -> float:
+    """Machine epsilon of the float type *values* are stored in (nullable and Arrow ones too); float64's otherwise.
+
+    float32 and float16 values carry more rounding than float64 ones
+    (``float32(0.7)`` is 0.699999988), so a tolerance for rounding error in
+    them is wider.
+    """
+    dtype = getattr(values, "dtype", None)
+    dtype = getattr(dtype, "numpy_dtype", dtype)
+    if isinstance(dtype, np.dtype) and dtype.kind == "f":
+        return float(np.finfo(dtype).eps)
+    return float(np.finfo(float).eps)
+
+
+def stored_threshold(threshold: float, values: Any) -> float:
+    """*threshold* rounded to the float type of *values*, as pandas compares ``values >= threshold``.
+
+    For float32 or float16 values that is the threshold in their own
+    precision, so float32 0.7 counts as at or above 0.7; other values compare
+    with *threshold* itself.
+    """
+    dtype = getattr(values, "dtype", None)
+    dtype = getattr(dtype, "numpy_dtype", dtype)
+    if isinstance(dtype, np.dtype) and dtype.kind == "f" and dtype.itemsize < 8:
+        with np.errstate(over="ignore"):  # beyond float16's range the threshold is infinite there too
+            return float(dtype.type(threshold))
+    return float(threshold)
+
+
 def check_has_values(data: pd.DataFrame, *columns: str | None) -> None:
     """Raise unless every column in *columns* has at least one non-missing value."""
     for c in columns:
         if c is not None and not data[c].notna().any():
             raise ValueError(f"column {c!r} has no non-missing values")
+
+
+def check_complete(data: pd.DataFrame, *columns: Any) -> None:
+    """Raise unless some row has a value in every column of *columns*; ``None`` entries are skipped.
+
+    Each column may have values while no row has all of them, which would
+    leave nothing to draw.
+    """
+    columns = [c for c in columns if c is not None]
+    if columns and not select_columns(data, columns).notna().all(axis=1).any():
+        raise ValueError(f"no row has a value in each of {columns}, so there is nothing to draw")
 
 
 def check_not_reserved(reserved: Sequence[str], **roles: Any) -> None:
@@ -245,12 +350,14 @@ def check_distinct(**roles: str | None) -> None:
         seen[column] = role
 
 
-def column_list(name: str, columns: Any, distinct: bool = False) -> list[Any]:
+def column_list(name: str, columns: Any, distinct: bool = False, allow_none: bool = False) -> list[Any]:
     """*columns* (any iterable of column names) as a list.
 
     A lone string is rejected rather than split into its characters, which
-    could silently pick single-letter columns. With ``distinct=True`` a
-    repeated column is rejected too, rather than used twice.
+    could silently pick single-letter columns, and so is a ``None`` entry,
+    which means "no column" (``allow_none=True`` keeps it, for a list that
+    may hold numbers instead of names). With ``distinct=True`` a repeated
+    column is rejected too, rather than used twice.
     """
     if isinstance(columns, str):
         raise TypeError(f"{name} must be a list of column names, not a str; use [{columns!r}] for one column")
@@ -258,10 +365,31 @@ def column_list(name: str, columns: Any, distinct: bool = False) -> list[Any]:
         columns = list(columns)
     except TypeError:
         raise TypeError(f"{name} must be a list of column names, got {type(columns).__name__}") from None
+    if not allow_none and any(c is None for c in columns):
+        raise ValueError(f"{name} contains None, which names no column; give column names only")
     repeated = [c for i, c in enumerate(columns) if c in columns[:i]] if distinct else []
     if repeated:
         raise ValueError(f"{name} repeats column(s): {list(dict.fromkeys(repeated))}")
     return columns
+
+
+def plain_index(data: pd.DataFrame) -> pd.DataFrame:
+    """*data* without the index level names that are also column labels; the index values are kept.
+
+    ``groupby`` and ``sort_values`` read such a name as ambiguous and raise
+    (as ``set_index("date", drop=False)`` leaves it).
+    """
+    names = list(data.index.names)
+    clash = [n is not None and n in data.columns for n in names]
+    if not any(clash):
+        return data
+    return data.rename_axis(index=[None if c else n for n, c in zip(names, clash)])
+
+
+def column_items(data: pd.DataFrame) -> Iterator[tuple[Any, pd.Series]]:
+    """Each column of *data* with its label, taken by position, so a repeated label gives each of its columns."""
+    for i, label in enumerate(data.columns):
+        yield label, data.iloc[:, i]
 
 
 def select_columns(data: pd.DataFrame, columns: Iterable[Any]) -> pd.DataFrame:
@@ -400,7 +528,7 @@ def get_ax(ax: Axes | None = None, figsize: tuple[float, float] = (8, 5), **subp
 
 
 def palette(n: int, colors: Sequence[str] | str | None = None) -> list[str]:
-    """Return *n* colours.
+    """Return *n* colours (an ``int`` of at least 0).
 
     ``None`` uses Okabe–Ito for up to eight categories and the perceptually
     uniform ``viridis`` colormap beyond that. The eighth Okabe–Ito colour is
@@ -408,6 +536,7 @@ def palette(n: int, colors: Sequence[str] | str | None = None) -> list[str]:
     as ``dark_background``) it is white instead. A string names any
     Matplotlib colormap; a sequence of colours is cycled.
     """
+    check_count("n", n, minimum=0)
     if n <= 0:
         return []
     if colors is None:
@@ -415,6 +544,9 @@ def palette(n: int, colors: Sequence[str] | str | None = None) -> list[str]:
             return [foreground(None, c) if c == OKABE_ITO[7] else c for c in OKABE_ITO[:n]]
         colors = "viridis"
     if isinstance(colors, str):
+        if colors not in matplotlib.colormaps:
+            hint = f"; for one colour use [{colors!r}]" if is_color_like(colors) else ""
+            raise ValueError(f"colors must be a Matplotlib colormap name or a list of colours, got {colors!r}{hint}")
         cmap = plt.get_cmap(colors)
         return [to_hex(c) for c in cmap(np.linspace(0, 1, n) if n > 1 else [0.5])]
     colors = list(colors)
@@ -442,6 +574,20 @@ def slot_colors(colors: Any, slots: Sequence[str], name: str = "colors") -> list
     if bad:
         raise ValueError(f"{name} contains invalid colour(s): {bad}")
     return colors
+
+
+def check_color(name: str, value: Any) -> None:
+    """Raise unless *value* is one Matplotlib colour; a list of colours is rejected rather than cycled over the marks."""
+    if not is_color_like(value):
+        raise ValueError(f"{name} must be one colour, such as 'red', '#0072B2' or an RGB tuple, got {value!r}")
+
+
+def check_cmap(name: str, value: Any) -> None:
+    """Raise unless *value* is a Matplotlib colormap or the name of one (``None`` is Matplotlib's default)."""
+    if value is None or isinstance(value, Colormap) or isinstance(value, str) and value in matplotlib.colormaps:
+        return
+    hint = ", which is a colour, not a colormap" if is_color_like(value) else ""
+    raise ValueError(f"{name} must be a Matplotlib colormap name such as 'viridis', got {value!r}{hint}")
 
 
 class _VisibleBar:

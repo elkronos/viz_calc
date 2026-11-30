@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from decimal import Decimal
 from numbers import Real
 from typing import Any, Literal
 
@@ -23,6 +24,7 @@ from ._core import (
     category_order,
     center_labels,
     check_choice,
+    check_color,
     check_count,
     check_dataframe,
     check_distinct,
@@ -30,9 +32,11 @@ from ._core import (
     check_has_values,
     check_not_reserved,
     check_numeric,
+    check_seed,
     cleanup_on_error,
     column_list,
     exact_mean,
+    float_eps,
     foreground,
     get_ax,
     group_key,
@@ -43,6 +47,7 @@ from ._core import (
     safe_sum,
     select_columns,
     slot_colors,
+    stored_threshold,
     text_color,
 )
 
@@ -81,7 +86,8 @@ def _threshold(values: pd.Series, threshold: Any) -> tuple[float, float]:
     not pushed to one side of it by floating-point arithmetic.
     """
     if not isinstance(threshold, str):
-        return float(threshold), 0.0
+        # A threshold that rounds down in float32 or float16 values still has them at or above it, as in pandas.
+        return float(threshold), max(float(threshold) - stored_threshold(threshold, values), 0.0)
     v = values.to_numpy(dtype=float, na_value=np.nan)
     v = v[~np.isnan(v)]
     if v.size == 0:
@@ -89,7 +95,8 @@ def _threshold(values: pd.Series, threshold: Any) -> tuple[float, float]:
     if threshold == "median":
         return float(np.median(v)), 0.0
     thr, scale = exact_mean(v), float(np.mean(np.abs(v)))
-    return thr, (_TIE * scale if np.isfinite(thr) and np.isfinite(scale) else 0.0)
+    tie = 4 * float_eps(values)  # _TIE for float64 values; float32 or float16 ones carry more rounding
+    return thr, (tie * scale if np.isfinite(thr) and np.isfinite(scale) else 0.0)
 
 
 def _threshold_text(thr: float, tol: float, compared: Any) -> str:
@@ -190,7 +197,8 @@ def estimation_plot(
         A colormap name or a list of colours, one per group (a shorter list
         is cycled). Defaults to the Okabe–Ito palette.
     seed
-        Seed for jitter and bootstrap, so the figure is reproducible.
+        Seed for jitter and bootstrap, so the figure is reproducible:
+        ``None``, an ``int`` of at least 0 or a NumPy ``Generator``.
     ci
         Interval for the mean difference: ``"bca"`` (bias-corrected and
         accelerated bootstrap, the default), ``"percentile"`` (bootstrap
@@ -227,6 +235,7 @@ def estimation_plot(
     check_not_reserved(["n", "mean", "sd", "ci_low", "ci_high"], x=x)
     st._check_level(level)
     check_count("n_resamples", n_resamples)
+    check_seed(seed)
     check_has_values(data, y)
     groups = category_order(data[x], order)
     if len(groups) < 2:
@@ -357,7 +366,9 @@ def benchmark_bar(
         are drawn: those in the groups on the axis, so a group left out of
         *order* does not count either. ``"mean"`` is correctly rounded, and
         group means or CI limits that differ from the threshold only by
-        floating-point rounding count as equal to it.
+        floating-point rounding count as equal to it. For float32 or float16
+        values that includes the rounding of their storage, so they are
+        classified as the same values in float64 are.
     error
         What the error bars show: ``"ci"``, ``"se"`` or ``"sd"``.
     classify
@@ -376,6 +387,7 @@ def benchmark_bar(
     how to read pictures of data. *American Psychologist*, 60(2), 170–180.
     """
     check_dataframe(data, [x, y])
+    check_choice("sort", sort, [True, False])
     check_distinct(x=x, y=y)
     check_numeric(data, y)
     check_finite(data, y)
@@ -390,6 +402,7 @@ def benchmark_bar(
     groups = category_order(data[x], order)
     thr, tol = _threshold(data[y][_drawn_rows(data[x], groups)], threshold)
     rows = []
+    group_tie = 4 * float_eps(data[y])  # _TIE for float64 values
     for g in groups:
         s = data[y][level_mask(data[x], g)].dropna().to_numpy(float)
         m, lo, hi = st.mean_ci(s, level)
@@ -399,7 +412,7 @@ def benchmark_bar(
         else:
             # A group mean carries its own rounding error, so widen the tie tolerance by the group's scale.
             scale = float(np.mean(np.abs(s)))
-            tie = tol + (_TIE * scale if np.isfinite(scale) else 0.0)
+            tie = tol + (group_tie * scale if np.isfinite(scale) else 0.0)
             if classify == "ci":
                 status = "above" if lo > thr + tie else "below" if hi < thr - tie else "indistinguishable"
             else:
@@ -459,8 +472,8 @@ def lollipop(
     Dot plots are read more accurately than bars for comparing values on a
     common scale, and horizontal labels stay legible (Cleveland & McGill,
     1984). Stems start at zero so lengths stay honest. Values below
-    *threshold* are faded. *sort* is ``"descending"``, ``"ascending"`` or
-    ``None`` (keep the order of the categories).
+    *threshold* (a finite number) are faded. *sort* is ``"descending"``,
+    ``"ascending"`` or ``None`` (keep the order of the categories).
 
     ``stat="count"`` counts the non-missing values of *y* in each category,
     or the rows when *y* is not given. The aggregated values are in the
@@ -479,6 +492,13 @@ def lollipop(
     check_distinct(x=x, y=y)
     check_choice("stat", stat, ["mean", "median", "sum", "count"])
     check_choice("sort", sort, ["descending", "ascending", None])
+    if color is not None:  # None leaves the colour to Matplotlib
+        check_color("color", color)
+    if threshold is not None:
+        real = isinstance(threshold, (Real, Decimal)) and not isinstance(threshold, (bool, np.bool_))
+        if not real or not np.isfinite(float(threshold)):  # a Fraction or a Decimal is used as a float
+            raise ValueError(f"threshold must be a finite number or None, got {threshold!r}")
+        threshold = float(threshold)
     check_not_reserved(["value"], x=x)
     check_has_values(data, x, y)
     key = group_key(data[x])
@@ -490,9 +510,9 @@ def lollipop(
         if stat == "sum":  # in float where an int64 sum could wrap around
             agg = safe_sum(data[y], key, sort=True, dropna=False)
         else:
-            agg = data.groupby(key, observed=True, dropna=False)[y].agg(stat)
+            agg = data[y].groupby(key, observed=True, dropna=False).agg(stat)
     elif y is not None:
-        agg = data.groupby(key, observed=True, dropna=False)[y].count()
+        agg = data[y].groupby(key, observed=True, dropna=False).count()
     else:
         agg = data.groupby(key, observed=True, dropna=False).size()
     table = agg.rename("value").reset_index()
@@ -577,11 +597,12 @@ def dumbbell(
         A tuple of two colours: ``(start, end)``.
     """
     check_dataframe(data, [label, start, end])
+    check_choice("sort", sort, [True, False])
     check_distinct(start=start, end=end)
     check_not_reserved(["change", "pct_change"], label=label, start=start, end=end)
     check_numeric(data, start, end)
     check_finite(data, start, end)
-    check_has_values(data, start, end)
+    check_has_values(data, label, start, end)
     colors = slot_colors(colors, ("start", "end"))
     table = data[list(dict.fromkeys([label, start, end]))].copy()
     for c in dict.fromkeys((start, end)):
@@ -658,6 +679,7 @@ def divergent_bar(
         A tuple of two colours: ``(left, right)``.
     """
     check_dataframe(data, [category, left, right])
+    check_choice("sort", sort, [True, False])
     check_distinct(category=category, left=left, right=right)
     check_numeric(data, left, right)
     check_finite(data, left, right)
@@ -670,7 +692,7 @@ def divergent_bar(
     # By position; safe_sum sums in float where int64 could wrap, and gives NaN (not pd.NA) for an all-missing category.
     sums = [safe_sum(values.iloc[:, i], group_key(values.iloc[:, 0]), sort=by_levels, min_count=1, dropna=False)
             for i in (1, 2)]
-    table = pd.concat(sums, axis=1, keys=[left, right]).rename_axis(category).reset_index()
+    table = pd.concat(sums, axis=1, keys=[left, right]).rename_axis([category]).reset_index()
     if sort:  # by a separate key, so a column named "total" cannot be overwritten
         total = table[left].fillna(0) + table[right].fillna(0)
         table = table.iloc[np.argsort(total.to_numpy(), kind="stable")].reset_index(drop=True)
@@ -681,8 +703,8 @@ def divergent_bar(
     left_colors, right_colors = ([NEUTRAL if m else c for m in missing] if missing.any() else c for c in colors)
     fig, ax = get_ax(ax, figsize=(8, max(3, 0.4 * len(table) + 1)))
     pos = np.arange(len(table))
-    ax.barh(pos, -table[left], color=left_colors, label=left_label or left)
-    ax.barh(pos, table[right], color=right_colors, label=right_label or right)
+    ax.barh(pos, -table[left], color=left_colors, label=str(left_label or left))  # a tuple label is one name
+    ax.barh(pos, table[right], color=right_colors, label=str(right_label or right))
     ax.axvline(0, color=foreground(ax), lw=0.8)
     ax.set_yticks(pos, ["(missing)" if m else level_label(v) for v, m in zip(table[category], missing)])
     ax.xaxis.set_major_formatter(AbbrevFormatter(absolute=True))
@@ -746,7 +768,9 @@ def centered_bar(
         are drawn: those in the groups on the axis, so a group left out of
         *order* does not count either. ``"mean"`` is correctly rounded, and
         values that differ from it only by floating-point rounding count as
-        on it (so at-or-above).
+        on it (so at-or-above). For float32 or float16 values that includes
+        the rounding of their storage, so they are counted as the same values
+        in float64 are.
     level
         Confidence level of the Wilson intervals, strictly between 0 and 1
         (``0.95``, not ``95``).
@@ -842,6 +866,7 @@ def likert(
     """
     items = column_list("items", items, distinct=True)
     check_dataframe(data, items)
+    check_choice("sort", sort, [True, False])
     check_has_values(data, *items)
     if isinstance(levels, str):
         raise TypeError("levels must be a list of response options, not a str")
