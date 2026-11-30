@@ -16,6 +16,7 @@ from ._core import (
     NEUTRAL,
     OKABE_ITO,
     VizResult,
+    _level_key,
     abbreviate_axes,
     category_order,
     check_choice,
@@ -118,10 +119,14 @@ def profile_bars(
     for start, fig, axes in _pages(len(cols), per_page, ncols):
         for ax, c in zip(axes, cols[start:]):
             s = _categorical(data[c])
-            levels = category_order(s) if s.notna().any() else []  # a Categorical's used categories, or sorted
-            counts = [int(level_mask(s, lv).sum()) for lv in levels]
+            tally = s.value_counts(dropna=False, sort=False)
+            gap = [pd.api.types.is_scalar(k) and pd.isna(k) for k in tally.index]
+            missing = int(tally[gap].sum())  # one bar, however the values are missing
+            count = {_level_key(k): int(v) for k, v, g in zip(tally.index, tally.to_numpy(), gap) if not g}
+            seen = s.drop_duplicates()  # the levels in the column's own dtype, so category_order reads a few values
+            levels = category_order(seen) if seen.notna().any() else []  # a Categorical's used categories, or sorted
+            counts = [count[_level_key(lv)] for lv in levels]
             names = [level_label(lv) for lv in levels]
-            missing = int(s.isna().sum())  # one bar, however the values are missing
             if missing:
                 check_labels(c, levels, missing=True)
                 names, counts = names + ["(missing)"], counts + [missing]
