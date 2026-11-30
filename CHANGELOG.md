@@ -96,6 +96,116 @@
 - `radar` raises a clear error when `group` is also one of its `metrics`, like
   `pca_plot` and the other charts that reject one column passed for two roles.
   It drew one profile per distinct value of that metric.
+- A complex column raises a `TypeError` naming it in every chart that draws
+  numbers. Such columns passed the numeric check: `divergent_bar` drew the real
+  parts while its table kept the complex values, `waffle` computed percentages
+  from the real parts, `lollipop` and `funnel` failed with "'<' not supported
+  between instances of 'complex' and 'int'", and `ridgeplot` and `profile_boxes`
+  failed with "a must be an array of real numbers" on NumPy 2 and drew the real
+  parts on NumPy 1.24. The numeric columns that `correlogram`,
+  `compare_correlations`, `donut_grid`, `profile_boxes` and `profile_scatters`
+  pick by default leave complex columns out.
+- The `viz_calc.stats` functions reject complex values with a `TypeError`
+  instead of dropping the imaginary part with a `ComplexWarning`
+  (`mean_ci(np.array([1+2j, 3, 4+1j]))` gave a mean of 2.67), and a lone string
+  instead of reading it as a number: `mean_ci("123")` returned a mean of 123.0,
+  `histogram_bins("5")` the edges [4.5, 5.5] and `largest_remainder("12", 3)`
+  the counts [3]. A generator, `map` or `dict.values()` is read into a list
+  instead of failing with "float() argument must be a string or a real number".
+  `correlation_test` raises a `ValueError` naming `x` and `y` when their lengths
+  differ (lengths 4 and 1 raised an `IndexError`) and a `TypeError` for a set or
+  a dict view such as `dict.values()`; `wilson_ci` and
+  `compare_correlations_test` name their arguments when the shapes do not match,
+  and a single number still pairs with every element.
+- Colour arguments are checked before anything is drawn, with a `ValueError`
+  that names the argument and the value on every Matplotlib version. `color=`
+  (`lollipop`, `funnel`, `upset`, `quadrant_plot`, `profile_bars`,
+  `period_bars`), `bullet(bar_color=)` and `calendar_heatmap(missing_color=)`
+  must be one colour: `profile_bars`, `period_bars` and `bullet` cycled a list
+  over their bars, and on Matplotlib 3.11 an unknown colour failed with
+  "'facecolor' or 'color' argument must be a valid color or sequence of colors",
+  which does not name it. `lollipop` left its stems on a caller's `ax=` when the
+  colour was bad. `cmap=` in `correlogram`, `compare_correlations` and
+  `calendar_heatmap` must name a Matplotlib colormap (a `Colormap` object still
+  works), and a colour such as `"C0"` gets a hint that a colormap is needed. A
+  `colors=` string that is not a colormap name gave Matplotlib's "'x' is not a
+  valid value for name"; the message now names `colors=` and, for a colour such
+  as `"red"`, suggests `["red"]`.
+- `vc.palette(n)` checks *n*: 2.5 raised "slice indices must be integers",
+  `True` gave one colour and -2 an empty list. *n* must be an `int` of at least
+  0; `palette(0)` still returns `[]`.
+- `waffle(rows=, columns=)`, `percent_grid(col_wrap=)`, `donut_grid(col_wrap=)`,
+  `circular_bar(gap=)` and `upset(max_intersections=)` raise the same message as
+  the other count options, which for a whole float such as `2.0` names the `int`
+  to use ("must be a whole number of at least 1 given as an int, got the float
+  2.0; use 2"), instead of "must be an integer >= 1".
+- A chart raises a `ValueError` before drawing when its columns each have values
+  but no row holds all the values it needs: `gantt` and `duration_plot` (a start
+  and an end; a missing inner window still only drops the inner bar) drew every
+  bar from missing dates on an axis running from 1969-12-31 to 1970-01-01,
+  `correlogram` and `compare_correlations` (two columns) reported `n` 0 for
+  every pair, `raincloud` (a group and a value) drew empty groups, and
+  `timeseries_fill` (both series at one time) drew 731 rows without a
+  difference. `profile_scatters` titles a pair with no complete rows "n=0" and
+  writes "no complete rows" in its panel, as `profile_boxes` does, instead of
+  "r=nan, p_adj=nan".
+- A label, metric or feature column with no values raises "column 'k' has no
+  non-missing values", as CHANGELOG 1.1.0 promised and `bullet`, `circular_bar`
+  and `lollipop` already did: `dumbbell` (`label`), `gantt` (`task`) and
+  `duration_plot` (`label`) drew a "nan" tick for every row,
+  `quadrant_plot(label=)` wrote "nan" beside each of 150 points, `radar` drew no
+  outline for an empty metric, `profile_scatters` drew an empty panel for a
+  listed empty column, and `pca` and `pca_plot` said only "need at least three
+  complete rows". `quadrant_plot` leaves a point with a missing label unlabelled
+  instead of writing "nan" next to it.
+- The `sort=` flags of `benchmark_bar`, `dumbbell`, `divergent_bar`, `likert`,
+  `circular_bar`, `gantt` and `duration_plot` must be `True` or `False`: any
+  string read as true, so `circular_bar(sort="asc")` sorted in descending order
+  and `gantt(sort="no")` sorted by start date. `ridgeplot` and `raincloud` check
+  `bw_method` (`"scott"`, `"silverman"`, a positive number or a callable) before
+  drawing; SciPy's error came after the figure existed, 0 failed with "singular
+  matrix" and -1 drew with RuntimeWarnings. `lollipop(threshold=)` must be a
+  finite number ("50" failed inside pandas and `nan` was accepted), and
+  `histogram(ref_line=)` rejects `nan` and `inf`, which drew a line at no
+  position.
+- `stacked_percentages` with both `category_order` and its deprecated alias
+  `category_order_` raises a `TypeError`; it used `category_order` and ignored
+  the other with only the deprecation warning.
+- `seed=` is checked as `stats.bootstrap_ci` checks it (`None`, an `int` of at
+  least 0 or a NumPy `Generator`, `BitGenerator` or `SeedSequence`) in the
+  `viz_calc.datasets` functions, `raincloud` and `estimation_plot`, which passed
+  it to NumPy: `seed=True` was used as 1, and -1 or 2.0 failed with NumPy's
+  "expected non-negative integer" or "SeedSequence expects int". `network_map`
+  takes `None` or an `int` from 0 to 2**32 - 1, as networkx does; it truncated
+  `seed=2.7` to 2 and failed inside `int()` on a `Generator`.
+  `datasets.trial(n_per_group=)` and `datasets.survey(n=)` must be an `int` of
+  at least 1; 0 returned an empty frame and -1 failed with "negative dimensions
+  are not allowed".
+- `pca(scale=False)` and `pca_plot(scale=False)` raise a `ValueError` when every
+  feature is constant. They returned `nan` explained-variance ratios with a
+  NumPy RuntimeWarning ("invalid value encountered in divide"), and `pca_plot`
+  labelled its axes "PC1 (nan% of variance)".
+- `ax=` is checked before anything is drawn. A figure, the whole array that
+  `plt.subplots` returns, or anything else that is not one Matplotlib Axes
+  raises `TypeError` naming the function, in all 24 functions that take `ax=`;
+  these failed with a raw `AttributeError` such as "'Figure' object has no
+  attribute 'hlines'". A polar, map or 3D Axes given to a chart other than
+  `radar` and `circular_bar` raises `ValueError`: `benchmark_bar`, `lollipop`,
+  `centered_bar`, `ridgeplot` and others failed in `ax.spines` after drawing
+  part of the chart (`KeyError: 'top, right'`), and `waffle`, `nested_pie`,
+  `correlogram` and `network_map` drew their Cartesian content in polar
+  coordinates without an error. A 3D Axes made most charts fail with a raw
+  `TypeError` or `AttributeError` from Matplotlib, often after drawing part of
+  the chart, and others drew into it without an error (6 charts on Matplotlib
+  3.7.5, 3 on 3.11.2). `network_map(interactive=True, ax=ax)` raises
+  `ValueError` instead of returning a Plotly figure and leaving `ax` empty.
+- `to_pptx` raises `ValueError` when given more titles than items; extra titles
+  were dropped without a word, for example one title per page for a multi-page
+  result. It shows a title that is not a string as `str(title)` (a year from a
+  column failed with "'int' object has no attribute 'split'" inside python-pptx,
+  and a title of `0` gave no title), sets every line of a multi-line title in 24
+  pt (the second line had the default size), and returns a file-like target as
+  given, as `VizResult.save` does, instead of its repr.
 
 ### Fixed
 - `datasets.sales()` and `calendar_heatmap` read `DatetimeIndex.day_of_week`
@@ -371,6 +481,113 @@
   the rows drawn, so groups left out of `order=` no longer stretch it: in
   `datasets.measurements()` with `order=["alpha", "beta"]`, the scaled lengths
   are 0.38 and 0.68 instead of 0.31 and 0.54.
+- A column label that selects more than one column raises a `ValueError` naming
+  it, before anything is drawn, in every chart. A label repeated in the frame
+  (as `pd.concat(..., axis=1)` gives) failed with "The truth value of a Series
+  is ambiguous" (`waffle`, `gantt`, `profile_boxes`), "'DataFrame' object has no
+  attribute 'tolist'" (`benchmark_bar`) or "column(s) must be numeric" for a
+  numeric column (`estimation_plot`, `histogram`), and the default columns of
+  `correlogram`, `compare_correlations`, `donut_grid` and `profile_scatters`
+  silently left the repeated column out. A frame with both 0 and False (or 1 and
+  True) as labels, which pandas treats as one label, failed the same ways
+  (`estimation_plot(y=0)` reported "column(s) must be numeric: [0]") and now
+  gets an error naming both labels. Repeated labels a chart does not use are
+  ignored, also by `profile_boxes`, which failed on any repeated label in the
+  frame. With MultiIndex columns a repeated tuple is named the same way; on
+  pandas 2, which then selects even a tuple that occurs once as a frame, every
+  tuple raises an error naming the repeat, without the "indexing past lexsort
+  depth" `PerformanceWarning` pandas 2 gave first when the columns were
+  unsorted.
+- `None` in a list of columns (`profile_boxes(categorical=[None])`,
+  `correlogram(columns=[...])`, `pca(features=[...])`, ...) raises a
+  `ValueError` that says it names no column, instead of a pandas `KeyError`
+  whose text differed by version (`'[nan] not in index'` on pandas 3).
+- A polars DataFrame or a pyarrow Table was rejected with "data must be a pandas
+  DataFrame, got DataFrame" (or "got Table"). The message now gives the full
+  type name and, for an object with a `to_pandas` method, says to convert it
+  with `.to_pandas()` first.
+- `circular_bar(inner_radius=)`, the `min_label=` of `donut_grid` and
+  `stacked_percentages`, and `timeseries_fill(alpha=)` accept a `Fraction` or a
+  `Decimal` and use it as a float: `inner_radius=Fraction(1, 2)` failed with
+  "ufunc 'isfinite' not supported", and all four rejected a `Decimal` ("must be
+  a finite number", "must be a number from 0 to 1"). The `timeseries_fill`
+  message for a bad `alpha` now matches `histogram`'s ("alpha must be a number
+  in [0, 1]").
+- An index level named like a role column, as `set_index("date", drop=False)`
+  leaves, no longer makes `circular_bar`, `radar`, `sankey`, `timeseries_fill`,
+  `gantt` and `duration_plot` fail with "'date' is both an index level and a
+  column label, which is ambiguous"; they give the same table as with an unnamed
+  index.
+- Frames with MultiIndex columns work in `lollipop`, `sankey`, `radar` and
+  `divergent_bar` (which failed with "Cannot subset columns with a tuple" or
+  "Length of new names must be 1, got 2"), in `timeseries_fill` on Matplotlib
+  3.11 ("label must be scalar"), in `gantt` and `duration_plot` on pandas 3
+  without a `Pandas4Warning`, and in `donut_grid` on pandas 2.0 ("'MultiIndex'
+  object has no attribute '_data'"), as they already did in `pca` and
+  `network_map`: a column is named by its full tuple label.
+- `benchmark_bar`, `centered_bar` and `quadrant_plot` classify float32 and
+  float16 values (nullable `Float32` too) as they do the same values in float64.
+  A float32 0.7 is 0.699999988, so `centered_bar(threshold=0.7)` counted 0 of 4
+  values of 0.7 at or above it (pandas' own `col >= 0.7` counts 4), and a point
+  on the decimal mean fell below the float32 mean: `quadrant_plot` put 5.2 in a
+  low-x quadrant of 1.6, 6.8, 7.2 and 5.2. The tolerance for rounding around a
+  mean follows the precision the values are stored in; the reported threshold is
+  unchanged.
+- `upset` checks the form of `sets`: a list of sets raised "'list' object has no
+  attribute 'items'" and now raises a `TypeError` that shows the expected
+  mapping, and a member collection given as one string (`{"A": "abc"}`) was read
+  as the members "a", "b" and "c" and now raises a `TypeError` that suggests
+  `{"A": ["abc"]}`. `min_size=True` is rejected, as `max_intersections=True`
+  already was, and a DataFrame with a repeated column name raises an error
+  naming it instead of failing inside pandas. A `pd.Series` of sets still works.
+- The negative-value errors of `sankey` and `network_map` name the column ("flow
+  values in 'amount' must be non-negative", "edge weights in 'w' must be
+  non-negative"), as their other value checks do, and `sankey` reports a flow of
+  `-inf` as not finite rather than negative.
+- A call that fails after it has started drawing on a caller's `ax=` takes its
+  drawing back off: the artists, legends, colour bars and Axes it added are
+  removed, and the title, axis labels, limits, scales, ticks, spines and legend
+  of `ax` are set back, so the caller's figure renders as it did before the
+  call. Before, the caller's figure kept whatever the call had drawn before the
+  error, which Jupyter or `plt.show()` then displayed as half a chart.
+- A failed call closes only the figures it made. It closed every figure pyplot
+  registered while it ran, so in a thread pool one failing call unregistered the
+  figures other threads were making at the same time, and those no longer showed
+  in `plt.show()` or a notebook.
+- A chart drawn into an Axes of a subfigure (`fig.subfigures`) returned the
+  subfigure as `res.figure`, so `res.save` failed with "'SubFigure' object has
+  no attribute 'write_image'" and `to_pptx` rejected the result as not
+  Matplotlib. `res.figure` is now the whole figure, and `to_pptx` also takes a
+  subfigure directly.
+- `VizResult.save` raises `ValueError` for an empty path, an existing directory
+  or a path ending in a separator. `save("pages/")` wrote a hidden
+  `pages/.png.png` for a single figure (and returned `pages/.png`) and
+  `pages_1.png`, `pages_2.png`, ... beside the folder for a multi-page result,
+  and `save("")` wrote `.png.png` in the working directory for a single figure
+  and failed with "PosixPath('.') has an empty name" for a multi-page result.
+- `to_pptx` with a dpi too low for the figure's text (`profile_bars` at `dpi=5`)
+  raises `ValueError` instead of FreeType's "invalid ppem value" `RuntimeError`,
+  and one so high that Pillow would refuse the image (a 16 × 9.6 inch page at
+  `dpi=1150`) raises `ValueError` with the image size instead of
+  `DecompressionBombError`. Below that size, Pillow's `DecompressionBombWarning`
+  about the function's own image is no longer shown, and the image size is read
+  from the PNG header instead of opening the image a second time.
+- `compare_correlations` failed with "Colorbar layout of new layout engine not
+  compatible with old engine" when `rcParams["figure.constrained_layout.use"]`
+  was set. It now keeps the constrained layout, which places its panels and
+  colour bars itself. Under the same setting, `estimation_plot`, `histogram`,
+  `percent_grid`, `donut_grid`, `bullet`, `animated_bubble` and the three
+  `profile_*` functions warned "The figure layout has changed to tight"; they no
+  longer warn, and they draw exactly as before.
+- The K/M/B/T tick formatter that the charts put on their value axes raised
+  `AttributeError` when used outside an Axes, for example reused from `res.axes`
+  in `scatter.legend_elements(fmt=...)`, once the values reached 10,000.
+- Date parsing hid every `FutureWarning` from `pd.to_datetime`, not only the
+  pandas 2.x warning about mixed UTC offsets it is meant to hide. On pandas 2.1
+  to 2.3 a time zone name pandas does not recognise, as in `"2021-01-01 10:00
+  EST"`, was dropped without the deprecation warning pandas gives for it; that
+  warning now reaches the caller, as dateutil's `UnknownTimezoneWarning` does on
+  pandas 2.0.
 
 ### Documentation
 - The `to_pptx` docstring and the walkthroughs point to the install section
@@ -422,6 +639,28 @@
   longer calls the bootstrap CI assumption-free, and its note on a CI and a
   p-value that disagree also covers the two coming from different methods, not
   only the multiplicity adjustment.
+- The Conventions section of Getting started says how column labels are matched
+  (a label repeated in the frame, or 0 next to False, raises an error when a
+  chart uses it; a column labelled `None` cannot be used in any role; a column
+  of a frame with MultiIndex columns is named by its full tuple), that complex
+  columns are rejected and which charts raise when no row holds the values they
+  need. The Colours section says which colour arguments are checked, and the
+  first example says to convert a polars DataFrame or a pyarrow Table with
+  `.to_pandas()`.
+- The `viz_calc.stats` module docstring says what the functions take as samples,
+  `correlation_test`, `wilson_ci` and `compare_correlations_test` say how their
+  arguments pair up, and the methodology page lists the values `bw_method`
+  takes.
+- The `VizResult` docstring, the first entry on the API page, says what each
+  attribute holds: `figure` is a list of figures for the multi-page `profile_*`
+  results; `axes` is `None` for those as well as for Plotly output, and a 1-D or
+  2-D array for the charts made of panels, even with one panel; and `info` holds
+  tables, test statistics, settings and objects such as the animation of
+  `animated_bubble`, not only scalars.
+- The `VizResult.save` docstring says that pages left from an earlier save with
+  more pages stay on disk, and the `to_pptx` docstring lists the accepted
+  targets and titles and the dpi limits. *Getting started* says what `ax=`
+  accepts and that an Axes in a subfigure works.
 
 ### Development
 - CI also runs every Monday against the newest dependency releases, and can be
