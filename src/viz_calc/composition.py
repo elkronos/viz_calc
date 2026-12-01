@@ -48,6 +48,7 @@ from ._core import (
     level_label,
     level_mask,
     level_percent,
+    new_column,
     palette,
     plain_index,
     safe_sum,
@@ -734,9 +735,10 @@ def funnel(
         raise ValueError("funnel values must be non-negative")
     t = select_columns(data, [stage, value]).reset_index(drop=True).copy()
     v = t[value].to_numpy(dtype=float)
-    t["pct_of_first"] = v / v[0] * 100 if len(v) and v[0] else np.nan
-    t["pct_of_previous"] = np.r_[100.0, v[1:] / np.where(v[:-1] == 0, np.nan, v[:-1]) * 100] if len(v) else []
-    t["drop_off"] = np.r_[0.0, v[:-1] - v[1:]] if len(v) else []
+    t[new_column(t, "pct_of_first")] = v / v[0] * 100 if len(v) and v[0] else np.nan
+    t[new_column(t, "pct_of_previous")] = (np.r_[100.0, v[1:] / np.where(v[:-1] == 0, np.nan, v[:-1]) * 100]
+                                           if len(v) else [])
+    t[new_column(t, "drop_off")] = np.r_[0.0, v[:-1] - v[1:]] if len(v) else []
     vmax = float(v.max()) or 1.0  # all-zero stages still get a usable axis
     fig, ax = get_ax(ax, figsize=(8, 0.7 * len(t) + 1.5))
     pos = np.arange(len(t))[::-1]

@@ -560,10 +560,10 @@
 - Frames with MultiIndex columns work in `lollipop`, `sankey`, `radar` and
   `divergent_bar` (which failed with "Cannot subset columns with a tuple" or
   "Length of new names must be 1, got 2"), in `timeseries_fill` on Matplotlib
-  3.11 ("label must be scalar"), in `gantt` and `duration_plot` on pandas 3
-  without a `Pandas4Warning`, and in `donut_grid` on pandas 2.0 ("'MultiIndex'
-  object has no attribute '_data'"), as they already did in `pca` and
-  `network_map`: a column is named by its full tuple label.
+  3.11 ("label must be scalar"), in `gantt`, `duration_plot`, `funnel` and
+  `dumbbell` on pandas 3 without a `Pandas4Warning`, and in `donut_grid` on
+  pandas 2.0 ("'MultiIndex' object has no attribute '_data'"), as they already
+  did in `pca` and `network_map`: a column is named by its full tuple label.
 - `benchmark_bar`, `centered_bar` and `quadrant_plot` classify float32 and
   float16 values (nullable `Float32` too) as they do the same values in float64.
   A float32 0.7 is 0.699999988, so `centered_bar(threshold=0.7)` counted 0 of 4

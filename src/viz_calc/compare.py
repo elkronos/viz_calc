@@ -44,6 +44,7 @@ from ._core import (
     level_label,
     level_mask,
     level_percent,
+    new_column,
     palette,
     safe_sum,
     select_columns,
@@ -621,14 +622,15 @@ def dumbbell(
             table[c] = s.astype("int64")
         elif s.dtype != np.float64:
             table[c] = s.to_numpy(dtype=float, na_value=np.nan)
-    table["change"] = table[end] - table[start]
+    table[new_column(table, "change")] = table[end] - table[start]
     first, last = (table[c].to_numpy(dtype=float) for c in (start, end))
     if (table["change"].dtype == np.int64 and len(table)
             and np.max(np.abs(last - first)) >= 2.0**62):  # an int64 change past 2**63 would wrap around
-        table["change"] = last - first
+        table[new_column(table, "change")] = last - first
     with np.errstate(divide="ignore", invalid="ignore"):
         # In float: abs() of the smallest int64 wraps around to itself.
-        table["pct_change"] = np.where(first != 0, table["change"].to_numpy(dtype=float) / np.abs(first) * 100, np.nan)
+        table[new_column(table, "pct_change")] = np.where(
+            first != 0, table["change"].to_numpy(dtype=float) / np.abs(first) * 100, np.nan)
     if sort:
         table = table.sort_values("change", ignore_index=True)
     else:

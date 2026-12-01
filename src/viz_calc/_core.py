@@ -477,6 +477,16 @@ def select_columns(data: pd.DataFrame, columns: Iterable[Any]) -> pd.DataFrame:
     return data[columns]
 
 
+def new_column(table: pd.DataFrame, name: str) -> Any:
+    """The key that adds the column *name* to *table*: a full-length tuple when its columns are a MultiIndex.
+
+    pandas 3.1 deprecates adding a column to MultiIndex columns by a shorter key.
+    """
+    if isinstance(table.columns, pd.MultiIndex):
+        return (name, *[""] * (table.columns.nlevels - 1))
+    return name
+
+
 #: Tick formatters that show text from the data, such as the labels given to ``set_xticks``.
 _LABEL_FORMATTERS = (FixedFormatter, FuncFormatter, StrCategoryFormatter)
 

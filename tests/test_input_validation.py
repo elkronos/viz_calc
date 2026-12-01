@@ -430,6 +430,19 @@ def test_a_reset_index_column_is_found_by_its_first_level():
     assert vc.waffle(agg, category="g", value=("v", "count")).table["g"].tolist() == ["a", "b", "c"]
 
 
+@pytest.mark.parametrize("call", [
+    lambda agg: vc.funnel(agg, ("g", ""), ("y", "max")),
+    lambda agg: vc.dumbbell(agg, ("g", ""), ("y", "mean"), ("y", "max")),
+], ids=["funnel", "dumbbell"])
+def test_tables_of_multiindex_frames_add_columns_by_their_full_label(call):
+    # pandas 3.1 warns (Pandas4Warning, which the pyproject filter makes an error) when a column is added to
+    # MultiIndex columns by a shorter key
+    d = pd.DataFrame({"g": list("abc") * 10, "y": np.arange(1.0, 31.0)})
+    agg = d.groupby("g").agg({"y": ["mean", "max"]}).reset_index()
+    table = call(agg).table
+    assert all(isinstance(c, tuple) and len(c) == 2 for c in table.columns)
+
+
 @pytest.mark.parametrize("call, name", [
     (lambda d: vc.profile_boxes(d, categorical=[None], numeric=["width"]), "categorical"),
     (lambda d: vc.correlogram(d, columns=["length", None]), "columns"),
