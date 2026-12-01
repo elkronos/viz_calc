@@ -23,8 +23,11 @@ jobs:
   test:
     # A label keeps a job's name the same when its pins change.
     name: test (${{ matrix.python }}${{ matrix.label && format(', {0}', matrix.label) || '' }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os || 'ubuntu-latest' }}
     timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash  # Git Bash on Windows, so every step runs the same script on each system
     strategy:
       fail-fast: false
       matrix:
@@ -39,7 +42,7 @@ jobs:
           - python: "3.11"
             label: pandas 2.2
             deps: "pandas==2.2.3 numpy==2.0.2 matplotlib==3.9.4 scipy==1.14.1"
-          # Core dependencies only, so the tests of networkx, plotly and python-pptx features must skip.
+          # Core dependencies only, so the tests of networkx, plotly, python-pptx and kaleido features must skip.
           - python: "3.13"
             label: no extras
             extras: none
@@ -47,6 +50,13 @@ jobs:
           - python: "3.12"
           - python: "3.13"
           - python: "3.14"
+          # The newest releases and every extra on the other two systems.
+          - python: "3.13"
+            os: windows-latest
+            label: windows
+          - python: "3.13"
+            os: macos-latest
+            label: macos
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -82,6 +92,24 @@ jobs:
       - name: Build gallery
         if: matrix.extras != 'none'
         run: python examples/gallery.py
+
+  # The site builds without warnings for every change, as the Docs workflow builds it before publishing.
+  docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install
+        run: pip install -e ".[docs]"
+      - name: Build the site
+        run: mkdocs build --strict
 
   # The committed gallery, docs/gallery.md and docs/images, is what examples/gallery.py draws. The pins are the
   # releases the images were drawn with, so only a change to the code or the examples changes a pixel.
@@ -146,6 +174,31 @@ jobs:
           path: |
             docs/gallery.md
             docs/images/
+
+  # Weekly, and when started by hand: the pre-releases of the dependencies, so a change in an upcoming release
+  # shows before it ships. A failure here leaves the run's result green.
+  pre-release:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            .github/workflows/ci.yml
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install --pre -e ".[dev,image]"
+      - name: Test
+        run: pytest
 
   # The sdist and wheel build, pass twine's checks, and import from a clean environment on every change,
   # not only when publish.yml runs at a release.

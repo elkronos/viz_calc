@@ -359,6 +359,38 @@ def _ci_workflow() -> str:
     return CI.read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("system", ["windows", "macos"])
+def test_ci_tests_the_newest_releases_on_windows_and_macos(system):
+    entry = _ci_entry(system)
+    assert entry["os"] == f"{system}-latest" and entry["python"] == "3.13"
+    assert "deps" not in entry and "extras" not in entry, "the job pins releases or leaves out extras"
+    test = _jobs(_ci_workflow())["test"]
+    assert "    runs-on: ${{ matrix.os || 'ubuntu-latest' }}\n" in test
+    assert re.search(r"^    defaults:\n      run:\n        shell: bash\b", test, re.M), "the Install script is bash"
+
+
+def test_ci_builds_the_docs_site_for_pull_requests():
+    # The Docs workflow builds the site only after CI passes on main, so CI builds it for every pull request.
+    workflow = _ci_workflow()
+    assert re.search(r"^on:\n(?:  .*\n)*  pull_request:", workflow, re.M)
+    builds = [lines for lines in _jobs(workflow).values() if re.search(r"^ +run: mkdocs build --strict$", lines, re.M)]
+    assert len(builds) == 1
+    assert 'pip install -e ".[docs]"' in builds[0]
+    assert not re.search(r"^    if:", builds[0], re.M)
+
+
+@pytest.mark.parametrize(("event", "runs"), [
+    ("schedule", True), ("workflow_dispatch", True), ("push", False), ("pull_request", False)])
+def test_ci_tests_pre_releases_weekly_without_failing_the_run(event, runs):
+    workflow = _ci_workflow()
+    assert re.search(r'^  schedule:\n    - cron: "[0-9]+ [0-9]+ \* \* [0-6]"$', workflow, re.M), "no weekly schedule"
+    jobs = [lines for lines in _jobs(workflow).values() if re.search(r"pip install --pre -e", lines)]
+    assert len(jobs) == 1
+    assert re.search(r"^    continue-on-error: true$", jobs[0], re.M)
+    assert re.search(r"^ +run: pytest$", jobs[0], re.M)
+    assert _evaluate(_condition(jobs[0]), {"github.event_name": event}) is runs
+
+
 def _gallery_job() -> str:
     jobs = [lines for lines in _jobs(_ci_workflow()).values() if "- name: Compare with the committed gallery" in lines]
     assert len(jobs) == 1, "no CI job compares the gallery with the committed images"
