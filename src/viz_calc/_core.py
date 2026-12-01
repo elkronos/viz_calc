@@ -12,7 +12,7 @@ import warnings
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
 from decimal import Decimal
 from fractions import Fraction
 from typing import Any, ParamSpec, TypeVar
@@ -1126,13 +1126,13 @@ def _maybe_repeated(values: Sequence[Any]) -> Callable[[Any], bool]:
 
     Values that compare equal also hash alike (``0``, ``0.0`` and ``False``; a ``numpy.datetime64`` and the equal
     ``Timestamp`` once both are Timestamps), so the duplicate checks compare only these entries with the others and
-    stay linear for a list without repeats. Every entry may repeat if one cannot be hashed, or if a NumPy datetime
-    or timedelta is listed with other kinds of value: NumPy finds ``timedelta64(1, "D")`` equal to ``1`` and
-    ``datetime64("2024-01-01")`` equal to ``date(2024, 1, 1)``, which hash differently.
+    stay linear for a list without repeats. Every entry may repeat if one cannot be hashed, if one is ``pd.NA``, or
+    if the list mixes NumPy scalars with other values, or NumPy datetimes and timedeltas with other NumPy scalars:
+    NumPy finds ``timedelta64(1, "D")`` equal to ``1`` and ``datetime64("2024-01-01")`` equal to
+    ``date(2024, 1, 1)``, which hash differently, and comparing ``pd.NA``, or a NumPy number with a tuple, raises.
     """
-    numpy_time = (np.datetime64, np.timedelta64)
-    if any(isinstance(v, numpy_time) for v in values) and not all(
-            isinstance(v, (*numpy_time, datetime, timedelta)) for v in values):
+    kinds = {isinstance(v, np.generic) + isinstance(v, (np.datetime64, np.timedelta64)) for v in values}
+    if len(kinds) > 1 or any(v is pd.NA for v in values):
         return lambda _value: True
     try:
         counts = Counter(map(_level_key, values))
