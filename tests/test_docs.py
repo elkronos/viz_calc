@@ -293,6 +293,11 @@ def test_conventions_note_matches_signatures():
         assert "ncols" in _params(f), f
 
 
+def test_conventions_note_the_pandas2_multiindex_limit():
+    section = _section(_read("docs/getting-started.md"), "## Conventions")
+    assert "pandas 2" in section and "repeat a tuple" in section
+
+
 def test_polar_functions_draw_into_a_polar_axes():
     meas = datasets.measurements()
     fig = plt.figure()
