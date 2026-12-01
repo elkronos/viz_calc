@@ -75,7 +75,7 @@ maps each script to its replacement and lists the defects fixed.
 ```bash
 pip install -e ".[dev]"
 pytest                    # unit tests, including checks against SciPy and worked examples
-ruff check src tests
+ruff check src tests examples
 python examples/gallery.py && mkdocs serve    # rebuild images and preview the docs (needs ".[docs]")
 ```
 
@@ -83,8 +83,8 @@ Tests of the networkx, plotly and python-pptx features skip when that package
 is not installed.
 
 The documentation site is published to the `gh-pages` branch by
-`.github/workflows/docs.yml` on every push to `main`. GitHub Pages serves it
-from that branch (Settings → Pages → Deploy from a branch → `gh-pages`, `/ (root)`).
+`.github/workflows/docs.yml` once CI passes on a push to `main`. GitHub Pages
+serves it from that branch (Settings → Pages → Deploy from a branch → `gh-pages`, `/ (root)`).
 
 ## License
 
