@@ -1064,7 +1064,8 @@ def level_rows(values: pd.Series, levels: Sequence[Any], missing: bool = False) 
     """
     codes = pd.factorize(values)[0]
     order = np.flatnonzero(codes >= 0)
-    order = order[np.argsort(codes[order], kind="stable")]  # the rows of each distinct value, in row order
+    kept = codes[order]  # sorted stably, so the rows of each distinct value stay in row order (by radix if narrow)
+    order = order[np.argsort(kept.astype(np.min_scalar_type(kept.max(initial=0))), kind="stable")]
     starts = np.flatnonzero(np.diff(codes[order], prepend=-1))
     ends = np.append(starts[1:], len(order))
     first = values.iloc[order[starts]]  # one row of each distinct value
