@@ -34,6 +34,7 @@ from ._core import (
     level_mask,
     require,
     select_columns,
+    with_full_labels,
 )
 
 __all__ = ["profile_bars", "profile_boxes", "profile_scatters", "to_pptx"]
@@ -81,6 +82,7 @@ def _categorical(values: pd.Series) -> pd.Series:
 
 
 @cleanup_on_error
+@with_full_labels(lists=("columns",))
 def profile_bars(
     data: pd.DataFrame,
     columns: Sequence[str] | None = None,
@@ -133,6 +135,7 @@ def profile_bars(
 
 
 @cleanup_on_error
+@with_full_labels(lists=("categorical", "numeric"))
 def profile_boxes(
     data: pd.DataFrame,
     max_levels: int = 10,
@@ -204,6 +207,7 @@ def profile_boxes(
 
 
 @cleanup_on_error
+@with_full_labels(lists=("columns",))
 def profile_scatters(
     data: pd.DataFrame,
     columns: Sequence[str] | None = None,

@@ -55,6 +55,7 @@ from ._core import (
     select_columns,
     slot_colors,
     text_color,
+    with_full_labels,
     with_missing,
 )
 from ._core import (
@@ -97,6 +98,7 @@ def _aggregate(data: pd.DataFrame, category: str, value: str | None) -> pd.Serie
 
 
 @cleanup_on_error
+@with_full_labels("category", "value")
 def waffle(
     data: pd.DataFrame,
     category: str,
@@ -168,6 +170,7 @@ def waffle(
 
 
 @cleanup_on_error
+@with_full_labels("column", "facet")
 def percent_grid(
     data: pd.DataFrame,
     column: str,
@@ -265,6 +268,7 @@ def percent_grid(
 
 
 @cleanup_on_error
+@with_full_labels("group", "category")
 def stacked_percentages(
     data: pd.DataFrame,
     group: str,
@@ -301,8 +305,8 @@ def stacked_percentages(
 
         if category_order is not None:
             raise TypeError("give category_order only; category_order_ is its deprecated alias")
-        # stacklevel 3: past cleanup_on_error's wrapper to the caller's line
-        warnings.warn("category_order_ is deprecated; use category_order", FutureWarning, stacklevel=3)
+        # stacklevel 4: past the wrappers of cleanup_on_error and with_full_labels to the caller's line
+        warnings.warn("category_order_ is deprecated; use category_order", FutureWarning, stacklevel=4)
         category_order = category_order_
     check_dataframe(data, [group, category])
     if group == category:
@@ -354,6 +358,7 @@ def stacked_percentages(
 
 
 @cleanup_on_error
+@with_full_labels(lists=("columns",))
 def donut_grid(
     data: pd.DataFrame,
     columns: Sequence[str] | None = None,
@@ -430,6 +435,7 @@ def donut_grid(
 
 
 @cleanup_on_error
+@with_full_labels("outer", "inner", "value")
 def nested_pie(
     data: pd.DataFrame,
     outer: str,
@@ -512,6 +518,7 @@ def nested_pie(
 
 
 @cleanup_on_error
+@with_full_labels("label", "value", "group")
 def circular_bar(
     data: pd.DataFrame,
     label: str,
@@ -617,6 +624,7 @@ def circular_bar(
 
 
 @cleanup_on_error
+@with_full_labels("label", "value")
 def waterfall(
     data: pd.DataFrame,
     label: str,
@@ -699,6 +707,7 @@ def waterfall(
 
 
 @cleanup_on_error
+@with_full_labels("stage", "value")
 def funnel(
     data: pd.DataFrame,
     stage: str,
@@ -772,6 +781,7 @@ def funnel(
 
 
 @cleanup_on_error
+@with_full_labels("label", "value", "target", lists=("bands",))
 def bullet(
     data: pd.DataFrame,
     label: str,

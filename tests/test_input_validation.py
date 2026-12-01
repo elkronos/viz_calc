@@ -1,6 +1,7 @@
 """Input checks shared by the charts: column roles, infinite and missing values, read-only columns, sums."""
 
 import contextlib
+import inspect
 import re
 import types
 import warnings
@@ -12,6 +13,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
+from matplotlib.figure import Figure
+from matplotlib.text import Text
 
 import viz_calc as vc
 from viz_calc import _core, datasets
@@ -424,10 +427,199 @@ def test_a_partial_label_that_matches_one_column_is_named_with_that_column():
         vc.histogram(d, x="m")
 
 
+@pytest.mark.parametrize("chart", ["quadrant_plot", "timeseries_fill", "gantt", "duration_plot", "radar",
+                                   "animated_bubble"])
+def test_reset_index_columns_named_by_their_first_level_draw_as_by_their_full_label(chart):
+    rng = np.random.default_rng(7)
+    d = pd.DataFrame({"g": list("abc"), "h": list("pqp"), "x": rng.normal(size=3), "y": rng.normal(size=3),
+                      "z": rng.normal(size=3), "w": [1.0, 2, 3], "t0": pd.date_range("2024-01-01", periods=3),
+                      "t1": pd.date_range("2024-01-03", periods=3)})
+    d.columns = pd.MultiIndex.from_tuples([(c, "") for c in d.columns])  # as reset_index leaves them
+    calls = {
+        "quadrant_plot": lambda k: vc.quadrant_plot(d, x=k("x"), y=k("y")),
+        "timeseries_fill": lambda k: vc.timeseries_fill(d, time=k("t0"), series=[k("x"), k("y")]),
+        "gantt": lambda k: vc.gantt(d, task=k("g"), start=k("t0"), end=k("t1")),
+        "duration_plot": lambda k: vc.duration_plot(d, label=k("g"), start=k("t0"), end=k("t1"), inner_start=k("t0"),
+                                                    inner_end=k("t1")),
+        "radar": lambda k: vc.radar(d, metrics=[k("x"), k("y"), k("z")], group=k("g")),
+        "animated_bubble": lambda k: vc.animated_bubble(d, time=k("h"), x=k("x"), y=k("y"), size=k("w"),
+                                                        label=k("g")),
+    }
+    by_first, by_full = calls[chart](lambda c: c), calls[chart](lambda c: (c, ""))
+    assert by_first.table.shape == by_full.table.shape
+    for name in ("number", "datetime"):
+        np.testing.assert_array_equal(by_first.table.select_dtypes(name).to_numpy(),
+                                      by_full.table.select_dtypes(name).to_numpy())
+    assert [t.get_text() for t in by_first.axes.texts] == [t.get_text() for t in by_full.axes.texts]
+
+
 def test_a_reset_index_column_is_found_by_its_first_level():
     d = pd.DataFrame({"g": list("aabbc"), "v": [1.0, 2, 3, 4, 5]})
     agg = d.groupby("g").agg({"v": ["mean", "count"]}).reset_index()
-    assert vc.waffle(agg, category="g", value=("v", "count")).table["g"].tolist() == ["a", "b", "c"]
+    # the chart works as with the full label ("g", ""), which also labels its table column
+    assert vc.waffle(agg, category="g", value=("v", "count")).table[("g", "")].tolist() == ["a", "b", "c"]
+
+
+@pytest.mark.parametrize("chart", ["divergent_bar", "raincloud", "circular_bar", "timeseries_fill", "gantt",
+                                   "duration_plot", "profile_boxes"])
+def test_a_first_level_name_works_next_to_full_tuples(chart):
+    # groupby(...).agg(...).reset_index() leaves ("g", "") next to ("x", "mean"): "g" passed the label check, then the
+    # list ["g", ("x", "mean")] failed inside pandas with KeyError
+    d = pd.DataFrame({"g": list("abcd"), "x": [1.0, 3, 2, 5], "y": [2.0, 1, 4, 3],
+                      "t0": pd.date_range("2024-01-01", periods=4), "t1": pd.date_range("2024-01-03", periods=4)})
+    d.columns = pd.MultiIndex.from_tuples([(c, "") if c in ("g", "t0") else (c, "mean") for c in d.columns])
+    calls = {
+        "divergent_bar": lambda k: vc.divergent_bar(d, category=k("g"), left=k("x"), right=k("y")),
+        "raincloud": lambda k: vc.raincloud(d, x=k("g"), y=k("x")),
+        "circular_bar": lambda k: vc.circular_bar(d, label=k("g"), value=k("x")),
+        "timeseries_fill": lambda k: vc.timeseries_fill(d, time=k("t0"), series=[k("x"), k("y")]),
+        "gantt": lambda k: vc.gantt(d, task=k("g"), start=k("t0"), end=k("t1")),
+        "duration_plot": lambda k: vc.duration_plot(d, label=k("g"), start=k("t0"), end=k("t1"), inner_start=k("t0"),
+                                                    inner_end=k("t1")),
+        "profile_boxes": lambda k: vc.profile_boxes(d, numeric=[k("x")], categorical=[k("g")]),
+    }
+    mixed = calls[chart](lambda c: c if c in ("g", "t0") else (c, "mean"))
+    full = calls[chart](lambda c: (c, "") if c in ("g", "t0") else (c, "mean"))
+    assert mixed.table.shape == full.table.shape
+    np.testing.assert_array_equal(mixed.table.select_dtypes("number").to_numpy(),
+                                  full.table.select_dtypes("number").to_numpy())
+
+
+@pytest.mark.parametrize("call", [
+    lambda d, agg: vc.raincloud(d, "g", ("y", "v")),
+    lambda d, agg: vc.quadrant_plot(d, ("y", "v"), ("a", "v"), label="g"),
+    lambda d, agg: vc.dumbbell(agg, "g", ("y", "mean"), ("y", "max")),
+    lambda d, agg: vc.funnel(agg, "g", ("y", "max")),
+], ids=["raincloud", "quadrant_plot", "dumbbell", "funnel"])
+def test_a_reset_index_column_is_found_by_its_first_level_next_to_full_labels(call):
+    # A first-level label in a list of tuples reached pandas, which raised KeyError: "[('y', 'v')] not in index"
+    rng = np.random.default_rng(0)
+    d = pd.DataFrame({"g": list("abc") * 10, "y": rng.normal(size=30), "a": rng.normal(size=30)})
+    agg = d.groupby("g").agg({"y": ["mean", "max"]}).reset_index()
+    d.columns = pd.MultiIndex.from_tuples([("g", ""), ("y", "v"), ("a", "v")])
+    assert len(call(d, agg).table)
+
+
+# groupby(...).agg(...).reset_index() leaves its keys as ("id", ""), ("g", ""), ... next to ("v", "mean") and the
+# other aggregates; each call below names the keys with k, by their first level or by their full label
+_KEYS = pd.DataFrame({"id": [f"t{i:02d}" for i in range(24)], "g": list("abc") * 8, "h": list("pq") * 12,
+                      "d": pd.date_range("2024-01-01", periods=24, freq="5D"),
+                      "n": np.random.default_rng(3).permutation(24) + 1})
+_KEYS["e"] = _KEYS["d"] + pd.to_timedelta(np.random.default_rng(4).integers(2, 9, 24), unit="D")
+_RAW = pd.concat([_KEYS, _KEYS], ignore_index=True).assign(v=np.random.default_rng(5).normal(10, 2, 48),
+                                                           w=np.random.default_rng(6).uniform(1, 5, 48))
+RESET = _RAW.groupby(["id", "g", "h", "d", "e", "n"]).agg({"v": ["mean", "max"], "w": ["mean", "sum"]}).reset_index()
+_V, _VMAX, _W, _WSUM = ("v", "mean"), ("v", "max"), ("w", "mean"), ("w", "sum")
+RESET_CALLS = {
+    "estimation_plot": lambda d, k: vc.estimation_plot(d, x=k("g"), y=_V, n_resamples=200),
+    "benchmark_bar": lambda d, k: vc.benchmark_bar(d, x=k("g"), y=_V),
+    "lollipop": lambda d, k: vc.lollipop(d, x=k("g"), y=_V),
+    "dumbbell": lambda d, k: vc.dumbbell(d, label=k("id"), start=k("n"), end=_VMAX),
+    "divergent_bar": lambda d, k: vc.divergent_bar(d, category=k("id"), left=k("n"), right=_W),
+    "centered_bar": lambda d, k: vc.centered_bar(d, x=k("g"), y=_V),
+    "likert": lambda d, k: vc.likert(d, items=[k("g"), k("h")], levels=["a", "b", "c", "p", "q"]),
+    "correlogram": lambda d, k: vc.correlogram(d, columns=[k("n"), _V, _W]),
+    "compare_correlations": lambda d, k: vc.compare_correlations(d, group=k("h"), columns=[k("n"), _V, _W]),
+    "quadrant_plot": lambda d, k: vc.quadrant_plot(d, x=k("n"), y=_V, label=k("id")),
+    "histogram": lambda d, k: vc.histogram(d, x=_V, hue=k("h"), facet=k("g")),
+    "ridgeplot": lambda d, k: vc.ridgeplot(d, x=_V, group=k("g")),
+    "raincloud": lambda d, k: vc.raincloud(d, x=k("g"), y=_V),
+    "waffle": lambda d, k: vc.waffle(d, category=k("g"), value=_WSUM),
+    "percent_grid": lambda d, k: vc.percent_grid(d, column=k("h"), success="p", facet=k("g")),
+    "stacked_percentages": lambda d, k: vc.stacked_percentages(d, group=k("g"), category=k("h")),
+    "donut_grid": lambda d, k: vc.donut_grid(d.head(4), columns=[k("n"), _WSUM]),
+    "nested_pie": lambda d, k: vc.nested_pie(d, outer=k("g"), inner=k("h"), value=_WSUM),
+    "circular_bar": lambda d, k: vc.circular_bar(d, label=k("id"), value=_WSUM, group=k("g")),
+    "waterfall": lambda d, k: vc.waterfall(d, label=k("id"), value=_V),
+    "funnel": lambda d, k: vc.funnel(d, stage=k("id"), value=_WSUM),
+    "bullet": lambda d, k: vc.bullet(d.head(3), label=k("id"), value=_V, target=k("n"), bands=[_VMAX, k("n")]),
+    "period_bars": lambda d, k: vc.period_bars(d, date=k("d"), value=_V),
+    "timeseries_fill": lambda d, k: vc.timeseries_fill(d, time=k("d"), series=[k("n"), _V]),
+    "calendar_heatmap": lambda d, k: vc.calendar_heatmap(d, date=k("d"), value=_V),
+    "gantt": lambda d, k: vc.gantt(d, task=k("id"), start=k("d"), end=k("e"), group=k("g")),
+    "duration_plot": lambda d, k: vc.duration_plot(d, label=k("id"), start=k("d"), end=k("e"), inner_start=k("d"),
+                                                   inner_end=k("e")),
+    "animated_bubble": lambda d, k: vc.animated_bubble(d, time=k("h"), x=k("n"), y=_V, size=_WSUM, color=k("g"),
+                                                       label=k("id")),
+    "pca": lambda d, k: vc.pca(d, features=[k("n"), _V, _W]),
+    "pca_plot": lambda d, k: vc.pca_plot(d, features=[k("n"), _V, _W], group=k("g")),
+    "radar": lambda d, k: vc.radar(d, metrics=[k("n"), _V, _W], group=k("g")),
+    "network_map": lambda d, k: vc.network_map(d, source=k("g"), target=k("h"), weight=_WSUM),
+    "sankey": lambda d, k: vc.sankey(d, source=k("g"), target=k("h"), value=_WSUM),
+    "profile_bars": lambda d, k: vc.profile_bars(d, columns=[k("g"), k("h")]),
+    "profile_boxes": lambda d, k: vc.profile_boxes(d, categorical=[k("g")], numeric=[k("n"), _V]),
+    "profile_scatters": lambda d, k: vc.profile_scatters(d, columns=[k("n"), _V, _W]),
+}
+
+
+def _takes_columns(func):
+    return inspect.isfunction(func) and "data" in inspect.signature(func).parameters
+
+
+#: Every public function that takes column names of a frame.
+COLUMN_FUNCTIONS = [n for n in vc.__all__ if _takes_columns(getattr(vc, n))] + [
+    n for n, f in vars(st).items() if not n.startswith("_") and _takes_columns(f) and f.__module__ == st.__name__]
+
+
+def _recorded(call):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = call()
+    return result, {(w.category, str(w.message)) for w in caught}
+
+
+def _texts(res):
+    texts = []
+    for figure in res.figure if isinstance(res.figure, list) else [res.figure]:
+        if isinstance(figure, Figure):
+            figure.canvas.draw()  # tick labels get their text when drawn
+            texts += [t.get_text() for t in figure.findobj(Text)]
+        else:  # a Plotly figure
+            texts.append(figure.to_json())
+    return texts
+
+
+def _assert_same(a, b):
+    if isinstance(a, pd.DataFrame):
+        pd.testing.assert_frame_equal(a, b)
+    elif isinstance(a, pd.Series):
+        pd.testing.assert_series_equal(a, b)
+    elif isinstance(a, np.ndarray):
+        np.testing.assert_array_equal(a, b)
+    elif isinstance(a, dict):
+        assert list(a) == list(b)
+        for key in a:
+            _assert_same(a[key], b[key])
+    elif isinstance(a, (list, tuple)):
+        assert type(a) is type(b) and len(a) == len(b)
+        for x, y in zip(a, b):
+            _assert_same(x, y)
+    elif pd.api.types.is_scalar(a):
+        assert pd.isna(b) if pd.isna(a) else a == b, (a, b)
+    else:  # a figure, a graph or an animation
+        assert type(a) is type(b)
+
+
+def test_each_function_that_takes_columns_has_a_reset_index_call():
+    assert sorted(COLUMN_FUNCTIONS) == sorted(RESET_CALLS)
+
+
+@pytest.mark.parametrize("name", COLUMN_FUNCTIONS)
+def test_a_reset_index_column_named_by_its_first_level_works_as_by_its_full_label(name):
+    # Charts that select a list of columns, drop rows by subset, add a column or group by the name failed inside
+    # pandas with the first level, or warned where the full label does not
+    if name in ("network_map", "sankey"):
+        pytest.importorskip({"network_map": "networkx", "sankey": "plotly"}[name])
+    call = RESET_CALLS[name]
+    full, full_warnings = _recorded(lambda: call(RESET, lambda c: (c, "")))
+    first, first_warnings = _recorded(lambda: call(RESET, lambda c: c))
+    assert first_warnings <= full_warnings
+    if isinstance(full, vc.VizResult):
+        _assert_same(first.table, full.table)
+        _assert_same(first.info, full.info)
+        assert _texts(first) == _texts(full)
+    else:  # pca returns its numbers in a dict
+        _assert_same(first, full)
 
 
 @pytest.mark.parametrize("call", [

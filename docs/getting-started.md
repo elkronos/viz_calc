@@ -311,9 +311,10 @@ same thing everywhere. The exceptions are listed here.
   cannot be used in any role, since `None` means "no column", and a list of
   columns may not hold it. In a frame with MultiIndex columns, a column is
   named by its full tuple label; a column whose other levels are empty, such
-  as ("g", "") from reset_index, can also be named by its first level. An
-  index level named like a column, as set_index("date", drop=False) leaves,
-  does not change the result.
+  as ("g", "") from reset_index, can also be named by its first level, in
+  every chart and next to full tuples, and the chart then gives the same
+  table and text as with the full label. An index level named like a column,
+  as set_index("date", drop=False) leaves, does not change the result.
 
 ## Example datasets
 

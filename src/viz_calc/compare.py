@@ -51,6 +51,7 @@ from ._core import (
     slot_colors,
     stored_threshold,
     text_color,
+    with_full_labels,
 )
 
 __all__ = ["estimation_plot", "benchmark_bar", "lollipop", "dumbbell", "divergent_bar", "centered_bar", "likert"]
@@ -133,6 +134,7 @@ _SMALL_GROUP = 15
 
 
 @cleanup_on_error
+@with_full_labels("x", "y")
 def estimation_plot(
     data: pd.DataFrame,
     x: str,
@@ -336,6 +338,7 @@ def _half_violin(values: np.ndarray, points: int = 200):
 
 
 @cleanup_on_error
+@with_full_labels("x", "y")
 def benchmark_bar(
     data: pd.DataFrame,
     x: str,
@@ -462,6 +465,7 @@ def benchmark_bar(
 
 
 @cleanup_on_error
+@with_full_labels("x", "y")
 def lollipop(
     data: pd.DataFrame,
     x: str,
@@ -576,6 +580,7 @@ def lollipop(
 
 
 @cleanup_on_error
+@with_full_labels("label", "start", "end")
 def dumbbell(
     data: pd.DataFrame,
     label: str,
@@ -659,6 +664,7 @@ def dumbbell(
 
 
 @cleanup_on_error
+@with_full_labels("category", "left", "right")
 def divergent_bar(
     data: pd.DataFrame,
     category: str,
@@ -749,6 +755,7 @@ def _share_label(p: float) -> str:
 
 
 @cleanup_on_error
+@with_full_labels("x", "y")
 def centered_bar(
     data: pd.DataFrame,
     x: str,
@@ -841,6 +848,7 @@ def centered_bar(
 
 
 @cleanup_on_error
+@with_full_labels(lists=("items",))
 def likert(
     data: pd.DataFrame,
     items: Sequence[str],

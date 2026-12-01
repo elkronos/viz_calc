@@ -405,6 +405,9 @@
   in a frame, or every bubble of a frame without `color`, had no size. A bubble
   without x, y or size is now left out of its frame, and every colour group
   keeps its legend entry in every frame.
+- `animated_bubble` writes the values of an integer `label` column as "10", not
+  "10.0", also in a frame whose other columns are all numeric, where it read
+  each row as floats.
 - The `value` column of the `waffle` and `nested_pie` tables is int64 or float64
   for nullable (`Int64`, `Float64`, `boolean`) input. On pandas 2.0 and 2.1 it
   was object for `waffle`, so `select_dtypes("number")` dropped it, and on every
@@ -529,8 +532,10 @@
   unsorted. A label that names only the first level of a MultiIndex column
   gets an error that gives the column's full label: `histogram(x="z")` on a
   column `("z", "score")` reported "column(s) must be numeric: ['z']". A column
-  whose other levels are empty, such as `("g", "")` from `reset_index`, is
-  still selected by its first level, as pandas selects it.
+  whose other levels are empty, such as `("g", "")` from `reset_index`, can be
+  named by its first level in every chart, also next to full tuples, where
+  several charts failed with pandas' `KeyError`, and the chart then gives the
+  same table and text as with the full label.
 - `None` in a list of columns (`profile_boxes(categorical=[None])`,
   `correlogram(columns=[...])`, `pca(features=[...])`, ...) raises a
   `ValueError` that says it names no column, instead of a pandas `KeyError`

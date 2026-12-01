@@ -41,6 +41,7 @@ from ._core import (
     level_mask,
     select_columns,
     text_color,
+    with_full_labels,
 )
 
 __all__ = ["correlogram", "compare_correlations", "quadrant_plot"]
@@ -123,6 +124,7 @@ def _draw_matrix(ax: Axes, mat: np.ndarray, labels: list[str], triangle: str, vl
 
 
 @cleanup_on_error
+@with_full_labels(lists=("columns",))
 def correlogram(
     data: pd.DataFrame,
     columns: Sequence[str] | None = None,
@@ -210,6 +212,7 @@ def correlogram(
 
 
 @cleanup_on_error
+@with_full_labels("group", lists=("columns",))
 def compare_correlations(
     data: pd.DataFrame,
     group: str,
@@ -318,6 +321,7 @@ def _zscores(values: np.ndarray, center: float) -> tuple[np.ndarray, float]:
 
 
 @cleanup_on_error
+@with_full_labels("x", "y", "label")
 def quadrant_plot(
     data: pd.DataFrame,
     x: str,
