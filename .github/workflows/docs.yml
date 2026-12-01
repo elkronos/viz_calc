@@ -73,8 +73,10 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           # CI runs can finish out of order, and a run for an older commit would replace the newer site until the
-          # next push. Only the commit at the head of main publishes.
-          head=$(git ls-remote "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY.git" refs/heads/main | cut -f1)
+          # next push. Only the commit at the head of main publishes. ls-remote runs outside a pipe because the
+          # step's shell, bash -e, has no pipefail, so a failed read of the head stops the step.
+          head=$(git ls-remote "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY.git" refs/heads/main)
+          head=${head%%[[:space:]]*}
           if [ -n "$head" ] && [ "$head" != "$SHA" ]; then
             echo "::notice::main is at ${head::7} now, so the site of ${SHA::7} is not published."
             exit 0

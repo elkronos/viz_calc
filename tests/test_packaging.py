@@ -690,3 +690,28 @@ def test_docs_deploy_leaves_a_newer_site_in_place(tmp_path):
     assert f"::notice::main is at {commits[1][:7]} now" in result.stdout
     assert git_in(remote, "log", "--format=%s", "gh-pages").splitlines() == [f"Publish docs for {commits[1][:7]}"]
     assert git_in(remote, "show", "gh-pages:index.html") == "newer"
+
+
+def test_docs_deploy_publishes_nothing_when_it_cannot_read_main(tmp_path):
+    # GitHub runs a step that names no shell with bash -e, without pipefail. When the head of main cannot be
+    # read, the step stops instead of publishing a site that may be older than the published one.
+    workflow = _docs_workflow()
+    bash, git = shutil.which("bash"), shutil.which("git")
+    if bash is None or git is None:
+        pytest.skip("bash or git is not installed")
+    remote = tmp_path / "remote.git"
+    subprocess.run([git, "init", "-q", "--bare", str(remote)], check=True)
+    url = "https://x-access-token:t0ken@github.com/owner/repo.git"
+    # ls-remote reads a repository that does not exist, and the push goes to the local one.
+    env = {**os.environ, "HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1", "GITHUB_REPOSITORY": "owner/repo",
+           "SHA": "0123456789abcdef0123456789abcdef01234567", "TOKEN": "t0ken", "GIT_CONFIG_COUNT": "2",
+           "GIT_CONFIG_KEY_0": f"url.{(tmp_path / 'missing.git').as_uri()}.insteadOf", "GIT_CONFIG_VALUE_0": url,
+           "GIT_CONFIG_KEY_1": f"url.{remote.as_uri()}.pushInsteadOf", "GIT_CONFIG_VALUE_1": url}
+    (tmp_path / "site").mkdir()
+    (tmp_path / "site" / "index.html").write_text("older", encoding="utf-8")
+    result = subprocess.run([bash, "-e", "-c", _step_script(workflow, "Publish to gh-pages")], cwd=tmp_path, env=env,
+                            capture_output=True, text=True)
+    assert result.returncode != 0, result.stdout + result.stderr
+    branches = subprocess.run([git, "--git-dir", str(remote), "branch", "--list"], capture_output=True, text=True,
+                              check=True).stdout
+    assert branches == ""
