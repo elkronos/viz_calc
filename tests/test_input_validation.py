@@ -944,6 +944,14 @@ def test_lower_precision_values_just_below_a_threshold_stay_below():
     assert (pd.Series(d["y"]) >= 0.7).sum() == 2  # as pandas counts them
 
 
+@pytest.mark.parametrize("stat", ["mean", "median"])
+@pytest.mark.parametrize("dtype", ["float32", "Float32", "float16"])
+def test_lollipop_compares_float32_values_with_threshold_in_their_precision(stat, dtype):
+    d = pd.DataFrame({"g": ["a"] * 4 + ["b"] * 4, "v": pd.array([0.7] * 4 + [0.5] * 4, dtype=dtype)})
+    res = vc.lollipop(d, x="g", y="v", stat=stat, threshold=0.7)
+    assert dict(zip(res.table["g"], res.axes.collections[-1].get_alpha())) == {"a": 1.0, "b": 0.3}
+
+
 # --- seeds and dataset sizes ----------------------------------------------------------------------------------------
 
 

@@ -530,7 +530,8 @@ def lollipop(
     pos = np.arange(len(table))
     if horizontal:
         pos = pos[::-1]  # first row at the top
-    alphas = np.where(table["value"] < threshold, 0.3, 1.0) if threshold is not None else np.ones(len(table))
+    cut = stored_threshold(threshold, data[y]) if threshold is not None and stat in ("mean", "median") else threshold
+    alphas = np.where(table["value"] < cut, 0.3, 1.0) if threshold is not None else np.ones(len(table))
     for p, v, a, m in zip(pos, table["value"], alphas, missing):
         if horizontal:
             ax.hlines(p, 0, v, color=NEUTRAL if m else color, alpha=a, lw=1.5)

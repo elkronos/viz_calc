@@ -536,7 +536,9 @@
   on the decimal mean fell below the float32 mean: `quadrant_plot` put 5.2 in a
   low-x quadrant of 1.6, 6.8, 7.2 and 5.2. The tolerance for rounding around a
   mean follows the precision the values are stored in; the reported threshold is
-  unchanged.
+  unchanged. `lollipop` compares a mean or median of such values with
+  `threshold` in their precision too: on pandas 3, four float32 values of 0.7
+  were faded at `threshold=0.7`.
 - `upset` checks the form of `sets`: a list of sets raised "'list' object has no
   attribute 'items'" and now raises a `TypeError` that shows the expected
   mapping, and a member collection given as one string (`{"A": "abc"}`) was read
