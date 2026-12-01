@@ -294,8 +294,9 @@ def test_conventions_note_matches_signatures():
 
 
 def test_conventions_note_the_pandas2_multiindex_limit():
-    section = _section(_read("docs/getting-started.md"), "## Conventions")
+    section = " ".join(_section(_read("docs/getting-started.md"), "## Conventions").split())
     assert "pandas 2" in section and "repeat a tuple" in section
+    assert "every column named by its full tuple raises" in section
 
 
 def test_seed_docs_name_every_seed_type_check_seed_takes():

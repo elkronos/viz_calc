@@ -306,15 +306,16 @@ same thing everywhere. The exceptions are listed here.
   the frame (joining frames side by side can give one) raises an error too
   when a chart uses that column or would pick it by default; repeated labels
   a chart does not use are ignored, except with pandas 2 in a frame whose
-  MultiIndex columns repeat a tuple, where every column raises, since pandas 2
-  does not select a single column from such a frame. A column labelled `None`
-  cannot be used in any role, since `None` means "no column", and a list of
-  columns may not hold it. In a frame with MultiIndex columns, a column is
-  named by its full tuple label; a column whose other levels are empty, such
-  as ("g", "") from reset_index, can also be named by its first level, in
-  every chart and next to full tuples, and the chart then gives the same
-  table and text as with the full label. An index level named like a column,
-  as set_index("date", drop=False) leaves, does not change the result.
+  MultiIndex columns repeat a tuple, where every column named by its full
+  tuple raises, since pandas 2 does not select a single column from such a
+  frame by its tuple. A column labelled `None` cannot be used in any role,
+  since `None` means "no column", and a list of columns may not hold it. In
+  a frame with MultiIndex columns, a column is named by its full tuple label;
+  a column whose other levels are empty, such as ("g", "") from reset_index,
+  can also be named by its first level, in every chart and next to full
+  tuples, and the chart then gives the same table and text as with the full
+  label. An index level named like a column, as set_index("date",
+  drop=False) leaves, does not change the result.
 
 ## Example datasets
 

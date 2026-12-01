@@ -688,13 +688,13 @@
 - The Conventions section of Getting started says how column labels are matched
   (a label repeated in the frame, or 0 next to False, raises an error when a
   chart uses it, and with pandas 2 a repeated MultiIndex tuple makes every
-  column raise; a column labelled `None` cannot be used in any role; a column
-  of a frame with MultiIndex columns is named by its full tuple, or by its
-  first level when its other levels are empty, as after `reset_index`), that
-  complex columns are rejected and which charts raise when no row holds the
-  values they need. The Colours section says which colour arguments are
-  checked, and the first example says to convert a polars DataFrame or a
-  pyarrow Table with `.to_pandas()`.
+  column named by its full tuple raise; a column labelled `None` cannot be used
+  in any role; a column of a frame with MultiIndex columns is named by its full
+  tuple, or by its first level when its other levels are empty, as after
+  `reset_index`), that complex columns are rejected and which charts raise when
+  no row holds the values they need. The Colours section says which colour
+  arguments are checked, and the first example says to convert a polars
+  DataFrame or a pyarrow Table with `.to_pandas()`.
 - The `viz_calc.stats` module docstring says what the functions take as samples,
   `correlation_test`, `wilson_ci` and `compare_correlations_test` say how their
   arguments pair up, and the methodology page lists the values `bw_method`
