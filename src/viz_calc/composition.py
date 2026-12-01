@@ -48,13 +48,13 @@ from ._core import (
     get_ax,
     group_key,
     group_label,
-    group_mask,
     is_number_column,
     legend_label,
     level_codes,
     level_label,
     level_mask,
     level_percent,
+    level_rows,
     numpy_values,
     palette,
     plain_index,
@@ -278,8 +278,9 @@ def percent_grid(
     # layout="none": tight_layout below lays it out, and it warns if rcParams gave the figure constrained layout
     fig, axes = plt.subplots(nrow, ncol, figsize=(3.2 * ncol, 3.6 * nrow), squeeze=False, layout="none")
     rows = []
-    for ax, f in zip(axes.flat, facets):
-        s = (data if facet is None else data[group_mask(data[facet], f)])[column].dropna()
+    facet_rows = level_rows(data[facet], facets, missing=True) if facet is not None else [None]
+    for ax, f, r in zip(axes.flat, facets, facet_rows):
+        s = (data if facet is None else data.iloc[r])[column].dropna()
         n, k = int(s.size), int(level_mask(s, success).sum())
         p = k / n if n else np.nan
         lo, hi = st.wilson_ci(k, n, level)

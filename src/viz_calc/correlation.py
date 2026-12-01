@@ -39,7 +39,7 @@ from ._core import (
     get_ax,
     is_number_column,
     level_label,
-    level_mask,
+    level_rows,
     select_columns,
     text_color,
 )
@@ -266,7 +266,7 @@ def compare_correlations(
         dropped = int(data[group].isna().sum())
         note = f" ({dropped} row(s) with a missing {group!r} are left out)" if dropped else ""
         raise ValueError(f"compare_correlations needs at least two groups{note}")
-    per_group = {g: _pairwise(data[level_mask(data[group], g)], cols, method) for g in groups}
+    per_group = {g: _pairwise(data.iloc[r], cols, method) for g, r in zip(groups, level_rows(data[group], groups))}
     _check_pairs(pd.concat(per_group.values()), cols)
 
     frames = []

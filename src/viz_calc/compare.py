@@ -48,8 +48,8 @@ from ._core import (
     group_mean,
     legend_label,
     level_label,
-    level_mask,
     level_percent,
+    level_rows,
     palette,
     safe_sum,
     select_columns,
@@ -74,11 +74,11 @@ def _check_threshold(threshold: Any) -> None:
     raise ValueError(f"threshold must be a finite number, 'mean' or 'median', got {_plain(threshold)!r}")
 
 
-def _drawn_rows(values: pd.Series, groups: Sequence[Any]) -> np.ndarray:
-    """Which rows of the group column *values* hold one of *groups*: the rows the chart draws."""
-    drawn = np.zeros(len(values), dtype=bool)
-    for g in groups:
-        drawn |= level_mask(values, g).to_numpy(dtype=bool, na_value=False)
+def _drawn_rows(n: int, rows: Sequence[np.ndarray]) -> np.ndarray:
+    """Which of *n* rows are in one of the groups, from the rows of each group: the rows the chart draws."""
+    drawn = np.zeros(n, dtype=bool)
+    for r in rows:
+        drawn[r] = True
     return drawn
 
 
@@ -257,7 +257,7 @@ def estimation_plot(
         raise ValueError(f"reference {_plain(reference)!r} is not one of the groups {_plain(groups)}")
     # The matching group itself: on NumPy 1.x a numpy.datetime64 and the equal Timestamp hash differently.
     reference = groups[groups.index(reference)]
-    samples = {g: data[y][level_mask(data[x], g)].dropna().to_numpy(float) for g in groups}
+    samples = {g: data[y].iloc[r].dropna().to_numpy(float) for g, r in zip(groups, level_rows(data[x], groups))}
     small = [g for g, s in samples.items() if s.size < 2]
     if small:
         raise ValueError(f"groups need at least two observations: {_plain(small)}")
@@ -413,11 +413,12 @@ def benchmark_bar(
     _check_threshold(threshold)
 
     groups = category_order(data[x], order)
-    thr, tol = _threshold(data[y][_drawn_rows(data[x], groups)], threshold)
+    group_rows = level_rows(data[x], groups)
+    thr, tol = _threshold(data[y][_drawn_rows(len(data), group_rows)], threshold)
     rows = []
     group_tie = 4 * float_eps(data[y])  # as in _threshold, in the precision of the values
-    for g in groups:
-        s = data[y][level_mask(data[x], g)].dropna().to_numpy(float)
+    for g, r in zip(groups, group_rows):
+        s = data[y].iloc[r].dropna().to_numpy(float)
         m, lo, hi = st.mean_ci(s, level)
         sd = st._sd(s)
         if s.size == 0:
@@ -451,8 +452,8 @@ def benchmark_bar(
         ax.errorbar(pos, table["mean"], yerr=err, fmt="none", ecolor=foreground(ax), capsize=4, lw=1.2, zorder=3)
     if show_points:
         rng = np.random.default_rng(0)
-        for p, g in zip(pos, table[x]):
-            s = data[y][level_mask(data[x], g)].dropna().to_numpy(float)
+        for p, r in zip(pos, level_rows(data[x], list(table[x]))):
+            s = data[y].iloc[r].dropna().to_numpy(float)
             ax.scatter(p + _jitter(s.size, 0.18, rng), s, s=8, color=foreground(ax), alpha=0.35, lw=0, zorder=4)
     ax.axhline(thr, color=foreground(ax), ls="--", lw=1, zorder=5)
     ax.set_xticks(pos, [level_label(g) for g in table[x]])
@@ -816,11 +817,12 @@ def centered_bar(
     check_has_values(data, y)
     _check_threshold(threshold)
     groups = category_order(data[x], order)
-    drawn = data[y][_drawn_rows(data[x], groups)]
+    group_rows = level_rows(data[x], groups)
+    drawn = data[y][_drawn_rows(len(data), group_rows)]
     thr, tol = _threshold(drawn, threshold)
     rows = []
-    for g in groups:
-        s = data[y][level_mask(data[x], g)].dropna().to_numpy(float)
+    for g, r in zip(groups, group_rows):
+        s = data[y].iloc[r].dropna().to_numpy(float)
         n, k = int(s.size), int((s >= thr - tol).sum())
         lo, hi = st.wilson_ci(k, n, level)
         rows.append({x: g, "n": n, "n_above": k, "p_above": k / n if n else np.nan,

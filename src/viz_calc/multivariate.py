@@ -35,6 +35,7 @@ from ._core import (
     legend_label,
     level_label,
     level_percent,
+    level_rows,
     palette,
     plain_index,
     select_columns,
@@ -229,8 +230,9 @@ def pca_plot(
 
     fig, ax = get_ax(ax, figsize=(8, 7))
     ellipses = {}
-    for g, c in zip(groups, cols):
-        sub = scores if g is None else scores[scores[group] == g]
+    group_rows = level_rows(scores[group], groups) if group is not None else [None]
+    for g, c, r in zip(groups, cols, group_rows):
+        sub = scores if g is None else scores.iloc[r]
         ax.scatter(sub[pc_x], sub[pc_y], s=22, color=c, alpha=0.75, lw=0, label=None if g is None else legend_label(g))
         if ellipse:
             ellipses[g] = _ellipse(ax, sub[[pc_x, pc_y]].to_numpy(float), coverage, ellipse, c)

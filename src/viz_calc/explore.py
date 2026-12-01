@@ -35,7 +35,7 @@ from ._core import (
     fixed,
     is_number_column,
     level_label,
-    level_mask,
+    level_rows,
     require,
     select_columns,
     short_label,
@@ -225,7 +225,7 @@ def profile_boxes(
             # The levels of the whole column, so every panel of one categorical column shows the same ones.
             levels = category_order(select_columns(data, [r.categorical]).iloc[:, 0])
             # In float: quartiles of small integers would wrap around, and bool has no subtraction
-            boxes = [d.iloc[:, 1][level_mask(d.iloc[:, 0], lv)].to_numpy(dtype=float) for lv in levels]
+            boxes = [d.iloc[:, 1].iloc[r].to_numpy(dtype=float) for r in level_rows(d.iloc[:, 0], levels)]
             ax.boxplot(boxes, showfliers=True,
                        flierprops={"markersize": 2, "markeredgecolor": NEUTRAL}, medianprops={"color": OKABE_ITO[5]})
             ticks = _tick_labels([level_label(lv) for lv in levels])

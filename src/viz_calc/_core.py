@@ -1050,6 +1050,35 @@ def group_mask(values: pd.Series, level: Any) -> pd.Series:
     return values.isna() if level is None else level_mask(values, level)
 
 
+def level_rows(values: pd.Series, levels: Sequence[Any], missing: bool = False) -> list[np.ndarray]:
+    """For each of *levels*, the positions of the rows of *values* that :func:`level_mask` selects, in row order.
+
+    With ``missing=True`` the level ``None`` selects the missing values, as
+    :func:`group_mask` does. The column is factorized once and each level is
+    compared with one row of each distinct value, so the cost grows with the
+    rows plus the levels times the distinct values, not with the levels times
+    the rows. Rows that factorize together hold equal values, which compare
+    alike with any level, and a missing value matches no level. A list-like
+    level such as a tuple is compared with every row, as pandas compares it
+    element by element with a column of its length.
+    """
+    codes = pd.factorize(values)[0]
+    order = np.flatnonzero(codes >= 0)
+    order = order[np.argsort(codes[order], kind="stable")]  # the rows of each distinct value, in row order
+    starts = np.flatnonzero(np.diff(codes[order], prepend=-1))
+    ends = np.append(starts[1:], len(order))
+    first = values.iloc[order[starts]]  # one row of each distinct value
+    rows = []
+    for level in levels:
+        if (missing and level is None) or pd.api.types.is_list_like(level):
+            rows.append(np.flatnonzero(group_mask(values, level).to_numpy(dtype=bool, na_value=False)))
+            continue
+        hits = np.flatnonzero(level_mask(first, level).to_numpy(dtype=bool, na_value=False))
+        parts = [order[starts[h]:ends[h]] for h in hits]
+        rows.append(parts[0] if len(parts) == 1 else np.sort(np.concatenate([order[:0], *parts])))
+    return rows
+
+
 def group_label(level: Any) -> str:
     """:func:`level_label`: the level ``None`` (or any other missing value) reads "(missing)"."""
     return level_label(level)
