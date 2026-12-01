@@ -173,7 +173,7 @@ def histogram(
     if isinstance(bins, str):
         edges, rule = st._bin_edges(values, bins)
     else:
-        edges, rule = np.histogram_bin_edges(values, bins=bins), "user"
+        edges, rule = st._edges(values, bins), "user"
     outside = int(((values < edges[0]) | (values > edges[-1])).sum())  # only given edges can leave values out
 
     facets = with_missing(category_order(data[facet], facet_order), data[facet]) if facet is not None else [None]

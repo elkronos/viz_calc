@@ -296,6 +296,11 @@
   single value, although a zero IQR is documented to fall back to Sturges and
   say why; it now reads `"sturges (IQR is 0, so FD is undefined)"`. The bins
   were already the Sturges ones.
+- `histogram` and `stats.histogram_bins` failed on values too close together
+  for float64 to hold separate bins, such as the int64 values 2⁵³ + 0 to 6:
+  NumPy 2.1 and later raised "Too many bins for data range", and older NumPy
+  gave bins of zero width. They now raise a `ValueError` that gives the span and
+  size of the values and says to subtract an offset first.
 - `histogram(alpha=)`, `ridgeplot(overlap=)` and `to_pptx(dpi=)` accepted a
   `Decimal`, `Fraction` or 0-d array in their range check and then failed inside
   Matplotlib or in arithmetic with a `TypeError`. They now use the checked
