@@ -82,8 +82,10 @@ ruff check src tests examples
 python examples/gallery.py && mkdocs serve    # rebuild images and preview the docs (needs ".[docs]")
 ```
 
-Tests of the networkx, plotly and python-pptx features skip when that package
-is not installed.
+Tests of the networkx, plotly, python-pptx and kaleido features skip when that
+package is not installed. CI draws the gallery again with pinned releases and
+fails when `docs/gallery.md` or an image in `docs/images` differs from the
+committed file; the failed job's `gallery` artifact holds the files it drew.
 
 The documentation site is published to the `gh-pages` branch by
 `.github/workflows/docs.yml` once CI passes on a push to `main`, unless `main`
