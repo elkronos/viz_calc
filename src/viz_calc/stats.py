@@ -372,7 +372,7 @@ def bootstrap_ci(
     but differs from it by rounding error counts as a tie, and the data are
     divided by a power of two first (exact), so the BCa interval does not
     change with the units of the data and values near the float limits do
-    not overflow (a statistic you pass is used as it is).
+    not overflow (a given *statistic* is used as it is).
 
     *level* must be strictly between 0 and 1 (``0.95``, not ``95``),
     *n_resamples* a whole number of at least 1, *method* one of ``"BCa"``,
