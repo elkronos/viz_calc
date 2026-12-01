@@ -98,6 +98,13 @@ def test_ci_lints_with_the_ruff_release_the_dev_extra_requires():
     assert _version(floor) == _version(pinned.pop())
 
 
+def test_ci_runs_the_arrow_tests_on_pandas_2_and_3():
+    # pandas does not install pyarrow, and the tests of Arrow-backed columns skip without it.
+    assert any(pin.startswith("pyarrow==") for pin in _ci_entry("pandas 2.2")["deps"].split())
+    unlabelled = re.findall(r'^ +- python: "3\.[0-9]+"\n +deps: "([^"]*)"$', CI.read_text(encoding="utf-8"), re.M)
+    assert any("pyarrow" in deps.split() for deps in unlabelled)
+
+
 def test_docs_extra_caps_the_mkdocs_and_material_majors():
     # Material for MkDocs 9 builds on mkdocs 1 and gets no fixes after 5 May 2027. A major release of either
     # changes the docs toolchain, so the docs extra installs neither until the site moves on purpose.

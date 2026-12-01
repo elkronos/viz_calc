@@ -1054,7 +1054,7 @@
   `convert_dtypes(dtype_backend="pyarrow")`, naive and time-zone-aware, and
   compare the tables of `period_bars`, `timeseries_fill`, `calendar_heatmap`,
   `gantt` and `duration_plot` with the NumPy result. They are skipped when
-  pyarrow is not installed, as in every CI job on `main`.
+  pyarrow is not installed.
 - The three copies of the overflow-safe sum (`composition._sum`,
   `timeseries._sum_by` and `_core.safe_sum`) are one: `safe_sum` takes a list of
   keys and `dropna=`, and `_sum_by` calls it.
@@ -1127,6 +1127,9 @@
   replaces. `publish.yml` keeps no cache.
 - CI tests Python 3.14 (check `test (3.14)`), and the minimum-versions job also
   installs pytest 7.0.0, the dev extra's floor.
+- The pandas 2.2 CI job installs pyarrow 17.0.0 and the Python 3.12 job the
+  newest pyarrow, so the 32 tests of Arrow-backed columns run in CI; every job
+  skipped them.
 - CI lints with ruff 0.17.5 in every job, and the dev extra requires
   `ruff>=0.17.5` instead of `ruff>=0.4`. Every ruff from 0.4 to 0.12 reported 15
   or 16 errors on `main`, and the unpinned ruff could turn CI red without a code
