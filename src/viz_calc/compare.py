@@ -21,6 +21,7 @@ from ._core import (
     AbbrevFormatter,
     VizResult,
     abbreviate,
+    at_or_above_integer,
     category_order,
     center_labels,
     check_choice,
@@ -819,7 +820,7 @@ def centered_bar(
         values = data[y][level_mask(data[x], g)].dropna()
         s = values.to_numpy(float)
         n = int(s.size)
-        k = int((s >= thr - tol).sum()) if ceiling is None else sum(t >= ceiling for t in values.tolist())
+        k = int((s >= thr - tol).sum()) if ceiling is None else int(at_or_above_integer(values, ceiling).sum())
         lo, hi = st.wilson_ci(k, n, level)
         rows.append({x: g, "n": n, "n_above": k, "p_above": k / n if n else np.nan,
                      "ci_low": float(lo), "ci_high": float(hi), "p_below": (n - k) / n if n else np.nan})

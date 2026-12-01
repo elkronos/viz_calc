@@ -437,8 +437,19 @@ def integer_mean_ceiling(values: pd.Series) -> int | None:
     dtype = getattr(values.dtype, "numpy_dtype", values.dtype)
     if not (isinstance(dtype, np.dtype) and dtype.kind in "iu"):
         return None
-    v = values.dropna().tolist()
-    return -(-sum(v) // len(v)) if v else None
+    v = values.dropna().to_numpy(dtype=np.int64 if dtype.kind == "i" else np.uint64)
+    if not v.size:
+        return None
+    high, low = np.divmod(v, v.dtype.type(2**32))  # exact sums: each part's sum fits in 64 bits
+    total = int(high.sum(dtype=v.dtype)) * 2**32 + int(low.sum(dtype=v.dtype))
+    return -(-total // v.size)
+
+
+def at_or_above_integer(values: pd.Series, ceiling: int) -> np.ndarray:
+    """Whether each of the integer *values* is at or above *ceiling*, compared exactly; missing values are False."""
+    dtype = getattr(values.dtype, "numpy_dtype", values.dtype)
+    v = values.to_numpy(dtype=np.int64 if dtype.kind == "i" else np.uint64, na_value=0)
+    return (v >= v.dtype.type(ceiling)) & values.notna().to_numpy()
 
 
 def stored_threshold(threshold: float, values: Any) -> float:

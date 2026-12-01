@@ -1325,6 +1325,63 @@ def test_integers_far_from_zero_are_compared_with_their_mean_exactly(dtype):
                                                         "low x, low y": 4, "high x, low y": 2}
 
 
+I64, U64 = np.iinfo(np.int64), np.iinfo(np.uint64)
+_INTEGERS = {
+    "int64 max": pd.Series([I64.max] * 1000),
+    "int64 min": pd.Series([I64.min] * 1000),
+    "int64 both ends": pd.Series([I64.min, I64.max] * 500 + [I64.max]),
+    "int64 near max": pd.Series(I64.max - np.arange(1000)),
+    "int64 near min": pd.Series(I64.min + np.arange(1000)),
+    "int64 random": pd.Series(np.random.default_rng(7).integers(I64.min, I64.max, 1000, dtype=np.int64)),
+    "int64 across 2**32": pd.Series([-(2**32) - 1, 2**32 + 1, 7, -1]),
+    "int8": pd.Series(np.array([-128, 127, 3], dtype=np.int8)),
+    "uint64 max": pd.Series(np.full(1000, U64.max, dtype=np.uint64)),
+    "uint64 near 2**64": pd.Series(U64.max - np.arange(1000, dtype=np.uint64)),
+    "uint64 random": pd.Series(np.random.default_rng(8).integers(2**63, U64.max, 1000, dtype=np.uint64)),
+    "uint8": pd.Series(np.array([0, 255, 254], dtype=np.uint8)),
+    "Int64 with NA": pd.Series(pd.array([2**62, None, -3, I64.min, I64.max], dtype="Int64")),
+    "UInt64 with NA": pd.Series(pd.array([U64.max, None, 2**63, 1], dtype="UInt64")),
+}
+
+
+def _check_integer_ceiling(values):
+    present = [int(t) for t in values.astype(object) if not pd.isna(t)]
+    ceiling = _core.integer_mean_ceiling(values)
+    assert ceiling == -(-sum(present) // len(present))
+    expected = [not pd.isna(t) and int(t) >= ceiling for t in values.astype(object)]
+    assert _core.at_or_above_integer(values, ceiling).tolist() == expected
+
+
+@pytest.mark.parametrize("values", _INTEGERS.values(), ids=_INTEGERS.keys())
+def test_integers_are_compared_with_their_mean_ceiling_exactly(values):
+    _check_integer_ceiling(values)
+
+
+def test_arrow_integers_are_compared_with_their_mean_ceiling_exactly():
+    pa = pytest.importorskip("pyarrow")
+    _check_integer_ceiling(pd.Series(pd.array([1, None, 2**62, -3, I64.min], dtype=pd.ArrowDtype(pa.int64()))))
+    _check_integer_ceiling(pd.Series(pd.array([U64.max, None, 2**63], dtype=pd.ArrowDtype(pa.uint64()))))
+
+
+def test_integer_mean_ceiling_is_none_without_integers():
+    for values in (pd.Series([], dtype="int64"), pd.Series(pd.array([None, None], dtype="Int64")),
+                   pd.Series([1.5, 2.0]), pd.Series([True, False])):
+        assert _core.integer_mean_ceiling(values) is None
+
+
+@pytest.mark.parametrize("dtype", ["int64", "Int64"])
+def test_quadrant_plot_compares_integers_with_their_mean_without_listing_them(monkeypatch, dtype):
+    # a Python comparison of each value made quadrant_plot 1.4 to 2 times slower on integer columns
+    d = pd.DataFrame({"x": pd.array(np.arange(60) % 5, dtype=dtype), "y": pd.array(np.arange(60) % 7, dtype=dtype)})
+    expected = vc.quadrant_plot(d, x="x", y="y").table
+
+    def listed(self):
+        raise AssertionError("Series.tolist")
+
+    monkeypatch.setattr(pd.Series, "tolist", listed)
+    pd.testing.assert_frame_equal(vc.quadrant_plot(d, x="x", y="y").table, expected)
+
+
 @pytest.mark.parametrize("standardize", [True, False])
 @pytest.mark.parametrize("x", [2**62 + np.arange(16, dtype=np.int64), np.uint64(2**63) + np.arange(16, dtype=np.uint64),
                                pd.array(2**62 + np.arange(16), dtype="Int64")], ids=["int64", "uint64", "Int64"])

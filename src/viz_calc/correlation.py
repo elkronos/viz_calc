@@ -18,6 +18,7 @@ from ._core import (
     NEUTRAL,
     OKABE_ITO,
     VizResult,
+    at_or_above_integer,
     category_order,
     check_choice,
     check_cmap,
@@ -385,9 +386,9 @@ def quadrant_plot(
     if center == "mean":  # integers are compared with their mean exactly, as float64 cannot hold them above 2**53
         ceil_x, ceil_y = integer_mean_ceiling(d[x]), integer_mean_ceiling(d[y])
         if ceil_x is not None:
-            right = np.array([t >= ceil_x for t in d[x].tolist()])
+            right = at_or_above_integer(d[x], ceil_x)
         if ceil_y is not None:
-            top = np.array([t >= ceil_y for t in d[y].tolist()])
+            top = at_or_above_integer(d[y], ceil_y)
     for name, side in ((x, right), (y, top)):
         if side.all() or not side.any():
             hint = " (heavy ties); try center='mean'" if center == "median" else ""
