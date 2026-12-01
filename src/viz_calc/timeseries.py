@@ -24,6 +24,7 @@ from ._core import (
     AbbrevFormatter,
     VizResult,
     _plain,
+    _scalars,
     category_order,
     check_choice,
     check_cmap,
@@ -788,7 +789,7 @@ def duration_plot(
     outside = d[(d[inner_start] < d[start]) | (d[inner_end] > d[end])]  # missing dates compare False here too
     if len(outside):
         raise ValueError(f"the inner window ({inner_start!r} to {inner_end!r}) is not inside the window ({start!r} "
-                         f"to {end!r}) for row(s): {outside[label].tolist()}")
+                         f"to {end!r}) for row(s): {_plain(_scalars(outside[label]))}")
     if sort:
         d = d.sort_values(start, kind="stable")
     names = [level_label(v) for v in d[label]]
