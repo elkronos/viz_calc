@@ -1273,6 +1273,18 @@ def test_integers_far_from_zero_are_compared_with_their_mean_exactly(dtype):
                                                         "low x, low y": 4, "high x, low y": 2}
 
 
+@pytest.mark.parametrize("standardize", [True, False])
+@pytest.mark.parametrize("x", [2**62 + np.arange(16, dtype=np.int64), np.uint64(2**63) + np.arange(16, dtype=np.uint64),
+                               pd.array(2**62 + np.arange(16), dtype="Int64")], ids=["int64", "uint64", "Int64"])
+def test_quadrant_plot_rejects_integers_float64_stores_as_one_number(x, standardize):
+    # 2**62 + 0 to 15 are 2**62 in float64: the chart was empty, with NaN centre and RuntimeWarnings
+    d = pd.DataFrame({"x": x, "y": np.arange(16.0) % 5})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match=r"'x' spans 15 at a size of .*subtract an offset"):
+            vc.quadrant_plot(d, x="x", y="y", standardize=standardize)
+
+
 # --- tuples as group values ---------------------------------------------------------------------------------------
 
 

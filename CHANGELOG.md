@@ -312,7 +312,10 @@
   or above their mean 2⁵⁰ + 1, and for int64 values from 2⁵³ to 2⁵³ + 30 it
   counted every value at or above the mean and `quadrant_plot` raised "every
   point of 'v' is on one side of its mean". Integer columns, nullable and
-  unsigned ones too, are now compared with their mean exactly.
+  unsigned ones too, are now compared with their mean exactly. `quadrant_plot`
+  raises a `ValueError` that says to subtract an offset first when float64
+  stores a column's different integers as one number, such as the int64 values
+  2⁶² + 0 to 15, which it drew as an empty chart.
 - `histogram(alpha=)`, `ridgeplot(overlap=)` and `to_pptx(dpi=)` accepted a
   `Decimal`, `Fraction` or 0-d array in their range check and then failed inside
   Matplotlib or in arithmetic with a `TypeError`. They now use the checked

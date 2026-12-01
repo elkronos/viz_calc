@@ -371,6 +371,11 @@ def quadrant_plot(
     if constant:
         raise ValueError(f"column(s) have a single value, so there are no quadrants: {constant}")
     xr, yr = d[x].to_numpy(float), d[y].to_numpy(float)
+    for name, v in ((x, xr), (y, yr)):
+        if np.ptp(v) == 0:  # different integers that float64 stores as one number, such as 2**62 + 0 to 15
+            raise ValueError(f"column {name!r} spans {int(d[name].max()) - int(d[name].min())} at a size of "
+                             f"{abs(v[0]):.6g}, too narrow for float64 to draw its points apart; subtract an "
+                             "offset first, e.g. data[x] - data[x].min()")
     # exact_mean is the correctly rounded mean, so a point exactly on the mean is not pushed below it.
     rx = exact_mean(xr) if center == "mean" else float(np.median(xr))
     ry = exact_mean(yr) if center == "mean" else float(np.median(yr))
