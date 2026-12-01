@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 import numbers
 from collections.abc import Iterable, Mapping, Sequence
@@ -25,6 +26,7 @@ from ._core import (
     _level_key,
     _plain,
     _scalars,
+    _sorted,
     abbreviate,
     abbreviate_axes,
     center_labels,
@@ -53,6 +55,7 @@ from ._core import (
     level_label,
     level_mask,
     level_percent,
+    numpy_values,
     palette,
     plain_index,
     safe_sum,
@@ -81,6 +84,16 @@ def _check_real(name: str, value: Any, minimum: float = -math.inf) -> float:
         at_least = f" >= {minimum:g}" if minimum > -math.inf else ""
         raise ValueError(f"{name} must be a finite number{at_least}, got {_plain(value)!r}")
     return number
+
+
+def _labelled(share: float, min_label: float) -> bool:
+    """Whether a *share* in percent reaches *min_label*, counting a share short of it only by rounding as equal.
+
+    In floating point 57 / 100 * 100 is 56.99999999999999, which would leave a 57 % share unlabelled at
+    ``min_label=57``.
+    """
+    limit = float(min_label)  # a NumPy float32 would round the margin away
+    return share >= limit - 1e-12 * abs(limit)
 
 
 def _missing_rows(data: pd.DataFrame, columns: Sequence[str], label: str | None = None) -> list[Any]:
@@ -118,7 +131,9 @@ def waffle(
     or under-fill it. With *value* omitted, rows are counted. Values must be
     non-negative; missing values count as zero, but *category* and *value*
     each need at least one non-missing value. Categories are drawn largest
-    first unless *order* is given. *order* must list every category that
+    first unless *order* is given; equal totals keep the sorted order (the
+    category order for a ``Categorical``), and the first of them gets any
+    extra tile, whatever the row order. *order* must list every category that
     occurs and may add unused ones (drawn with zero tiles); unused categories
     of a ``Categorical`` are left out otherwise. Rows with a missing
     *category* are not dropped: they are drawn last, in grey, as
@@ -139,16 +154,20 @@ def waffle(
     if order is not None:  # must list every category, or the shares would be renormalized over a subset
         levels = _levels(data[category], order, complete=True, allow_absent=True)
     else:
+        try:  # equal totals in level order, not row order: the first of them gets any extra tile
+            totals = totals.sort_index()
+        except TypeError:  # levels that cannot be compared are sorted one type at a time, as category_order does
+            totals = totals.reindex(_sorted(list(totals.index)))
         levels = _scalars(totals.sort_values(ascending=False, kind="stable").index)
     check_labels(category, levels, missing=unknown.any())
-    values = totals.reindex(levels).fillna(0).to_numpy()
+    values = totals.reindex(levels, fill_value=0).to_numpy()  # integer totals stay exact
     cols = palette(len(levels), colors)
     names = [legend_label(lvl) for lvl in levels]
     if unknown.any():
         levels, names, cols = levels + [np.nan], names + ["(missing)"], cols + [NEUTRAL]
         values = np.append(values, unknown_total)
     n_tiles = rows * columns
-    tiles = st.largest_remainder(values.astype(float), n_tiles)
+    tiles = st.largest_remainder(values, n_tiles)
 
     fig, ax = get_ax(ax, figsize=(columns * 0.45 + 3, rows * 0.45 + 1))
     idx = 0
@@ -334,7 +353,7 @@ def stacked_percentages(
         vals = pct[c].to_numpy()
         bars = (ax.barh(pos, vals, left=base, color=col, label=legend_label(c), edgecolor="white")
                 if horizontal else ax.bar(pos, vals, bottom=base, color=col, label=legend_label(c), edgecolor="white"))
-        center_labels(ax, bars, [f"{v:.0f}%" if v >= min_label else "" for v in vals], fontsize=8,
+        center_labels(ax, bars, [f"{v:.0f}%" if _labelled(v, min_label) else "" for v in vals], fontsize=8,
                       color=text_color(col))
         base += vals
     ticks = [f"{group_label(g)}\n(n={n})" for g, n in zip(groups, counts.sum(axis=1))]
@@ -405,13 +424,19 @@ def donut_grid(
     # layout="none": tight_layout below lays it out, and it warns if rcParams gave the figure constrained layout
     fig, axes = plt.subplots(nrow, ncol, figsize=(3.3 * ncol + 1.5, 3.3 * nrow), squeeze=False, layout="none")
     for ax, idx, vals in zip(axes.flat, data.index, values):
-        total = vals.sum()
+        with np.errstate(over="ignore"):  # reported below
+            total = vals.sum()
+        if np.isinf(total):
+            raise ValueError(f"the values of row {idx!r} add up to more than the largest float")
+        # Wedges from the values divided by a power of two (exact): Matplotlib 3.7 draws float32 wedge sizes, which
+        # are 0 below about 1e-45 and infinite above about 3e38.
+        sizes = np.ldexp(vals, -int(np.frexp(vals.max())[1])) if total else np.ones_like(vals)
         share = vals / total * 100 if total else vals
-        wedges, _ = ax.pie(vals if total else np.ones_like(vals), colors=cols if total else ["#eeeeee"] * len(vals),
+        wedges, _ = ax.pie(sizes, colors=cols if total else ["#eeeeee"] * len(vals),
                            startangle=90, counterclock=False, wedgeprops={"width": 0.4, "edgecolor": "white"})
         if labels and total:
             for w, sh, c in zip(wedges, share, cols):
-                if sh >= min_label:
+                if _labelled(sh, min_label):
                     ang = np.deg2rad((w.theta1 + w.theta2) / 2)
                     ax.text(0.8 * np.cos(ang), 0.8 * np.sin(ang), f"{sh:.0f}%", ha="center", va="center", fontsize=8,
                             color=text_color(c))
@@ -488,6 +513,9 @@ def nested_pie(
     rank = np.argsort(codes, kind="stable")
     agg, codes = agg.iloc[rank].reset_index(drop=True), codes[rank]
     weights = pd.Series(agg["value"].to_numpy(dtype=float))  # totals of large integers would wrap around in int64
+    # Divided by a power of two (exact), so the totals cannot overflow and Matplotlib 3.7, which draws float32 wedge
+    # sizes, gets neither zeros (below about 1e-45) nor infinities (above about 3e38); the shares do not change.
+    weights = pd.Series(np.ldexp(weights.to_numpy(), -int(np.frexp(weights.max())[1])))
     parent_tot = weights.groupby(codes).sum()
     child_cols = []
     for i, c in enumerate(base_cols):
@@ -637,7 +665,9 @@ def waterfall(
         Column naming each step; it needs at least one non-missing value.
     value
         Numeric column; every row needs a value, since one gap would make
-        every later running total unknown.
+        every later running total unknown. An integer column gives exact
+        int64 changes and running totals, unless one of them could leave the
+        int64 range; then they are floats.
     values_are
         ``"changes"``: each row is an increment (the first row may be the
         starting value, see *start_label*). ``"levels"``: each row is a running
@@ -665,7 +695,6 @@ def waterfall(
                          "(fill or drop those rows first)")
     # The text drawn for each step; a missing label stays missing in the table and reads "(missing)" on the chart.
     labels = [np.nan if pd.api.types.is_scalar(v) and pd.isna(v) else level_label(v) for v in _scalars(data[label])]
-    vals = data[value].to_numpy(dtype=float)
     if start_label is not None and total_label is not None and str(start_label) == str(total_label):
         raise ValueError(f"start_label and total_label are both {_plain(total_label)!r}; give the two totals "
                          "different names")
@@ -674,21 +703,29 @@ def waterfall(
         if given is not None and str(given) in steps:  # the two bars could not be told apart
             raise ValueError(f"{name}={_plain(given)!r} is also the label of a step; choose another {name} or rename "
                              "the step")
-    if values_are == "levels":
-        changes = np.r_[vals[0], np.diff(vals)]
-        if start_label is None:
-            start_label = group_label(labels[0])
+    column = data[value]
+    if pd.api.types.is_integer_dtype(column) and not pd.api.types.is_bool_dtype(column):
+        # Python ints: exact above 2**53, where floats drop whole units, and no int64 wrap-around
+        vals = [int(v) for v in column.tolist()]
+        changes = [vals[0], *(b - a for a, b in zip(vals, vals[1:]))] if values_are == "levels" else vals
+        ends = list(itertools.accumulate(changes))
+        exact = max(abs(v) for v in changes + ends) < 2**62  # then int64, else floats as before
+        changes, ends = (np.array(a, dtype=np.int64 if exact else float) for a in (changes, ends))
     else:
-        changes = vals.copy()
+        vals = column.to_numpy(dtype=float)
+        changes = np.r_[vals[0], np.diff(vals)] if values_are == "levels" else vals.copy()
+        ends = np.cumsum(changes)
+    if values_are == "levels" and start_label is None:
+        start_label = group_label(labels[0])
     if start_label is not None:
         labels[0] = str(start_label)
     kinds = ["total" if (i == 0 and start_label is not None) else "change" for i in range(len(changes))]
-    ends = np.cumsum(changes)
-    starts = np.r_[0, ends[:-1]]
-    rows = [{"label": lab, "kind": k, "change": c, "start": 0.0 if k == "total" else s, "end": e}
+    starts = np.r_[ends.dtype.type(0), ends[:-1]]
+    rows = [{"label": lab, "kind": k, "change": c, "start": ends.dtype.type(0) if k == "total" else s, "end": e}
             for lab, k, c, s, e in zip(labels, kinds, changes, starts, ends)]
     if total_label is not None:
-        rows.append({"label": total_label, "kind": "total", "change": ends[-1], "start": 0.0, "end": ends[-1]})
+        rows.append({"label": total_label, "kind": "total", "change": ends[-1], "start": ends.dtype.type(0),
+                     "end": ends[-1]})
     table = pd.DataFrame(rows)
 
     fig, ax = get_ax(ax, figsize=(max(6, 0.8 * len(table) + 2), 5))
@@ -723,10 +760,11 @@ def funnel(
     """Conversion funnel with step-to-step and overall conversion rates.
 
     Stages are drawn in row order. The table reports ``pct_of_first`` and
-    ``pct_of_previous`` (step conversion) and the ``drop_off`` count, so
-    *stage* and *value* may not use those names; they must also be different
-    columns. Every stage needs a non-negative, non-missing value, and *stage*
-    needs at least one non-missing name. A rate after a zero stage is
+    ``pct_of_previous`` (step conversion) and the ``drop_off`` count (exact
+    int64 for an integer *value*), so *stage* and *value* may not use those
+    names; they must also be different columns. Every stage needs a
+    non-negative, non-missing value, and *stage* needs at least one
+    non-missing name. A rate after a zero stage is
     undefined: it is ``NaN`` in the table and shown as "–" on the chart.
     The chart labels rates in whole percent, with more digits where that
     would show a non-zero rate as 0 % or a rate short of 100 % as 100 %.
@@ -751,7 +789,13 @@ def funnel(
     v = t[value].to_numpy(dtype=float)
     t["pct_of_first"] = v / v[0] * 100 if len(v) and v[0] else np.nan
     t["pct_of_previous"] = np.r_[100.0, v[1:] / np.where(v[:-1] == 0, np.nan, v[:-1]) * 100] if len(v) else []
-    t["drop_off"] = np.r_[0.0, v[:-1] - v[1:]] if len(v) else []
+    counts = t[value]
+    if (pd.api.types.is_integer_dtype(counts) and not pd.api.types.is_bool_dtype(counts)
+            and int(counts.max()) < 2**63):  # exact: floats drop whole units above 2**53
+        whole = counts.to_numpy(dtype=np.int64)  # non-negative, so the differences cannot wrap around
+        t["drop_off"] = np.r_[np.int64(0), whole[:-1] - whole[1:]]
+    else:
+        t["drop_off"] = np.r_[0.0, v[:-1] - v[1:]] if len(v) else []
     vmax = float(v.max()) or 1.0  # all-zero stages still get a usable axis
     fig, ax = get_ax(ax, figsize=(8, 0.7 * len(t) + 1.5))
     pos = np.arange(len(t))[::-1]
@@ -905,13 +949,18 @@ def bullet(
         abbreviate_axes(ax.xaxis)
         ax.set_ylim(-0.5, 0.5)
         ax.spines[["top", "right", "left"]].set_visible(False)
-        rec = {label: row[label], "value": row[value]}
+        rec = {label: row[label], "value": None}
         if target is not None:
-            rec.update(target=row[target], pct_of_target=vals[i] / targets[i] * 100 if targets[i] else np.nan)
+            rec.update(target=None, pct_of_target=vals[i] / targets[i] * 100 if targets[i] else np.nan)
         rows.append(rec)
     if own_figure:  # leave the layout of the caller's figure alone
         fig.tight_layout()
-    return VizResult(fig, axes, pd.DataFrame(rows))
+    table = pd.DataFrame(rows)
+    # Whole columns, not the rows above, whose mixed types made a nullable or Arrow value column object dtype
+    table["value"] = numpy_values(data[value])
+    if target is not None:
+        table["target"] = numpy_values(data[target])
+    return VizResult(fig, axes, table)
 
 
 @cleanup_on_error

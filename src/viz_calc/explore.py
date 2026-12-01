@@ -32,6 +32,7 @@ from ._core import (
     cleanup_on_error,
     column_items,
     column_list,
+    fixed,
     is_number_column,
     level_label,
     level_mask,
@@ -223,6 +224,7 @@ def profile_boxes(
                 continue
             # The levels of the whole column, so every panel of one categorical column shows the same ones.
             levels = category_order(select_columns(data, [r.categorical]).iloc[:, 0])
+            # In float: quartiles of small integers would wrap around, and bool has no subtraction
             boxes = [d.iloc[:, 1][level_mask(d.iloc[:, 0], lv)].to_numpy(dtype=float) for lv in levels]
             ax.boxplot(boxes, showfliers=True,
                        flierprops={"markersize": 2, "markeredgecolor": NEUTRAL}, medianprops={"color": OKABE_ITO[5]})
@@ -294,16 +296,18 @@ def profile_scatters(
             xs, ys = d[r.x].to_numpy(dtype=float), d[r.y].to_numpy(dtype=float)
             ax.scatter(xs, ys, s=6, alpha=0.5, color=OKABE_ITO[0], lw=0)
             if fit and len(d) > 2 and np.ptp(xs) > 0:
-                slope, icpt = np.polyfit(xs, ys, 1)
+                # On values divided by powers of two (exact), so polyfit's squares neither underflow nor overflow
+                sx, sy = st._unit_scale(xs), st._unit_scale(ys)
+                slope, icpt = np.polyfit(xs / sx, ys / sy, 1)
                 gx = np.linspace(xs.min(), xs.max(), 20)
-                ax.plot(gx, icpt + slope * gx, color=OKABE_ITO[5], lw=1.2)
+                ax.plot(gx, (icpt + slope * (gx / sx)) * sy, color=OKABE_ITO[5], lw=1.2)
             ax.set_xlabel(level_label(r.x), fontsize=8)
             ax.set_ylabel(level_label(r.y), fontsize=8)
             if r.n == 0:
                 ax.text(0.5, 0.5, "no complete rows", transform=ax.transAxes, ha="center", va="center", color=NEUTRAL)
                 ax.set_title("n=0", fontsize="small", loc="left")
             else:
-                ax.set_title(f"r={r.r:.2f}, p_adj={r.p_adjusted:.2g}", fontsize="small", loc="left")
+                ax.set_title(f"r={fixed(r.r)}, p_adj={r.p_adjusted:.2g}", fontsize="small", loc="left")
             ax.spines[["top", "right"]].set_visible(False)
         fig.tight_layout()
         figs.append(fig)

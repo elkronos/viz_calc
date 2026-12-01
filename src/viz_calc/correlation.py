@@ -33,6 +33,7 @@ from ._core import (
     column_items,
     column_list,
     exact_mean,
+    fixed,
     float_eps,
     foreground,
     get_ax,
@@ -86,7 +87,7 @@ def _at_or_above(values: np.ndarray, centre: float, kind: str, eps: float = np.f
     the values are stored in (wider for float32); a median carries only its
     own rounding.
     """
-    scale = float(np.mean(np.abs(values))) if kind == "mean" else abs(centre)
+    scale = st._mean_abs(values) if kind == "mean" else abs(centre)
     eps = eps if kind == "mean" else np.finfo(float).eps  # a median of float32 values is exact in float64
     return values >= centre - (4 * eps * scale if np.isfinite(scale) else 0.0)
 
@@ -196,7 +197,7 @@ def correlogram(
                 if np.isnan(mat[i, j]) or (hide_nonsignificant and not sig[i, j]):
                     text[i, j] = ""
                 else:
-                    text[i, j] = f"{mat[i, j]:.{decimals}f}" + ("*" if sig[i, j] else "")
+                    text[i, j] = fixed(mat[i, j], decimals) + ("*" if sig[i, j] else "")
     full = mat.copy()
     if hide_nonsignificant:  # blank the drawn cells only; info["matrix"] keeps every coefficient
         mat = np.where(sig | np.eye(k, dtype=bool), mat, 0.0)
@@ -293,7 +294,7 @@ def compare_correlations(
         for row in sub.itertuples():
             i, j = idx[row.var1], idx[row.var2]
             mat[i, j] = mat[j, i] = row.difference
-            text[i, j] = text[j, i] = "" if np.isnan(row.difference) else f"{row.difference:+.{decimals}f}" + ("*" if row.significant else "")
+            text[i, j] = text[j, i] = "" if np.isnan(row.difference) else fixed(row.difference, decimals, plus=True) + ("*" if row.significant else "")
         _draw_matrix(ax, mat, cols, "lower", vlim, cmap, text, "Δr")
         ax.set_title(f"r({level_label(gb)}) − r({level_label(ga)})", loc="left", fontsize="medium")
     for ax in list(axes.flat)[len(pairs):]:
@@ -334,7 +335,8 @@ def quadrant_plot(
 
     With ``standardize=True`` both axes are z-scores, so the quadrants read as
     "above/below average on x and y". Each quadrant is labelled with its share
-    of points, and the correlation is reported with a Fisher-z CI.
+    of points, and the correlation is reported with a Fisher-z CI, which the
+    title shows as "n/a" where it is undefined (3 points, or ``|r| = 1``).
 
     Parameters
     ----------
@@ -388,9 +390,12 @@ def quadrant_plot(
     ax.axvline(cx, color=foreground(ax), lw=0.8)
     ax.axhline(cy, color=foreground(ax), lw=0.8)
     if fit and np.ptp(xv) > 0:
-        slope, intercept = np.polyfit(xv, yv, 1)
+        # Fitted on values divided by powers of two (exact; see stats._unit_scale): the squares polyfit takes of
+        # values near 1e-200 underflow ("SVD did not converge") and those near 1e300 overflow (a flat line).
+        sx, sy = st._unit_scale(xv), st._unit_scale(yv)
+        slope, intercept = np.polyfit(xv / sx, yv / sy, 1)
         grid = np.linspace(xv.min(), xv.max(), 50)
-        ax.plot(grid, intercept + slope * grid, color=OKABE_ITO[5], lw=1.5)
+        ax.plot(grid, (intercept + slope * (grid / sx)) * sy, color=OKABE_ITO[5], lw=1.5)
     if label is not None:
         for xi, yi, t in zip(xv, yv, d[label]):
             if pd.api.types.is_scalar(t) and pd.isna(t):  # a point without a label is left unannotated
@@ -410,8 +415,11 @@ def quadrant_plot(
 
     cor = st.correlation_test(d[x], d[y], method)
     sym = "r" if method == "pearson" else "ρ"
-    ax.set_title(f"{sym} = {cor['r']:.2f}  [95% CI {cor['ci_low']:.2f}, {cor['ci_high']:.2f}],  n = {cor['n']}",
-                 loc="left", fontsize="medium")
+    if np.isnan(cor["ci_low"]):  # the Fisher-z interval needs n > 3 and |r| < 1
+        interval = f"95% CI n/a: {'needs n > 3' if cor['n'] <= 3 else f'|{sym}| = 1'}"
+    else:
+        interval = f"95% CI {fixed(cor['ci_low'])}, {fixed(cor['ci_high'])}"
+    ax.set_title(f"{sym} = {fixed(cor['r'])}  [{interval}],  n = {cor['n']}", loc="left", fontsize="medium")
     ax.set_xlabel(f"{level_label(x)} (z-score)" if standardize else level_label(x))
     ax.set_ylabel(f"{level_label(y)} (z-score)" if standardize else level_label(y))
     abbreviate_axes(ax.xaxis, ax.yaxis)

@@ -13,6 +13,14 @@ missing values are dropped (pairwise for correlations). Every `level=` is a
 proportion strictly between 0 and 1 (`0.95`, not `95`); anything else raises
 a `ValueError` instead of producing `NaN` intervals.
 
+Group means that a chart draws or compares (`lollipop`, `radar`,
+`period_bars` and `calendar_heatmap` with `stat="mean"`, repeated time stamps
+in `timeseries_fill`, the table of `animated_bubble`) are correctly rounded:
+the exact sum divided by the count, rounded once. A floating-point mean can
+be off by an ulp in a way that depends on the order of the rows and on the
+pandas version, which would move a mean that equals a threshold to one side
+of it or spread two equal groups over a whole radar axis.
+
 ### Confidence interval for a mean
 Student-*t* interval: $\bar x \pm t_{n-1,\,1-\alpha/2}\, s/\sqrt{n}$.
 Used by `estimation_plot`, `benchmark_bar`.
@@ -39,10 +47,14 @@ A group counts as constant when all its values are identical, so `[0.1] * 3`
 behaves like `[1.0] * 3` even though its floating-point mean is off by an ulp:
 its mean is taken to be its common value, so `[0.1] * 3` and `[0.1] * 10`
 are identical groups and the mean CI of `[0.1] * 3` is exactly 0.1.
-The mean CI, Welch's test and *g* rescale the data by a power of two before
-squaring deviations; the rescaling is exact, so ordinary results are
-unchanged and magnitudes beyond about $10^{\pm 154}$ no longer overflow or
-underflow (which used to give $g = 0$). When all values sit far from zero
+The mean CI, Welch's test, *g*, Pearson's *r*, PCA, the default bootstrap
+statistics, the summary means of `histogram`, `ridgeplot` and `raincloud` and
+the fitted lines of `quadrant_plot` and `profile_scatters` rescale the data by
+a power of two before squaring deviations or summing; the rescaling is exact,
+so ordinary results are unchanged and magnitudes beyond about $10^{\pm 154}$
+no longer overflow or underflow (which used to give $g = 0$, `NaN` for *r*,
+PCA and BCa limits, every PCA feature read as constant near $10^{-200}$, and
+a flat or failed fitted line). When all values sit far from zero
 next to their spread (a spread below $2^{-20}$ of their magnitude, as with an
 offset of $10^{12}$ on data spread over tens), deviations from the rounded
 mean lose the values' low digits; at an offset of $2^{53}$ the mean is off by
@@ -144,7 +156,9 @@ $z = \dfrac{\operatorname{atanh} r_B - \operatorname{atanh} r_A}{\sqrt{SE_A^2 + 
 two-sided normal p-value (Fisher, 1921; Cohen, Cohen, West & Aiken, 2003).
 Valid only when the groups contain different units; dependent correlations
 need Steiger's (1980) test. The test is asymptotic, so read it with caution
-for groups of only a few units; correlations of ±1 are clipped to ±0.999999.
+for groups of only a few units. Every $|r|$ above 0.999999, ±1 included, is
+clipped to ±0.999999, so correlations closer to ±1 than that compare as
+equal; a correlation outside $[-1, 1]$ raises a `ValueError`.
 Used by `compare_correlations`.
 
 ### Histogram bin width
@@ -175,7 +189,10 @@ group's observed range.
 ### Largest-remainder apportionment
 Hamilton's method: floor each exact quota, then give the remaining units
 to the largest fractional remainders, so tile counts always sum to the grid
-size (Balinski & Young, 1982). Used by `waffle`.
+size (Balinski & Young, 1982). The quotas are exact rational numbers, and
+exactly equal remainders are served in input order. Used by `waffle`, which
+lists equal totals in sorted order, so row order does not decide who gets
+the extra tile.
 
 ### Eta-squared
 $\eta^2 = SS_\text{between}/SS_\text{total}$, the share of a numeric

@@ -15,10 +15,10 @@ so are complex values, whose imaginary part would otherwise be dropped.
 
 from __future__ import annotations
 
+import heapq
 import inspect
 import numbers
 from collections.abc import Callable, Iterable, Mapping, MappingView, Sequence
-from fractions import Fraction
 from functools import lru_cache
 from itertools import permutations
 from typing import Any, Literal
@@ -164,6 +164,15 @@ def _mean(x: np.ndarray) -> float:
     return float(x[0]) if np.ptp(x) == 0 else float(x.mean())
 
 
+def _mean_abs(x: np.ndarray) -> float:
+    """Mean of ``|x|``, the scale of a sample's rounding error, without overflow near the largest float.
+
+    The values are divided by a power of two first (see :func:`_unit_scale`), which is exact.
+    """
+    s = _unit_scale(x)
+    return float(np.mean(np.abs(x) / s) * s)
+
+
 def wilson_ci(successes: int | np.ndarray, n: int | np.ndarray, level: float = 0.95) -> tuple[Any, Any]:
     """Wilson score interval for a binomial proportion.
 
@@ -220,7 +229,7 @@ def wilson_ci(successes: int | np.ndarray, n: int | np.ndarray, level: float = 0
 
 
 def mean_ci(x: Sequence[float], level: float = 0.95) -> tuple[float, float, float]:
-    """Mean and its t-based confidence interval: ``(mean, lower, upper)``.
+    """Mean and its t-based confidence interval: ``(mean, lower, upper)``, three floats.
 
     Uses the Student *t* distribution with ``n - 1`` degrees of freedom. With
     fewer than two observations the interval is ``nan``. *level* must be
@@ -239,7 +248,7 @@ def mean_ci(x: Sequence[float], level: float = 0.95) -> tuple[float, float, floa
     t = _st.t.ppf(1 - (1 - level) / 2, n - 1)
     half = t * np.sqrt(_var(x)) / np.sqrt(n)
     with np.errstate(over="ignore"):  # a limit beyond the largest float is honestly infinite
-        return (m, (_mean(x) - half) * s, (_mean(x) + half) * s)
+        return (m, float((_mean(x) - half) * s), float((_mean(x) + half) * s))
 
 
 def welch_test(a: Sequence[float], b: Sequence[float], level: float = 0.95) -> dict[str, float]:
@@ -342,9 +351,10 @@ def bootstrap_ci(
     numbers of samples need a *statistic*, which is called with one array per
     sample. A fixed *seed* keeps figures reproducible. With the default
     statistic, a bootstrap value that equals the estimate in exact arithmetic
-    but differs from it by rounding error counts as a tie, so the BCa
-    interval does not change with the units of the data (a statistic you
-    pass is used as it is).
+    but differs from it by rounding error counts as a tie, and the data are
+    divided by a power of two first (exact), so the BCa interval does not
+    change with the units of the data and values near the float limits do
+    not overflow (a statistic you pass is used as it is).
 
     *level* must be strictly between 0 and 1 (``0.95``, not ``95``),
     *n_resamples* a whole number of at least 1, *method* one of ``"BCa"``,
@@ -413,8 +423,9 @@ def _bootstrap(samples, statistic, level, n_resamples, method, seed):
     """Like :func:`bootstrap_ci` but also returns the bootstrap distribution.
 
     A *statistic* of ``None`` stands for the default of :func:`bootstrap_ci`,
-    with ties to the estimate kept exact (see :func:`_tie_exact`) and values
-    far from zero shifted first (see :func:`_offset`).
+    with ties to the estimate kept exact (see :func:`_tie_exact`), values
+    far from zero shifted first (see :func:`_offset`) and every value
+    divided by a power of two (see :func:`_unit_scale`).
     """
     level = _check_level(level)
     default = statistic is None
@@ -432,6 +443,12 @@ def _bootstrap(samples, statistic, level, n_resamples, method, seed):
         back = shift if len(data) == 1 else 0.0
         estimate, lo, hi, dist = _bootstrap(tuple(d - shift for d in data), None, level, n_resamples, method, seed)
         return estimate + back, lo + back, hi + back, dist + back
+    scale = _unit_scale(*data) if default else 1.0
+    if scale != 1.0:
+        # Divided by a power of two (exact; see _unit_scale), so the squares and cubes of BCa's jackknife values
+        # neither overflow nor underflow; a mean and a difference in means scale back exactly.
+        estimate, lo, hi, dist = _bootstrap(tuple(d / scale for d in data), None, level, n_resamples, method, seed)
+        return estimate * scale, lo * scale, hi * scale, dist * scale
     estimate = float(statistic(*data))
     if all(np.ptp(d) == 0 for d in data):  # every resample equals the data: the interval is the estimate itself
         return estimate, estimate, estimate, np.full(n_resamples, estimate)
@@ -600,7 +617,10 @@ def correlation_test(x: Sequence[float], y: Sequence[float], method: Literal["pe
     if method == "spearman":
         res = _st.spearmanr(x, y)
     else:
-        res = _st.pearsonr(x - _offset(x), y - _offset(y))  # exact shifts, which r does not depend on; see _offset
+        # Exact shifts and powers of two, which r does not depend on: values far from zero keep their digits, and
+        # sums of squares of values near 1e300 cannot overflow; see _offset and _unit_scale.
+        xs, ys = x - _offset(x), y - _offset(y)
+        res = _st.pearsonr(xs / _unit_scale(xs), ys / _unit_scale(ys))
     r, p = float(res[0]), float(res[1])
     if method == "spearman" and n <= _SPEARMAN_EXACT_MAX_N:
         p = _spearman_exact_p(x, y)
@@ -616,17 +636,22 @@ def correlation_test(x: Sequence[float], y: Sequence[float], method: Literal["pe
 
 def compare_correlations_test(r1: float | np.ndarray, n1: int | np.ndarray, r2: float | np.ndarray,
                               n2: int | np.ndarray, method: Literal["pearson", "spearman"] = "pearson"
-                              ) -> tuple[np.ndarray, np.ndarray]:
+                              ) -> tuple[Any, Any]:
     """Test whether two *independent* correlations differ: ``(z, p)``.
 
     Fisher's r-to-z test: ``z = (atanh r1 - atanh r2) / sqrt(se1² + se2²)``,
     two-sided. Works element-wise on arrays of the same shape, e.g. two
     correlation matrices; any argument may instead be a single number.
+    *z* and *p* are floats when every argument is a single number, arrays
+    otherwise.
     Only valid when the correlations come from different people/units. The
-    result is ``nan`` wherever either ``n`` is 3 or less. The test is
-    asymptotic, so read it with caution for groups of only a few units; a
-    correlation of ±1 is clipped to ±0.999999, which gives a very small
-    p-value even for tiny groups.
+    result is ``nan`` wherever either ``n`` is 3 or less, or a correlation
+    is missing. The test is asymptotic, so read it with caution for groups
+    of only a few units. Every ``|r|`` above 0.999999, a correlation of ±1
+    included, is clipped to ±0.999999, which gives a very small p-value even
+    for tiny groups, and correlations closer to ±1 than that are not told
+    apart. A correlation outside [-1, 1] (beyond rounding) raises
+    ``ValueError``.
 
     References
     ----------
@@ -643,10 +668,18 @@ def compare_correlations_test(r1: float | np.ndarray, n1: int | np.ndarray, r2: 
         shapes = ", ".join(f"{k} {v.shape}" for k, v in values.items())
         raise ValueError(f"r1, n1, r2 and n2 must have matching shapes, or be single numbers; got {shapes}") from None
     r1, n1, r2, n2 = values.values()
+    every = np.concatenate([r1.ravel(), r2.ravel()])
+    with np.errstate(invalid="ignore"):  # nan (a missing correlation) passes and gives nan
+        outside = every[np.abs(every) > 1 + 8 * np.finfo(float).eps]
+    if outside.size:
+        raise ValueError(f"correlations must be between -1 and 1, got {outside[:5].tolist()}"
+                         f"{' ...' if outside.size > 5 else ''}")
     r1, r2 = np.clip(r1, -0.999999, 0.999999), np.clip(r2, -0.999999, 0.999999)
     se = np.sqrt(_fisher_se(n1, method) ** 2 + _fisher_se(n2, method) ** 2)
     z = (np.arctanh(r1) - np.arctanh(r2)) / se
     p = 2 * _st.norm.sf(np.abs(z))
+    if np.ndim(z) == 0:  # single numbers in, plain floats out, as wilson_ci gives
+        return float(z), float(p)
     return z, p
 
 
@@ -731,7 +764,12 @@ def largest_remainder(values: Sequence[float], total: int) -> np.ndarray:
     then give the leftover units to the largest fractional remainders. The
     result sums to *total* (unless every value is zero, which returns all
     zeros), unlike independent rounding, which can over- or under-fill a
-    waffle chart or a 100 % stacked label set.
+    waffle chart or a 100 % stacked label set. Remainders that are exactly
+    equal get the leftover units in input order: the earlier value first.
+
+    The quotas are exact. Values held in an integer type (an integer array,
+    Series or list of ints) are used as they are, so counts above 2**53
+    are not rounded to floats first; other values are read as floats.
 
     References
     ----------
@@ -741,20 +779,61 @@ def largest_remainder(values: Sequence[float], total: int) -> np.ndarray:
     # A fractional total cannot be met by whole counts, and a negative one would give negative counts.
     if isinstance(total, bool) or not isinstance(total, numbers.Integral) or total < 0:
         raise ValueError(f"total must be a non-negative integer, got {_plain(total)!r}")
-    v = _as_float(values)
-    if not np.all(np.isfinite(v)) or np.any(v < 0):
+    # Exact quotas: in floating point a large total (1e15 and up) can round a quota across an integer, and the
+    # floors would then over- or under-fill the total. Every value becomes an integer on one common scale.
+    parts = _whole_numbers(values)
+    if parts is None:
+        v = _as_float(values).ravel()
+        if not np.all(np.isfinite(v)) or np.any(v < 0):
+            raise ValueError("values must be finite, non-negative and not missing")
+        parts = _common_scale(v)
+    elif any(p < 0 for p in parts):
         raise ValueError("values must be finite, non-negative and not missing")
-    # Exact rational quotas: in floating point a large total (1e15 and up) can round a quota across an integer,
-    # and the floors would then over- or under-fill the total. Fractions of floats cannot overflow either.
     total = int(total)
-    parts = [Fraction(x) for x in v.ravel().tolist()]
     whole = sum(parts)
     dtype = int if total < 2**63 else object  # a count beyond int64 stays a Python int
     if whole == 0:
         return np.zeros(len(parts), dtype=dtype)
-    quotas = [p * total / whole for p in parts]
-    base = [q.numerator // q.denominator for q in quotas]
+    # Each quota is p * total / whole: its floor and, over the common denominator whole, its remainder.
+    scaled = [p * total for p in parts]
+    base = [s // whole for s in scaled]
+    remainders = [s % whole for s in scaled]
     short = total - sum(base)  # fewer than len(parts), since each remainder is below 1
-    for i in sorted(range(len(parts)), key=lambda i: base[i] - quotas[i])[:short]:  # sorted() is stable
+    # Both keep input order among equal remainders; a heap is faster when few units are left over.
+    order = range(len(parts))
+    if short * 16 <= len(parts):
+        served = heapq.nlargest(short, order, key=remainders.__getitem__)
+    else:
+        served = sorted(order, key=remainders.__getitem__, reverse=True)[:short]
+    for i in served:
         base[i] += 1
     return np.array(base, dtype=dtype)
+
+
+def _whole_numbers(values: Any) -> list[int] | None:
+    """*values* as Python ints when they are held in an integer type and none is missing; otherwise ``None``."""
+    if isinstance(values, (pd.Series, pd.Index, pd.api.extensions.ExtensionArray)):
+        if pd.api.types.is_integer_dtype(values.dtype) and not pd.api.types.is_bool_dtype(values.dtype):
+            return None if pd.isna(values).any() else [int(x) for x in values.tolist()]
+        if values.dtype != object:
+            return None
+        values = values.to_numpy()
+    try:
+        arr = np.asarray(values)
+    except (TypeError, ValueError):
+        return None
+    if arr.dtype.kind in "iu":
+        return arr.ravel().tolist()
+    if arr.dtype == object and arr.size and all(
+            isinstance(x, numbers.Integral) and not isinstance(x, (bool, np.bool_)) for x in arr.flat):
+        return [int(x) for x in arr.flat]  # e.g. a list of ints beyond int64
+    return None
+
+
+def _common_scale(v: np.ndarray) -> list[int]:
+    """Finite non-negative floats *v* as Python ints, each the value times one common power of two (exact)."""
+    mantissa, exponent = np.frexp(v)  # v = mantissa * 2**exponent, 0.5 <= mantissa < 1 (both 0 for v = 0)
+    whole = (mantissa * 2.0**53).astype(np.int64)  # exact: a mantissa has 53 bits
+    nonzero = exponent[v > 0]
+    shift = exponent - (nonzero.min() if nonzero.size else 0)
+    return [m << s if m else 0 for m, s in zip(whole.tolist(), shift.tolist())]

@@ -853,6 +853,7 @@ TUPLE_CALLS = {
     "duration_plot": ("projects", lambda d, c: vc.duration_plot(d, *c("task", "start", "end", "work_start",
                                                                       "work_end"))),
     "donut_grid": ("small", lambda d, c: vc.donut_grid(d, columns=c("a", "b"))),
+    "animated_bubble": ("sales", lambda d, c: vc.animated_bubble(d.head(30), *c("date", "online", "store", "online"))),
 }
 
 

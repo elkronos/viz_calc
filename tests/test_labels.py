@@ -186,11 +186,20 @@ def test_float32_steps_and_stages_read_with_their_own_digits(dtype):
     (lambda: vc.waffle(pd.DataFrame({"c": list("aab")}), category="c", colors=np.str_("nope")), "got 'nope'"),
     (lambda: vc.correlogram(datasets.measurements(), cmap=np.str_("nope")), "got 'nope'"),
     (lambda: vc.ridgeplot(datasets.trial(), x="score", group="arm", bw_method=np.float64(-1.0)), "got -1.0"),
+    (lambda: vc.lollipop(pd.DataFrame({"g": [1, 1, 2], "y": [1e308, 1e308, 1.0]}), x="g", y="y", stat="sum"),
+     "the 'y' values of 1 add up"),
 ])
 def test_messages_show_numpy_scalars_as_python_values(draw, text):
     with pytest.raises(ValueError) as error:
         draw()
     assert text in str(error.value) and "np." not in str(error.value)
+
+
+def test_statistics_of_single_numbers_are_plain_floats():
+    assert [type(v) for v in st.mean_ci([1.0, 2.0, 4.0])] == [float] * 3
+    assert [type(v) for v in st.compare_correlations_test(0.5, 100, 0.3, 100)] == [float] * 2
+    z, p = st.compare_correlations_test(np.array([0.5, 0.1]), 100, 0.3, 100)  # arrays stay arrays
+    assert isinstance(z, np.ndarray) and isinstance(p, np.ndarray) and z.shape == p.shape == (2,)
 
 
 # --- levels that would be labelled alike ------------------------------------------------------------------------------

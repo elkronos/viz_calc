@@ -44,6 +44,7 @@ from ._core import (
     foreground,
     get_ax,
     group_key,
+    group_mean,
     legend_label,
     level_label,
     level_mask,
@@ -61,9 +62,6 @@ __all__ = ["estimation_plot", "benchmark_bar", "lollipop", "dumbbell", "divergen
 
 def _jitter(n: int, width: float, rng: np.random.Generator) -> np.ndarray:
     return rng.uniform(-width, width, n) if n > 1 else np.zeros(n)
-
-
-_TIE = 4 * np.finfo(float).eps  # a floating-point rounding difference, relative to the data's scale
 
 
 def _check_threshold(threshold: Any) -> None:
@@ -99,8 +97,10 @@ def _threshold(values: pd.Series, threshold: Any) -> tuple[float, float]:
         raise ValueError(f"threshold={_plain(threshold)!r} needs a value of {values.name!r} in one of the groups drawn")
     if threshold == "median":
         return float(np.median(v)), 0.0
-    thr, scale = exact_mean(v), float(np.mean(np.abs(v)))
-    tie = 4 * float_eps(values)  # _TIE for float64 values; float32 or float16 ones carry more rounding
+    thr, scale = exact_mean(v), st._mean_abs(v)
+    # A rounding difference relative to the data's scale, in the values' own precision: float32 or float16 values
+    # carry more rounding than float64 ones.
+    tie = 4 * float_eps(values)
     return thr, (tie * scale if np.isfinite(thr) and np.isfinite(scale) else 0.0)
 
 
@@ -410,7 +410,7 @@ def benchmark_bar(
     groups = category_order(data[x], order)
     thr, tol = _threshold(data[y][_drawn_rows(data[x], groups)], threshold)
     rows = []
-    group_tie = 4 * float_eps(data[y])  # _TIE for float64 values
+    group_tie = 4 * float_eps(data[y])  # as in _threshold, in the precision of the values
     for g in groups:
         s = data[y][level_mask(data[x], g)].dropna().to_numpy(float)
         m, lo, hi = st.mean_ci(s, level)
@@ -419,7 +419,7 @@ def benchmark_bar(
             status = "no data"
         else:
             # A group mean carries its own rounding error, so widen the tie tolerance by the group's scale.
-            scale = float(np.mean(np.abs(s)))
+            scale = st._mean_abs(s)
             tie = tol + (group_tie * scale if np.isfinite(scale) else 0.0)
             if classify == "ci":
                 status = "above" if lo > thr + tie else "below" if hi < thr - tie else "indistinguishable"
@@ -442,7 +442,8 @@ def benchmark_bar(
     fig, ax = get_ax(ax)
     pos = np.arange(len(table))
     ax.bar(pos, table["mean"], color=[color_for[s] for s in table["status"]], width=0.65, zorder=2)
-    ax.errorbar(pos, table["mean"], yerr=err, fmt="none", ecolor=foreground(ax), capsize=4, lw=1.2, zorder=3)
+    if np.isfinite(err).any():  # groups of one have no interval; Matplotlib 3.7 warns when no bar has one
+        ax.errorbar(pos, table["mean"], yerr=err, fmt="none", ecolor=foreground(ax), capsize=4, lw=1.2, zorder=3)
     if show_points:
         rng = np.random.default_rng(0)
         for p, g in zip(pos, table[x]):
@@ -484,8 +485,10 @@ def lollipop(
     *threshold* (a finite number) are faded. *sort* is ``"descending"``,
     ``"ascending"`` or ``None`` (keep the order of the categories).
 
-    ``stat="count"`` counts the non-missing values of *y* in each category,
-    or the rows when *y* is not given. The aggregated values are in the
+    ``stat="mean"`` is correctly rounded, so a mean equal to *threshold* is
+    not faded and the order of the rows does not matter. ``stat="count"``
+    counts the non-missing values of *y* in each category, or the rows when
+    *y* is not given. The aggregated values are in the
     table's ``value`` column, so *x* cannot be named ``"value"``.
 
     Rows with a missing *x* are not dropped: they form a "(missing)"
@@ -518,10 +521,13 @@ def lollipop(
         check_finite(data, y)
         if stat == "sum":  # in float where an int64 sum could wrap around
             agg = safe_sum(data[y], key, sort=True, dropna=False)
-        else:
-            agg = data[y].groupby(key, observed=True, dropna=False).agg(stat)
+        elif stat == "mean":  # correctly rounded, so a mean that equals threshold is not faded by rounding
+            agg = group_mean(data[y], key, sort=True, dropna=False)
+        else:  # in float64 with NaN, also for nullable and Arrow columns
+            values = pd.Series(data[y].to_numpy(dtype=float, na_value=np.nan), index=data.index)
+            agg = values.groupby(key, observed=True, dropna=False).median()
     elif y is not None:
-        agg = data[y].groupby(key, observed=True, dropna=False).count()
+        agg = data[y].groupby(key, observed=True, dropna=False).count().astype(np.int64)
     else:
         agg = data.groupby(key, observed=True, dropna=False).size()
     table = agg.rename("value").reset_index()
@@ -540,6 +546,8 @@ def lollipop(
         pos = pos[::-1]  # first row at the top
     alphas = np.where(table["value"] < threshold, 0.3, 1.0) if threshold is not None else np.ones(len(table))
     for p, v, a, m in zip(pos, table["value"], alphas, missing):
+        if np.isnan(v):  # a group without values has no stem; Matplotlib 3.7 warns about a line to NaN
+            continue
         if horizontal:
             ax.hlines(p, 0, v, color=NEUTRAL if m else color, alpha=a, lw=1.5)
         else:
@@ -714,13 +722,15 @@ def divergent_bar(
     left_colors, right_colors = ([NEUTRAL if m else c for m in missing] if missing.any() else c for c in colors)
     fig, ax = get_ax(ax, figsize=(8, max(3, 0.4 * len(table) + 1)))
     pos = np.arange(len(table))
+    # Drawn in float: negating an unsigned column would wrap around (uint8 200 drew as 56).
+    widths = [table[c].to_numpy(dtype=float, na_value=np.nan) for c in (left, right)]
     # as text, so a tuple label is one name; a label given by the caller is kept as written
-    ax.barh(pos, -table[left], color=left_colors, label=str(left_label) if left_label else legend_label(left))
-    ax.barh(pos, table[right], color=right_colors, label=str(right_label) if right_label else legend_label(right))
+    ax.barh(pos, -widths[0], color=left_colors, label=str(left_label) if left_label else legend_label(left))
+    ax.barh(pos, widths[1], color=right_colors, label=str(right_label) if right_label else legend_label(right))
     ax.axvline(0, color=foreground(ax), lw=0.8)
     ax.set_yticks(pos, ["(missing)" if m else level_label(v) for v, m in zip(table[category], missing)])
     ax.xaxis.set_major_formatter(AbbrevFormatter(absolute=True))
-    lim = max(table[left].max(), table[right].max()) * 1.1
+    lim = (max(np.nanmax(w) for w in widths) or 1.0) * 1.1  # all zero: still a usable axis
     ax.set_xlim(-lim, lim)
     ax.set_ylabel(level_label(category))
     ax.legend(frameon=False, loc="upper center", bbox_to_anchor=(0.5, -0.08), ncol=2)
