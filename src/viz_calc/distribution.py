@@ -228,7 +228,7 @@ def histogram(
                     scale = {"density": ratio, "percent": 100 * np.mean(width) * ratio,
                              "count": s.size * np.mean(width)}[stat]
                     ax.plot(grid, dens * scale, color=col, lw=1.5)
-            summary = _describe(pd.Series(s))  # the line is drawn at the table's mean, which cannot overflow
+            summary = _describe(pd.Series(s))  # the line sits at the table's mean or median; the mean cannot overflow
             if ref_line is not None and s.size:
                 v = summary[ref_line] if isinstance(ref_line, str) else float(ref_line)
                 ax.axvline(v, color=col if hue is not None else foreground(ax), ls="--", lw=1.2)
