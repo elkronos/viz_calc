@@ -288,7 +288,7 @@ record which comparison was used.
 | Diverging stacked bars for Likert items | Aligns the neutral point so agreement reads as position | Robbins & Heiberger, 2011 |
 | UpSet plots instead of Venn diagrams | Venn diagrams do not scale beyond three sets | Lex et al., 2014 |
 | Bullet graphs in greyscale bands | Compact target comparison readable without colour | Few, 2013 |
-| Bubble **area** ∝ value, one scale and fixed axes per animation | Area is the size cue readers use; per-frame rescaling breaks comparison between frames | Cleveland & McGill, 1984 |
+| Bubble area ∝ value, one scale and fixed axes per animation | Area is the size cue readers use; per-frame rescaling breaks comparison between frames | Cleveland & McGill, 1984 |
 | Label text colour chosen by contrast | Keeps labels legible on light and dark fills | W3C, 2018 |
 | Reference lines, error bars and labels on the axes background follow its lightness | They stay visible under a dark Matplotlib style, which viz_calc leaves to the user | W3C, 2018 |
 

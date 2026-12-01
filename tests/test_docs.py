@@ -614,9 +614,11 @@ def test_docs_and_docstrings_avoid_banned_words_and_emphasis():
             prose = re.sub(r"^```.*?^```", "", text, flags=re.S | re.M)
             for line in prose.splitlines():
                 for m in re.finditer(r"\*\*([^*]+)\*\*", line):
-                    lead = line[:m.start()].strip()
-                    if line.lstrip().startswith("|") or re.fullmatch(r"[*\-]?|\d+\.", lead):
-                        continue  # a table cell, or a label at the start of a line or list item
+                    lead = line[:m.start()]
+                    if line.lstrip().startswith("|"):
+                        lead = lead.rsplit("|", 1)[1]  # the text before the bold in its table cell
+                    if re.fullmatch(r"[*\-]?|\d+\.", lead.strip()):
+                        continue  # a label at the start of a line, list item or table cell
                     assert m[1] in DEFINED_TERMS, f"{where}: bold inside a sentence: {m[0]}"
     for page in ("README.md", "docs/index.md"):  # a bold run across two lines
         assert "**getting the statistics" not in _read(page), page

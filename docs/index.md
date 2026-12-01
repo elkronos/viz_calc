@@ -33,7 +33,7 @@ handing them back.
 | Wald ± interval for a percentage | Wilson score interval, which stays valid for small *n* and extreme rates |
 | Rounding each waffle share independently | Largest-remainder apportionment: the grid is always exactly full |
 | Venn diagrams (≤ 3 sets) | UpSet plots for any number of sets |
-| Bubble sizes and axes rescaled every animation frame | Bubble **area** ∝ value on one scale, fixed axes for the whole animation |
+| Bubble sizes and axes rescaled every animation frame | Bubble area ∝ value on one scale, fixed axes for the whole animation |
 | Rainbow/jet palettes | Okabe–Ito colour-blind-safe palette and perceptually uniform colormaps |
 
 Each choice is explained, with references, on the [Methodology](methodology.md) page.
