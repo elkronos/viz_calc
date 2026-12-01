@@ -1289,6 +1289,20 @@ def test_group_charts_take_tuples_as_group_values():
         assert len(vc.compare_correlations(d, group="G", columns=["v", "a", "b"]).table) == 9
 
 
+UNSORTABLE = [[5, pd.Timestamp("2024-01-01")], [5, pd.Timedelta("1D")], [("a", 1), 5],
+              [("a", 1), pd.Timestamp("2024-01-01")], [("a", 1), "b"]]
+
+
+@pytest.mark.parametrize("levels", UNSORTABLE)
+def test_stacked_percentages_takes_levels_pandas_cannot_sort(levels):
+    # pandas cannot sort a number against a date or a tuple against a number, and pads a tuple next to text
+    d = pd.DataFrame({"g": pd.Series(levels * 3, dtype=object), "c": list("xyxyxy")})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        table = vc.stacked_percentages(d, group="g", category="c").table
+    assert table["g"].nunique() == 2
+
+
 # --- upset input forms ----------------------------------------------------------------------------------------------
 
 

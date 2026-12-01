@@ -352,7 +352,8 @@ def stacked_percentages(
     ax.legend(title=str(category), frameon=False, loc="upper left", bbox_to_anchor=(1.01, 1))
     ax.spines[["top", "right"]].set_visible(False)
     table = counts.stack().rename("n").reset_index()
-    group_n = table.groupby(group, dropna=False)["n"].transform("sum")
+    # counts.stack() lists each group's categories in turn; a groupby would sort levels pandas cannot compare
+    group_n = pd.Series(np.repeat(counts.sum(axis=1).to_numpy(), counts.shape[1]), index=table.index)
     table["percent"] = table["n"] / group_n.replace(0, np.nan) * 100  # nan for a group with n = 0
     return VizResult(fig, ax, table)
 
