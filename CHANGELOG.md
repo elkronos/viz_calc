@@ -739,8 +739,9 @@
   other types by name) wherever levels are sorted, `profile_bars` included. Such
   levels were left in order of first appearance, so the order, and
   `estimation_plot`'s default `reference`, changed with the order of the rows.
-  `lollipop` orders such a column the same way, text before `Timestamp`s, where
-  it put timestamps, durations and tuples before text.
+  `lollipop` orders such a column the same way, text before `Timestamp`s. It
+  put timestamps and durations before text, and tuples before, after or between
+  the text levels depending on the row order.
 - float32 and float16 levels, nullable `Float32` and Arrow float32 ones
   included, read with their own digits (`0.1`, was `0.10000000149011612`) in
   `profile_bars`, `profile_boxes`, `waffle`, `compare_correlations` and the
