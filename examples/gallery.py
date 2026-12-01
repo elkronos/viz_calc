@@ -16,6 +16,7 @@ import matplotlib
 
 matplotlib.use("Agg")
 matplotlib.rcdefaults()  # Matplotlib's own style, whatever matplotlibrc the machine has, as on the CI runner
+matplotlib.rcParams["timezone"] = "UTC"  # rcdefaults() keeps the matplotlibrc time zone, which moves date ticks
 import matplotlib.pyplot as plt  # noqa: E402
 import pandas as pd  # noqa: E402
 
