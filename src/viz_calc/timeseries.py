@@ -977,8 +977,12 @@ def _has_year(label: str) -> bool | None:
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", dateparser.UnknownTimezoneWarning)
-            # A date without a year ("1/2", "9am", "March") takes it from the default.
-            years = {dateparser.parse(label, default=datetime.datetime(y, 1, 1)).year for y in (2000, 2004)}
+            # A date without a year ("1/2", "9am", "March") takes it from the default, and only the year differs
+            # between the two defaults, so a text that names a year reads the same with both. The second reading
+            # is needed only when the first gives the default's year.
+            years = {dateparser.parse(label, default=datetime.datetime(2000, 1, 1)).year}
+            if years == {2000}:
+                years.add(dateparser.parse(label, default=datetime.datetime(2004, 1, 1)).year)
     except (ValueError, OverflowError, TypeError):
         return None
     return len(years) == 1
