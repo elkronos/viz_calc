@@ -16,6 +16,8 @@ from . import stats as st
 from ._core import (
     NEUTRAL,
     VizResult,
+    _plain,
+    abbreviate_axes,
     category_order,
     check_choice,
     check_complete,
@@ -24,6 +26,7 @@ from ._core import (
     check_distinct,
     check_finite,
     check_has_values,
+    check_labels,
     check_not_reserved,
     check_numeric,
     check_range,
@@ -33,6 +36,7 @@ from ._core import (
     get_ax,
     group_label,
     group_mask,
+    legend_label,
     level_label,
     level_mask,
     palette,
@@ -63,7 +67,7 @@ def _check_bw(bw_method: Any) -> Any:
     number = float(bw_method) if isinstance(bw_method, Real) and not isinstance(bw_method, (bool, np.bool_)) else np.nan
     if not (0 < number < np.inf):
         raise ValueError("bw_method must be 'scott', 'silverman', a positive number or a callable, "
-                         f"got {bw_method!r}")
+                         f"got {_plain(bw_method)!r}")
     return number
 
 
@@ -116,7 +120,10 @@ def histogram(
     title says how many there are. The table's summaries use every value.
     The *density_curve* is fitted to every value and scaled to the bars, so
     for ``"density"`` and ``"percent"`` it too is relative to the values
-    inside the edges.
+    inside the edges. ``info["bins"]`` holds the bars that were drawn: one
+    row per bin of each facet and hue group (columns ``facet`` and ``hue``
+    as in the table), with the bin's edges ``bin_left`` and ``bin_right``,
+    its ``count`` and its ``height`` in units of *stat*.
 
     If the Freedman–Diaconis width is unusable (the IQR is zero, e.g. heavily
     tied or zero-inflated data, or FD would need more than 100,000 bins)
@@ -152,7 +159,7 @@ def histogram(
     elif np.ndim(bins) == 0:
         if isinstance(bins, (bool, np.bool_)) or not isinstance(bins, (int, np.integer)) or bins < 1:
             raise ValueError(f"bins must be one of {rules}, a positive int or a sequence of increasing edges, "
-                             f"got {bins!r}")
+                             f"got {_plain(bins)!r}")
     else:
         try:
             given = st._as_float(bins)
@@ -160,13 +167,13 @@ def histogram(
             given = np.array([np.nan])
         if given.ndim != 1 or given.size < 2 or not np.isfinite(given).all() or (np.diff(given) <= 0).any():
             raise ValueError(f"bins must be one of {rules}, a positive int or a sequence of at least two finite, "
-                             f"increasing edges, got {bins!r}")
+                             f"increasing edges, got {_plain(bins)!r}")
     if isinstance(ref_line, str):
         check_choice("ref_line", ref_line, ["mean", "median"])
     elif ref_line is not None and (isinstance(ref_line, bool) or not isinstance(ref_line, Real)
                                    or not np.isfinite(float(ref_line))):
-        raise ValueError(f"ref_line must be 'mean', 'median', a number or None, got {ref_line!r}; the number must be "
-                         "finite")
+        raise ValueError(f"ref_line must be 'mean', 'median', a number or None, got {_plain(ref_line)!r}; the number "
+                         "must be finite")
     check_count("col_wrap", col_wrap)
     alpha = check_range("alpha", alpha, 0, 1)
     values = data[x].dropna().to_numpy(float)
@@ -180,6 +187,7 @@ def histogram(
     hues = category_order(data[hue], hue_order) if hue is not None else [None]
     cols = palette(len(hues), colors)
     if hue is not None and data[hue].isna().any():  # the rows without a hue are drawn last, in grey
+        check_labels(hue, hues, missing=True)
         hues, cols = hues + [None], cols + [NEUTRAL]
     ncol = min(col_wrap, len(facets))
     nrow = int(np.ceil(len(facets) / ncol))
@@ -188,7 +196,7 @@ def histogram(
                              layout="none")
     grid = np.linspace(edges[0], edges[-1], 256)
     width = np.diff(edges)
-    rows = []
+    rows, bars = [], []
     for ax, f in zip(axes.flat, facets):
         fdata = data if facet is None else data[group_mask(data[facet], f)]
         for h, col in zip(hues, cols):
@@ -206,7 +214,7 @@ def histogram(
                        edgecolor="white", lw=0.5)
             else:  # outlined steps keep overlapping groups readable
                 ax.stairs(heights, edges, fill=True, color=col, alpha=alpha * 0.4)
-                ax.stairs(heights, edges, color=col, lw=1.8, label=group_label(h))
+                ax.stairs(heights, edges, color=col, lw=1.8, label=legend_label(h))
             if density_curve and counts.sum():
                 dens = _kde(s, grid)
                 if dens is not None:
@@ -219,22 +227,29 @@ def histogram(
                 v = {"mean": np.mean, "median": np.median}[ref_line](s) if isinstance(ref_line, str) else float(ref_line)
                 ax.axvline(v, color=col if hue is not None else foreground(ax), ls="--", lw=1.2)
             rows.append({"facet": f, "hue": h, **_describe(pd.Series(s))})
+            bars.append(pd.DataFrame({"facet": [f] * len(counts), "hue": [h] * len(counts), "bin_left": edges[:-1],
+                                      "bin_right": edges[1:], "count": counts, "height": heights}))
         if facet is not None:
-            ax.set_title(f"{facet} = {group_label(f)}", fontsize="medium", loc="left")
+            ax.set_title(f"{level_label(facet)} = {group_label(f)}", fontsize="medium", loc="left")
         ax.spines[["top", "right"]].set_visible(False)
     for ax in list(axes.flat)[len(facets):]:
         ax.set_visible(False)
+    for ax in axes.flat:
+        abbreviate_axes(ax.xaxis, ax.yaxis)
     for ax in axes[-1]:
-        ax.set_xlabel(x)
+        ax.set_xlabel(level_label(x))
     for ax in axes[:, 0]:
         ax.set_ylabel({"count": "Count", "density": "Density", "percent": "Percent"}[stat])
     if hue is not None:
-        axes.flat[0].legend(title=str(hue), frameon=False)
+        axes.flat[0].legend(title=level_label(hue), frameon=False)
     note = f"; {outside} value{'s' if outside > 1 else ''} outside the bins not shown" if outside else ""
-    fig.suptitle(f"Distribution of {x}  (bins: {rule}, width ≈ {np.mean(width):.3g}{note})", x=0.01, ha="left")
+    fig.suptitle(f"Distribution of {level_label(x)}  (bins: {rule}, width ≈ {np.mean(width):.3g}{note})", x=0.01, ha="left")
     fig.tight_layout()
-    table = pd.DataFrame(rows).drop(columns=[c for c, used in (("facet", facet), ("hue", hue)) if used is None])
-    return VizResult(fig, axes, table, {"bin_edges": edges, "bin_rule": rule, "stat": stat, "outside_bins": outside})
+    unused = [c for c, used in (("facet", facet), ("hue", hue)) if used is None]
+    table = pd.DataFrame(rows).drop(columns=unused)
+    bars = pd.concat(bars, ignore_index=True).drop(columns=unused)
+    return VizResult(fig, axes, table, {"bin_edges": edges, "bin_rule": rule, "stat": stat, "outside_bins": outside,
+                                        "bins": bars})
 
 
 @cleanup_on_error
@@ -296,8 +311,9 @@ def ridgeplot(
                 ax.plot([m, m], [base, base + np.interp(m, grid, d) / peak], color="black", lw=1, zorder=2 * i + 2)
         rows.append({group: g, **_describe(s)})
     ax.set_yticks([(len(groups) - 1 - i) * step for i in range(len(groups))], [group_label(g) for g in groups])
-    ax.set_xlabel(x)
-    ax.set_ylabel(group)
+    abbreviate_axes(ax.xaxis)
+    ax.set_xlabel(level_label(x))
+    ax.set_ylabel(level_label(group))
     ax.spines[["top", "right", "left"]].set_visible(False)
     ax.tick_params(axis="y", length=0)
     return VizResult(fig, ax, pd.DataFrame(rows))
@@ -363,7 +379,8 @@ def raincloud(
             ax.scatter(s, pos - 0.22 + rng.uniform(-0.08, 0.08, s.size), s=10, color=cols[i], alpha=0.6, lw=0)
         rows.append({x: g, **_describe(pd.Series(s))})
     ax.set_yticks([len(groups) - 1 - i for i in range(len(groups))], [f"{level_label(g)}\n(n={r['n']})" for g, r in zip(groups, rows)])
-    ax.set_xlabel(y)
-    ax.set_ylabel(x)
+    abbreviate_axes(ax.xaxis)
+    ax.set_xlabel(level_label(y))
+    ax.set_ylabel(level_label(x))
     ax.spines[["top", "right"]].set_visible(False)
     return VizResult(fig, ax, pd.DataFrame(rows), {"dropped_missing_group": int(data[x].isna().sum())})

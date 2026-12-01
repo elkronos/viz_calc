@@ -17,6 +17,8 @@ from ._core import (
     NEUTRAL,
     OKABE_ITO,
     VizResult,
+    _level_key,
+    abbreviate_axes,
     category_order,
     check_choice,
     check_color,
@@ -24,6 +26,7 @@ from ._core import (
     check_dataframe,
     check_finite,
     check_has_values,
+    check_labels,
     check_numeric,
     check_range,
     cleanup_on_error,
@@ -34,6 +37,7 @@ from ._core import (
     level_mask,
     require,
     select_columns,
+    short_label,
 )
 
 __all__ = ["profile_bars", "profile_boxes", "profile_scatters", "to_pptx"]
@@ -80,6 +84,12 @@ def _categorical(values: pd.Series) -> pd.Series:
     return values
 
 
+def _tick_labels(names: list[str]) -> list[str]:
+    """*names* shortened by :func:`short_label`, or in full if two of them would then read the same."""
+    ticks = [short_label(n) for n in names]
+    return ticks if len(set(ticks)) == len(set(names)) else names
+
+
 @cleanup_on_error
 def profile_bars(
     data: pd.DataFrame,
@@ -93,9 +103,14 @@ def profile_bars(
     """Bar chart of value counts for every low-cardinality column.
 
     A column is included when it has at most *max_levels* distinct values.
-    Missing values are counted as their own bar so they are not hidden.
-    Charts are laid out *per_page* to a figure; ``figure`` is the list of
-    figures and ``table`` has the counts.
+    Missing values (``None``, ``NaN``, ``NaT`` and ``pd.NA`` alike) are
+    counted as one bar of their own, last, so they are not hidden. Levels
+    are in category order for a ``Categorical`` (unused categories are left
+    out) and sorted otherwise. Charts are laid out *per_page* to a figure;
+    ``figure`` is the list of figures and ``table`` has the counts. Tick
+    labels and titles longer than 30 characters are cut to 30, an ellipsis
+    in place of their middle, unless two tick labels of a chart would then
+    read the same; the table keeps the full level text.
     """
     cols = None if columns is None else column_list("columns", columns, distinct=True)
     check_dataframe(data, cols or [])
@@ -112,21 +127,27 @@ def profile_bars(
     figs, rows = [], []
     for start, fig, axes in _pages(len(cols), per_page, ncols):
         for ax, c in zip(axes, cols[start:]):
-            counts = _categorical(data[c]).value_counts(dropna=False, sort=False)
-            # pandas 2.0 lists a missing-value row with count 0 for nullable dtypes that have no missing values
-            counts = counts[~(counts.index.isna() & (counts.to_numpy() == 0))]
-            try:
-                counts = counts.sort_index()
-            except TypeError:
-                pass
-            names = ["(missing)" if pd.isna(k) else level_label(k) for k in counts.index]
-            bars = ax.bar(range(len(counts)), counts.to_numpy(), color=color)
+            s = _categorical(data[c])
+            tally = s.value_counts(dropna=False, sort=False)
+            gap = [pd.api.types.is_scalar(k) and pd.isna(k) for k in tally.index]
+            missing = int(tally[gap].sum())  # one bar, however the values are missing
+            count = {_level_key(k): int(v) for k, v, g in zip(tally.index, tally.to_numpy(), gap) if not g}
+            seen = s.drop_duplicates()  # the levels in the column's own dtype, so category_order reads a few values
+            levels = category_order(seen) if seen.notna().any() else []  # a Categorical's used categories, or sorted
+            counts = [count[_level_key(lv)] for lv in levels]
+            names = [level_label(lv) for lv in levels]
+            if missing:
+                check_labels(c, levels, missing=True)
+                names, counts = names + ["(missing)"], counts + [missing]
+            ticks = _tick_labels(names)
+            bars = ax.bar(range(len(counts)), counts, color=color)
             if labels:
-                ax.bar_label(bars, fontsize=7, padding=1)
-            ax.set_xticks(range(len(counts)), names, rotation=45 if max(map(len, names)) > 3 else 0, ha="right" if max(map(len, names)) > 3 else "center")
-            ax.set_title(f"{c}  (n={int(counts.sum())})", fontsize="medium", loc="left")
+                ax.bar_label(bars, labels=[f"{v:,}" for v in counts], fontsize=7, padding=1)  # exact counts
+            abbreviate_axes(ax.yaxis)
+            ax.set_xticks(range(len(counts)), ticks, rotation=45 if max(map(len, ticks)) > 3 else 0, ha="right" if max(map(len, ticks)) > 3 else "center")
+            ax.set_title(f"{short_label(level_label(c))}  (n={sum(counts)})", fontsize="medium", loc="left")
             ax.spines[["top", "right"]].set_visible(False)
-            rows += [{"column": c, "level": n, "count": int(v)} for n, v in zip(names, counts)]
+            rows += [{"column": c, "level": n, "count": v} for n, v in zip(names, counts)]
         fig.tight_layout()
         figs.append(fig)
     return VizResult(figs, None, pd.DataFrame(rows))
@@ -146,11 +167,17 @@ def profile_boxes(
     Categorical columns have at most *max_levels* distinct values; numeric
     columns have more. The table ranks pairs by eta-squared (the share of the
     numeric column's variance explained by the grouping), so the strongest
-    associations can be looked at first. Columns with no values are left
-    out; a pair given explicitly that has no complete rows gets ``n=0``, a
-    missing eta-squared and an empty panel. A constant numeric column has no
+    associations can be looked at first; pairs with the same eta-squared keep
+    the order of the columns. Columns with no values are left out; a pair
+    given explicitly that has no complete rows gets ``n=0``, a missing
+    eta-squared and an empty panel. A constant numeric column has no
     variance to explain, so its eta-squared is missing too. *categorical* and
-    *numeric*, when both are given, may not name the same column.
+    *numeric*, when both are given, may not name the same column. Every
+    panel of a categorical column shows all of its levels; a level with no
+    values of the panel's numeric column has an empty slot labelled
+    ``(n=0)``. Tick labels and the column names in titles longer than 30
+    characters are cut to 30, an ellipsis in place of their middle, unless
+    two tick labels of a panel would then read the same.
     """
     check_dataframe(data)
     check_count("max_levels", max_levels)
@@ -183,21 +210,26 @@ def profile_boxes(
         # of squares would hold only rounding noise, and their ratio is meaningless.
         eta = ss_between / ss_tot if ss_tot and np.ptp(v) > 0 else np.nan
         rows.append({"categorical": c, "numeric": n, "n": len(d), "eta_squared": eta})
-    table = pd.DataFrame(rows).sort_values("eta_squared", ascending=False, ignore_index=True)
+    table = pd.DataFrame(rows).sort_values("eta_squared", ascending=False, ignore_index=True, kind="stable")
     figs = []
     for start, fig, axes in _pages(len(table), per_page, ncols):
         for ax, r in zip(axes, table.iloc[start:].itertuples()):
             d = select_columns(data, [r.categorical, r.numeric]).dropna()
             ax.spines[["top", "right"]].set_visible(False)
+            pair = f"{short_label(level_label(r.numeric))} by {short_label(level_label(r.categorical))}"
             if d.empty:
                 ax.text(0.5, 0.5, "no complete rows", transform=ax.transAxes, ha="center", va="center", color=NEUTRAL)
-                ax.set_title(f"{r.numeric} by {r.categorical}  (n=0)", fontsize="small", loc="left")
+                ax.set_title(f"{pair}  (n=0)", fontsize="small", loc="left")
                 continue
-            levels = category_order(d.iloc[:, 0])
-            ax.boxplot([d.iloc[:, 1][level_mask(d.iloc[:, 0], lv)] for lv in levels], showfliers=True,
+            # The levels of the whole column, so every panel of one categorical column shows the same ones.
+            levels = category_order(select_columns(data, [r.categorical]).iloc[:, 0])
+            boxes = [d.iloc[:, 1][level_mask(d.iloc[:, 0], lv)].to_numpy(dtype=float) for lv in levels]
+            ax.boxplot(boxes, showfliers=True,
                        flierprops={"markersize": 2, "markeredgecolor": NEUTRAL}, medianprops={"color": OKABE_ITO[5]})
-            ax.set_xticks(range(1, len(levels) + 1), [level_label(lv) for lv in levels], rotation=45, ha="right")
-            ax.set_title(f"{r.numeric} by {r.categorical}  (η²={r.eta_squared:.2f})", fontsize="small", loc="left")
+            ticks = _tick_labels([level_label(lv) for lv in levels])
+            ticks = [t + ("" if b.size else " (n=0)") for t, b in zip(ticks, boxes)]
+            ax.set_xticks(range(1, len(levels) + 1), ticks, rotation=45, ha="right")
+            ax.set_title(f"{pair}  (η²={r.eta_squared:.2f})", fontsize="small", loc="left")
         fig.tight_layout()
         figs.append(fig)
     return VizResult(figs, None, table)
@@ -227,7 +259,8 @@ def profile_scatters(
     near-zero p-value from the large-sample approximation. Large data are
     subsampled to *max_points* points per panel for drawing only (statistics
     use all rows). A pair with no complete rows gets ``n=0`` and an empty
-    panel saying so.
+    panel saying so. Pairs with the same absolute correlation keep the order
+    of the columns.
     """
     columns = None if columns is None else column_list("columns", columns, distinct=True)
     check_dataframe(data, columns or [])
@@ -251,7 +284,7 @@ def profile_scatters(
 
     table = pd.DataFrame([{"x": a, "y": b, **st.correlation_test(values(a), values(b), method)} for a, b in pairs])
     table["p_adjusted"] = st.adjust_pvalues(table["p"], p_adjust)
-    table = table.reindex(table["r"].abs().sort_values(ascending=False).index).reset_index(drop=True)
+    table = table.reindex(table["r"].abs().sort_values(ascending=False, kind="stable").index).reset_index(drop=True)
     figs = []
     for start, fig, axes in _pages(len(table), per_page, ncols):
         for ax, r in zip(axes, table.iloc[start:].itertuples()):
@@ -264,8 +297,8 @@ def profile_scatters(
                 slope, icpt = np.polyfit(xs, ys, 1)
                 gx = np.linspace(xs.min(), xs.max(), 20)
                 ax.plot(gx, icpt + slope * gx, color=OKABE_ITO[5], lw=1.2)
-            ax.set_xlabel(r.x, fontsize=8)
-            ax.set_ylabel(r.y, fontsize=8)
+            ax.set_xlabel(level_label(r.x), fontsize=8)
+            ax.set_ylabel(level_label(r.y), fontsize=8)
             if r.n == 0:
                 ax.text(0.5, 0.5, "no complete rows", transform=ax.transAxes, ha="center", va="center", color=NEUTRAL)
                 ax.set_title("n=0", fontsize="small", loc="left")

@@ -161,7 +161,7 @@ additions. How you change a chart's colours depends on what it colours:
 
 | Argument | Takes | Functions |
 |---|---|---|
-| `colors=` | a Matplotlib colormap name (e.g. `"viridis"`) or a list of colours, cycled if short; one colour per group or category | `estimation_plot`, `histogram`, `ridgeplot`, `raincloud`, `waffle`, `stacked_percentages`, `donut_grid`, `nested_pie`, `circular_bar`, `gantt`, `animated_bubble`, `pca_plot`, `radar` |
+| `colors=` | a Matplotlib colormap name (e.g. `"viridis"`; a qualitative one such as `"tab10"` gives its colours in order and needs at least one per group) or a list of colours, cycled if short; one colour per group or category | `estimation_plot`, `histogram`, `ridgeplot`, `raincloud`, `waffle`, `stacked_percentages`, `donut_grid`, `nested_pie`, `circular_bar`, `gantt`, `animated_bubble`, `pca_plot`, `radar` |
 | `colors=` | a diverging colormap name (default `"RdBu"`) or a list of exactly one colour per level, most negative first | `likert` |
 | `colors=` | a tuple with one colour per role, in this order (not a colormap name) | `benchmark_bar` (below, above, indistinguishable), `waterfall` (increase, decrease, total), `dumbbell` (start, end), `divergent_bar` (left, right), `centered_bar` (at or above, below), `percent_grid` (success, other), `timeseries_fill` (first series, second series), `duration_plot` (outer, inner) |
 | `color=` | one colour | `lollipop`, `quadrant_plot`, `funnel`, `upset`, `period_bars`, `profile_bars` |
@@ -247,7 +247,13 @@ same thing everywhere. The exceptions are listed here.
   each group), and `gantt` and `duration_plot` (start date); only with
   `sort=True`, `benchmark_bar` (mean) and `divergent_bar` (total). With it
   off, `dumbbell`, `gantt` and `duration_plot` keep row order and `likert`
-  the order of *items*. `upset` orders by `sort_by`.
+  the order of *items*. Tied values keep the order they would have
+  unsorted: category order in `lollipop` and `benchmark_bar`, row order in
+  `dumbbell`, `circular_bar`, `gantt` and `duration_plot`, the order of
+  *items* in `likert`. `upset` orders by `sort_by`.
+  A column whose values cannot all be compared, such as numbers next to
+  text from a spreadsheet, is sorted one type at a time: numbers first, then
+  the other types in alphabetical order of their type names.
   So `estimation_plot`'s default `reference` is the first level in sorted
   order unless the column is Categorical or `order=` is given. Where the
   order applies to one particular argument it is named after it:
@@ -294,6 +300,17 @@ same thing everywhere. The exceptions are listed here.
   result's info, under "dropped_missing_group". In `benchmark_bar` and
   `centered_bar`, a `threshold` of "mean" or "median" is taken from the rows
   in the groups drawn.
+* **Labels.** A missing label reads "(missing)" in the charts that draw one
+  bar or row per label (`dumbbell`, `circular_bar`, `waterfall`, `funnel`,
+  `bullet`, `gantt`, `duration_plot`); `quadrant_plot` and
+  `animated_bubble` leave a point without a label unannotated. Two levels
+  that would read the same, such as 1 and "1", raise an error, and so does
+  a level "(missing)" in a column whose missing values are drawn as
+  "(missing)". A level that is empty or starts with an underscore, which
+  Matplotlib would leave out of a legend, keeps its legend entry. Control
+  characters in column names and values (other than tab and newline)
+  cannot be drawn and are not allowed in SVG files, so they are drawn as
+  U+FFFD (�); text passed as a label or title is drawn as given.
 * **Grid width** of multi-panel figures is `col_wrap` in `histogram`,
   `percent_grid` and `donut_grid`, and `ncols` in the `profile_*` functions.
 * **Column labels** need not be strings: a column labelled 0 (from a

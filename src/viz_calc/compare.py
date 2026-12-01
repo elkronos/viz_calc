@@ -20,7 +20,10 @@ from ._core import (
     OKABE_ITO,
     AbbrevFormatter,
     VizResult,
+    _level_key,
+    _plain,
     abbreviate,
+    abbreviate_axes,
     category_order,
     center_labels,
     check_choice,
@@ -30,6 +33,7 @@ from ._core import (
     check_distinct,
     check_finite,
     check_has_values,
+    check_labels,
     check_not_reserved,
     check_numeric,
     check_seed,
@@ -40,6 +44,7 @@ from ._core import (
     foreground,
     get_ax,
     group_key,
+    legend_label,
     level_label,
     level_mask,
     level_percent,
@@ -67,7 +72,7 @@ def _check_threshold(threshold: Any) -> None:
         return
     if isinstance(threshold, Real) and not isinstance(threshold, bool) and np.isfinite(float(threshold)):
         return
-    raise ValueError(f"threshold must be a finite number, 'mean' or 'median', got {threshold!r}")
+    raise ValueError(f"threshold must be a finite number, 'mean' or 'median', got {_plain(threshold)!r}")
 
 
 def _drawn_rows(values: pd.Series, groups: Sequence[Any]) -> np.ndarray:
@@ -91,7 +96,7 @@ def _threshold(values: pd.Series, threshold: Any) -> tuple[float, float]:
     v = values.to_numpy(dtype=float, na_value=np.nan)
     v = v[~np.isnan(v)]
     if v.size == 0:
-        raise ValueError(f"threshold={threshold!r} needs a value of {values.name!r} in one of the groups drawn")
+        raise ValueError(f"threshold={_plain(threshold)!r} needs a value of {values.name!r} in one of the groups drawn")
     if threshold == "median":
         return float(np.median(v)), 0.0
     thr, scale = exact_mean(v), float(np.mean(np.abs(v)))
@@ -244,13 +249,13 @@ def estimation_plot(
         raise ValueError(f"estimation_plot needs at least two groups{note}")
     reference = groups[0] if reference is None else reference
     if reference not in groups:
-        raise ValueError(f"reference {reference!r} is not one of the groups {groups}")
+        raise ValueError(f"reference {_plain(reference)!r} is not one of the groups {_plain(groups)}")
     # The matching group itself: on NumPy 1.x a numpy.datetime64 and the equal Timestamp hash differently.
     reference = groups[groups.index(reference)]
     samples = {g: data[y][level_mask(data[x], g)].dropna().to_numpy(float) for g in groups}
     small = [g for g, s in samples.items() if s.size < 2]
     if small:
-        raise ValueError(f"groups need at least two observations: {small}")
+        raise ValueError(f"groups need at least two observations: {_plain(small)}")
 
     rng = np.random.default_rng(seed)
     cols = palette(len(groups), colors)
@@ -266,8 +271,9 @@ def estimation_plot(
         ax_raw.errorbar(i + 0.22, m, yerr=[[m - lo], [hi - m]], fmt="o", color=foreground(ax_raw), ms=5, capsize=0,
                         lw=1.5)
         rows.append({x: g, "n": s.size, "mean": m, "sd": st._sd(s), "ci_low": lo, "ci_high": hi})
-    ax_raw.set_ylabel(y)
-    ax_raw.set_title(f"{y} by {x}: raw data with mean and {level_percent(level)} CI", loc="left")
+    ax_raw.set_ylabel(level_label(y))
+    abbreviate_axes(ax_raw.yaxis, ax_diff.yaxis)
+    ax_raw.set_title(f"{level_label(y)} by {level_label(x)}: raw data with mean and {level_percent(level)} CI", loc="left")
 
     comps = []
     ref = samples[reference]
@@ -300,7 +306,7 @@ def estimation_plot(
     comps_df["p_adjusted"] = st.adjust_pvalues(comps_df["p"], p_adjust)
     ax_diff.set_ylabel(f"Difference from\n{level_label(reference)}")
     ax_diff.set_xticks(range(len(groups)), [level_label(g) for g in groups])
-    ax_diff.set_xlabel(x)
+    ax_diff.set_xlabel(level_label(x))
     method = {"bca": "bootstrap {} CI (BCa)", "percentile": "bootstrap {} CI (percentile)", "welch": "Welch t {} CI"}
     title = f"Mean difference with {method[ci].format(level_percent(level))}"
     small_groups = {g: samples[g].size for g in groups if samples[g].size < _SMALL_GROUP}
@@ -423,7 +429,7 @@ def benchmark_bar(
                      "ci_low": lo, "ci_high": hi, "status": status})
     table = pd.DataFrame(rows)
     if sort:
-        table = table.sort_values("mean", ascending=False, ignore_index=True)
+        table = table.sort_values("mean", ascending=False, ignore_index=True, kind="stable")  # ties keep order
 
     if error == "ci":
         err = np.vstack([table["mean"] - table["ci_low"], table["ci_high"] - table["mean"]])
@@ -444,10 +450,11 @@ def benchmark_bar(
             ax.scatter(p + _jitter(s.size, 0.18, rng), s, s=8, color=foreground(ax), alpha=0.35, lw=0, zorder=4)
     ax.axhline(thr, color=foreground(ax), ls="--", lw=1, zorder=5)
     ax.set_xticks(pos, [level_label(g) for g in table[x]])
-    ax.set_xlabel(x)
-    ax.set_ylabel(f"Mean {y}")
+    ax.set_xlabel(level_label(x))
+    ax.set_ylabel(f"Mean {level_label(y)}")
+    abbreviate_axes(ax.yaxis)
     shown = _threshold_text(thr, tol, table[["mean", "ci_low", "ci_high"]].to_numpy())
-    ax.set_title(f"Mean {y} by {x} vs benchmark {shown} (bars: {err_text})", loc="left")
+    ax.set_title(f"Mean {level_label(y)} by {level_label(x)} vs benchmark {shown} (bars: {err_text})", loc="left")
     present = [s for s in ("above", "below", "indistinguishable") if s in set(table["status"])]  # "no data" draws nothing
     ax.legend(handles=[Patch(color=color_for[s], label=s) for s in present], frameon=False, loc="upper left",
               bbox_to_anchor=(1.01, 1))
@@ -499,7 +506,7 @@ def lollipop(
     if threshold is not None:
         real = isinstance(threshold, (Real, Decimal)) and not isinstance(threshold, (bool, np.bool_))
         if not real or not np.isfinite(float(threshold)):  # a Fraction or a Decimal is used as a float
-            raise ValueError(f"threshold must be a finite number or None, got {threshold!r}")
+            raise ValueError(f"threshold must be a finite number or None, got {_plain(threshold)!r}")
         threshold = float(threshold)
     check_not_reserved(["value"], x=x)
     check_has_values(data, x, y)
@@ -519,11 +526,12 @@ def lollipop(
         agg = data.groupby(key, observed=True, dropna=False).size()
     table = agg.rename("value").reset_index()
     if sort is not None:
-        table = table.sort_values("value", ascending=(sort == "ascending"), ignore_index=True)
+        table = table.sort_values("value", ascending=(sort == "ascending"), ignore_index=True, kind="stable")
     missing = table[x].isna().to_numpy()
     if missing.any():  # the rows without an x come last, whatever their value
         last = np.argsort(missing, kind="stable")
         table, missing = table.iloc[last].reset_index(drop=True), missing[last]
+    check_labels(x, table[x][~missing].tolist(), missing=missing.any())
     dot = [NEUTRAL if m else color for m in missing] if missing.any() else color
 
     fig, ax = get_ax(ax, figsize=(8, max(3, 0.4 * len(table) + 1)) if horizontal else (8, 5))
@@ -547,7 +555,7 @@ def lollipop(
                 ax.annotate(abbreviate(v), (p, v), xytext=(0, 8 if v >= 0 else -8), textcoords="offset points",
                             ha="center", va="bottom" if v >= 0 else "top", fontsize=9)
     ticks = ["(missing)" if m else level_label(v) for v, m in zip(table[x], missing)]
-    label = f"{stat} of {y}" if stat != "count" else "count"
+    label = f"{stat} of {level_label(y)}" if stat != "count" else "count"
     fmt = AbbrevFormatter()
     if horizontal:
         ax.set_yticks(pos, ticks)
@@ -625,15 +633,15 @@ def dumbbell(
         # In float: abs() of the smallest int64 wraps around to itself.
         table["pct_change"] = np.where(first != 0, table["change"].to_numpy(dtype=float) / np.abs(first) * 100, np.nan)
     if sort:
-        table = table.sort_values("change", ignore_index=True)
+        table = table.sort_values("change", ignore_index=True, kind="stable")  # ties keep row order
     else:
         table = table.reset_index(drop=True)
 
     fig, ax = get_ax(ax, figsize=(8, max(3, 0.45 * len(table) + 1)))
     pos = np.arange(len(table))
     ax.hlines(pos, table[start], table[end], color="#c7c7c7", lw=3, zorder=1)
-    ax.scatter(table[start], pos, s=80, color=colors[0], label=start_label or start, zorder=2)
-    ax.scatter(table[end], pos, s=80, color=colors[1], label=end_label or end, zorder=3)
+    ax.scatter(table[start], pos, s=80, color=colors[0], label=start_label or legend_label(start), zorder=2)
+    ax.scatter(table[end], pos, s=80, color=colors[1], label=end_label or legend_label(end), zorder=3)
     if show_values:
         for p, a, b in zip(pos, table[start], table[end]):
             left, right = (a, b) if a <= b else (b, a)
@@ -641,7 +649,7 @@ def dumbbell(
             ax.annotate(abbreviate(right), (right, p), xytext=(8, 0), textcoords="offset points", ha="left", va="center", fontsize=8)
         ax.margins(x=0.1)
     ax.set_yticks(pos, [level_label(v) for v in table[label]])
-    ax.set_ylabel(label)
+    ax.set_ylabel(level_label(label))
     ax.set_xlabel("Value")
     ax.xaxis.set_major_formatter(AbbrevFormatter())
     ax.legend(frameon=False, loc="lower left", bbox_to_anchor=(0, 1.0), ncol=2)
@@ -702,17 +710,19 @@ def divergent_bar(
     if missing.any():  # the rows without a category come last, whatever their total
         last = np.argsort(missing, kind="stable")
         table, missing = table.iloc[last].reset_index(drop=True), missing[last]
+    check_labels(category, table[category][~missing].tolist(), missing=missing.any())
     left_colors, right_colors = ([NEUTRAL if m else c for m in missing] if missing.any() else c for c in colors)
     fig, ax = get_ax(ax, figsize=(8, max(3, 0.4 * len(table) + 1)))
     pos = np.arange(len(table))
-    ax.barh(pos, -table[left], color=left_colors, label=str(left_label or left))  # a tuple label is one name
-    ax.barh(pos, table[right], color=right_colors, label=str(right_label or right))
+    # as text, so a tuple label is one name; a label given by the caller is kept as written
+    ax.barh(pos, -table[left], color=left_colors, label=str(left_label) if left_label else legend_label(left))
+    ax.barh(pos, table[right], color=right_colors, label=str(right_label) if right_label else legend_label(right))
     ax.axvline(0, color=foreground(ax), lw=0.8)
     ax.set_yticks(pos, ["(missing)" if m else level_label(v) for v, m in zip(table[category], missing)])
     ax.xaxis.set_major_formatter(AbbrevFormatter(absolute=True))
     lim = max(table[left].max(), table[right].max()) * 1.1
     ax.set_xlim(-lim, lim)
-    ax.set_ylabel(category)
+    ax.set_ylabel(level_label(category))
     ax.legend(frameon=False, loc="upper center", bbox_to_anchor=(0.5, -0.08), ncol=2)
     ax.spines[["top", "right"]].set_visible(False)
     return VizResult(fig, ax, table)
@@ -820,9 +830,9 @@ def centered_bar(
     ax.set_ylim(-1.05, 1.05)
     ax.yaxis.set_major_formatter(FuncFormatter(_abs_share))
     ax.set_xticks(pos, [level_label(g) for g in table[x]])
-    ax.set_xlabel(x)
-    ax.set_ylabel(f"Share of {y}")
-    ax.set_title(f"Share of {y} above/below {shown} (error bars: {level_percent(level)} Wilson CI)", loc="left")
+    ax.set_xlabel(level_label(x))
+    ax.set_ylabel(f"Share of {level_label(y)}")
+    ax.set_title(f"Share of {level_label(y)} above/below {shown} (error bars: {level_percent(level)} Wilson CI)", loc="left")
     ax.legend(frameon=False, loc="upper left", bbox_to_anchor=(1, 1))
     ax.spines[["top", "right"]].set_visible(False)
     return VizResult(fig, ax, table, {"threshold": thr, "level": level,
@@ -872,12 +882,12 @@ def likert(
     check_has_values(data, *items)
     if isinstance(levels, str):
         raise TypeError("levels must be a list of response options, not a str")
-    levels = list(levels)
+    levels = [_level_key(lv) for lv in levels]  # a numpy.datetime64 misses the equal Timestamp on NumPy 1.x
     if len(levels) < 2:
         raise ValueError("levels needs at least two response options")
     repeated = [lv for i, lv in enumerate(levels) if lv in levels[:i]]
     if repeated:
-        raise ValueError(f"levels repeats response option(s): {list(dict.fromkeys(repeated))}")
+        raise ValueError(f"levels repeats response option(s): {_plain(list(dict.fromkeys(repeated)))}")
     reserved = [lv for lv in levels if isinstance(lv, str) and lv in ("item", "n", "net")]
     if reserved:
         raise ValueError(f"rename level(s) {reserved}: 'item', 'n' and 'net' are the names of the table's own columns")
@@ -902,7 +912,7 @@ def likert(
                      "net": shares.iloc[k - half:].sum() - shares.iloc[:half].sum()})
     table = pd.DataFrame(rows)
     if sort:
-        table = table.sort_values("net", ignore_index=True)
+        table = table.sort_values("net", ignore_index=True, kind="stable")  # ties keep the order of items
 
     cols = palette(k, colors)
     fig, ax = get_ax(ax, figsize=(9, max(3, 0.5 * len(table) + 1.5)))
@@ -911,7 +921,7 @@ def likert(
     left = start.to_numpy(dtype=float).copy()
     for lvl, col in zip(levels, cols):
         width = table[lvl].to_numpy(float)
-        bars = ax.barh(ypos, width, left=left, color=col, label=level_label(lvl), edgecolor="white", lw=0.5)
+        bars = ax.barh(ypos, width, left=left, color=col, label=legend_label(lvl), edgecolor="white", lw=0.5)
         if labels:
             center_labels(ax, bars, [f"{w:.0f}" if w >= 6 else "" for w in width], fontsize=8, color=text_color(col))
         left += width

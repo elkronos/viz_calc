@@ -18,6 +18,8 @@ from matplotlib.patches import Patch
 from ._core import (
     NEUTRAL,
     VizResult,
+    _sorted,
+    abbreviate,
     check_cartesian,
     check_choice,
     check_dataframe,
@@ -27,6 +29,7 @@ from ._core import (
     check_seed,
     cleanup_on_error,
     foreground,
+    level_label,
     palette,
     require,
     text_color,
@@ -36,13 +39,13 @@ __all__ = ["network_map", "sankey"]
 
 
 def _plotly_text(value: object) -> str:
-    """*value* as text that Plotly shows as written.
+    """*value* (a node) as text that Plotly shows as written, worded as :func:`level_label` words it.
 
     Plotly reads labels and hover text as a subset of HTML, so a node named
     ``<a href=...>`` would become a link; ``&``, ``<`` and ``>`` are escaped
     and Plotly turns them back into the characters.
     """
-    return html.escape(str(value), quote=False)
+    return html.escape(level_label(value), quote=False)
 
 
 _PRIME = 2**127 - 1  # a Mersenne prime: path lengths are compared exactly through their residues modulo it
@@ -332,7 +335,11 @@ def network_map(
     ``info["betweenness_arithmetic"]`` says which was used and
     ``info["betweenness_tolerance"]`` gives the tolerance. For directed
     graphs, communities are found on the undirected graph with reciprocal
-    weights summed.
+    weights summed. Communities are numbered from 0, largest first, and
+    communities of the same size in the sorted order of their nodes. Louvain
+    and the layout visit the nodes in the order they first appear in the
+    rows, so with the same seed a different row order can give a different
+    partition or layout.
 
     Node labels are black or white, whichever reads better on the node's
     colour; a label wider than its node is drawn in the axes foreground.
@@ -465,7 +472,10 @@ def network_map(
                 U.add_edge(u, v, w=w)
         if U.size(weight="w") > 0:
             comms = nx.community.louvain_communities(U, weight="w", seed=None if seed is None else int(seed))
-            cmap = {n: i for i, c in enumerate(sorted(comms, key=len, reverse=True)) for n in c}
+            # Numbered by size, largest first; communities of the same size in the sorted order of their nodes.
+            rank = {n: i for i, n in enumerate(_sorted(nodes))}
+            comms = sorted(comms, key=lambda c: (-len(c), min(rank[n] for n in c)))
+            cmap = {n: i for i, c in enumerate(comms) for n in c}
             table["community"] = [cmap[n] for n in nodes]
         else:  # no positive weights: modularity is undefined
             table["community"] = 0
@@ -510,7 +520,7 @@ def network_map(
                 fig.add_trace(go.Scatter(x=[pos[u][0], pos[v][0]], y=[pos[u][1], pos[v][1]], mode="lines",
                                          line={"width": float(wdt), "color": "#aaaaaa"}, hoverinfo="skip",
                                          showlegend=False))
-        hover = [f"<b>{_plotly_text(r.node)}</b><br>degree {r.degree}<br>strength {r.strength:.3g}<br>"
+        hover = [f"<b>{_plotly_text(r.node)}</b><br>degree {r.degree}<br>strength {abbreviate(r.strength)}<br>"
                  f"betweenness {r.betweenness:.3f}<br>community {r.community}" for r in table.itertuples()]
         fig.add_trace(go.Scatter(x=[pos[n][0] for n in nodes], y=[pos[n][1] for n in nodes],
                                  mode="markers+text" if labels else "markers",
@@ -540,7 +550,7 @@ def network_map(
         nx.draw_networkx_edges(G, pos, ax=ax, width=widths, edge_color="#aaaaaa", arrows=False)
     nx.draw_networkx_nodes(G, pos, ax=ax, node_size=sizes, node_color=node_colors, edgecolors="white")
     if labels:
-        texts = nx.draw_networkx_labels(G, pos, ax=ax, font_size=8)
+        texts = nx.draw_networkx_labels(G, pos, labels={n: level_label(n) for n in nodes}, ax=ax, font_size=8)
         # A label that fits inside its node is read against the node's colour; a wider one mostly against the face.
         diameter = dict(zip(nodes, np.sqrt(sizes) * fig.dpi / 72))  # node_size is an area in points²
         fill = dict(zip(nodes, node_colors))

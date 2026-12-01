@@ -17,6 +17,8 @@ from . import stats as st
 from ._core import (
     NEUTRAL,
     VizResult,
+    _plain,
+    abbreviate_axes,
     category_order,
     check_choice,
     check_count,
@@ -24,12 +26,14 @@ from ._core import (
     check_distinct,
     check_finite,
     check_has_values,
+    check_labels,
     check_not_reserved,
     check_numeric,
     cleanup_on_error,
     column_list,
     foreground,
     get_ax,
+    legend_label,
     level_label,
     level_percent,
     palette,
@@ -151,6 +155,8 @@ def pca_plot(
     whose *group* is missing are still scored and drawn, in grey as
     ``(missing)`` and without an ellipse. *group* cannot be one of the
     *features*; to colour by a feature, pass a copy of it under another name.
+    *order* sets the order of the groups in the legend and must list every
+    group that occurs, since every row is scored and drawn.
 
     The table has one row per scored row: ``row`` (its index label in
     *data*, a tuple for a ``MultiIndex``; named ``index`` when *group* is
@@ -193,13 +199,13 @@ def pca_plot(
     try:
         ci, cj = components
     except (TypeError, ValueError):
-        raise ValueError(f"components must be a pair of component numbers such as (1, 2), got {components!r}") from None
+        raise ValueError(f"components must be a pair of component numbers such as (1, 2), got {_plain(components)!r}") from None
     for c in (ci, cj):
         check_count("each of components", c)
     res = pca(data, features, scale)
     k = len(res["explained_variance_ratio"])
     if not (ci <= k and cj <= k) or ci == cj:
-        raise ValueError(f"components must be two different numbers between 1 and {k}, got {components!r}")
+        raise ValueError(f"components must be two different numbers between 1 and {k}, got {_plain(components)!r}")
     pc_x, pc_y = f"PC{ci}", f"PC{cj}"
     check_not_reserved([pc_x, pc_y], group=group)
     scores = res["scores"][[pc_x, pc_y]].copy()
@@ -207,14 +213,15 @@ def pca_plot(
     if group is not None:
         complete = select_columns(data, features).notna().all(axis=1)  # the rows pca() kept, matched by position
         scores[group] = data[group][complete].array  # positional, and keeps a Categorical's order
-        groups = category_order(scores[group], order)
+        groups = category_order(scores[group], order, complete=True)  # every row is drawn, so every group is listed
+        check_labels(group, groups, missing=scores[group].isna().any())
     cols = palette(len(groups), colors)
 
     fig, ax = get_ax(ax, figsize=(8, 7))
     ellipses = {}
     for g, c in zip(groups, cols):
         sub = scores if g is None else scores[scores[group] == g]
-        ax.scatter(sub[pc_x], sub[pc_y], s=22, color=c, alpha=0.75, lw=0, label=None if g is None else level_label(g))
+        ax.scatter(sub[pc_x], sub[pc_y], s=22, color=c, alpha=0.75, lw=0, label=None if g is None else legend_label(g))
         if ellipse:
             ellipses[g] = _ellipse(ax, sub[[pc_x, pc_y]].to_numpy(float), coverage, ellipse, c)
     if group is not None and scores[group].isna().any():
@@ -229,15 +236,16 @@ def pca_plot(
         mult = 0.8 * span / np.abs(top.to_numpy()).max()
         for f, (lx, ly) in zip(top.index, top.to_numpy() * mult):
             ax.annotate("", (lx, ly), (0, 0), arrowprops={"arrowstyle": "->", "color": NEUTRAL, "lw": 1.2})
-            ax.text(lx * 1.08, ly * 1.08, f, color=foreground(ax), fontsize=8, ha="center", va="center")
+            ax.text(lx * 1.08, ly * 1.08, level_label(f), color=foreground(ax), fontsize=8, ha="center", va="center")
     evr = res["explained_variance_ratio"]
     ax.set_xlabel(f"{pc_x} ({evr[pc_x]:.1%} of variance)")
     ax.set_ylabel(f"{pc_y} ({evr[pc_y]:.1%} of variance)")
     ax.axhline(0, color=foreground(ax, "#dddddd"), lw=0.8, zorder=0)
     ax.axvline(0, color=foreground(ax, "#dddddd"), lw=0.8, zorder=0)
     ax.set_aspect("equal", adjustable="datalim")
+    abbreviate_axes(ax.xaxis, ax.yaxis)
     if group is not None:
-        ax.legend(title=str(group), frameon=False, loc="upper left", bbox_to_anchor=(1.01, 1))
+        ax.legend(title=level_label(group), frameon=False, loc="upper left", bbox_to_anchor=(1.01, 1))
     title = "standardized features" if scale else "unscaled features"
     if ellipse:
         title += f"; ellipses: {level_percent(level)} {'of data' if ellipse == 'data' else 'CI of mean'}"
@@ -345,7 +353,8 @@ def radar(
             scaled[m] = raw[m].where(raw[m].isna(), 0.5)  # a group with no data stays missing (a gap)
     angles = np.linspace(0, 2 * np.pi, len(metrics), endpoint=False)
     closed = np.r_[angles, angles[0]]
-    names, cols = [level_label(g) for g in groups], palette(len(groups), colors)
+    check_labels(group, groups, missing=missing.any())
+    names, cols = [legend_label(g) for g in groups], palette(len(groups), colors)
     if missing.any():
         names, cols = names + ["(missing)"], cols + [NEUTRAL]
     if ax is None:
@@ -358,7 +367,7 @@ def radar(
         ax.plot(closed, np.r_[vals, vals[0]], color=c, lw=2, marker="o", ms=4, label=name)
         if not np.isnan(vals).any():  # a polygon with a missing vertex would be misleading
             ax.fill(closed, np.r_[vals, vals[0]], color=c, alpha=0.12)
-    ax.set_xticks(angles, metrics)
+    ax.set_xticks(angles, [level_label(m) for m in metrics])
     ax.set_theta_offset(np.pi / 2)
     ax.set_theta_direction(-1)
     if normalize != "none":
@@ -366,6 +375,8 @@ def radar(
         ax.set_yticks([0, 0.5, 1], ["min", "", "max"], color=NEUTRAL, fontsize=8)
         ax.set_title(f"{stat} per group; axes scaled to the {'observed' if normalize == 'data' else 'group'} range",
                      fontsize="medium", color=NEUTRAL, pad=20)
-    ax.legend(title=str(group), frameon=False, loc="upper left", bbox_to_anchor=(1.05, 1.05))
+    else:
+        abbreviate_axes(ax.yaxis)
+    ax.legend(title=level_label(group), frameon=False, loc="upper left", bbox_to_anchor=(1.05, 1.05))
     table = raw.add_suffix(f"_{stat}").join(scaled.add_suffix("_scaled")).rename_axis([group]).reset_index()
     return VizResult(fig, ax, table, {"normalize": normalize})

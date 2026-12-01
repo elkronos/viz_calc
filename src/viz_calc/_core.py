@@ -7,6 +7,7 @@ import contextvars
 import functools
 import inspect
 import math
+import numbers
 import warnings
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
@@ -22,7 +23,7 @@ import pandas as pd
 from matplotlib.axes import Axes
 from matplotlib.axis import Axis
 from matplotlib.category import StrCategoryFormatter
-from matplotlib.colors import Colormap, is_color_like, to_hex, to_rgb, to_rgba
+from matplotlib.colors import Colormap, ListedColormap, is_color_like, to_hex, to_rgb, to_rgba
 from matplotlib.figure import FigureBase
 from matplotlib.projections.polar import PolarAxes
 from matplotlib.text import Text
@@ -271,7 +272,7 @@ def check_finite(data: pd.DataFrame, *columns: str) -> None:
 def check_choice(name: str, value: Any, choices: Sequence[Any]) -> None:
     """Raise unless *value* is one of *choices*."""
     if value not in choices:
-        raise ValueError(f"{name} must be one of {list(choices)}, got {value!r}")
+        raise ValueError(f"{name} must be one of {_plain(list(choices))}, got {_plain(value)!r}")
 
 
 def check_count(name: str, value: Any, minimum: int = 1) -> None:
@@ -283,8 +284,8 @@ def check_count(name: str, value: Any, minimum: int = 1) -> None:
     if isinstance(value, bool) or not isinstance(value, (int, np.integer)) or value < minimum:
         if isinstance(value, (float, np.floating)) and float(value).is_integer() and value >= minimum:
             raise ValueError(f"{name} must be a whole number of at least {minimum} given as an int, "
-                             f"got the float {value!r}; use {int(value)}")
-        raise ValueError(f"{name} must be a whole number of at least {minimum}, got {value!r}")
+                             f"got the float {_plain(value)!r}; use {int(value)}")
+        raise ValueError(f"{name} must be a whole number of at least {minimum}, got {_plain(value)!r}")
 
 
 def check_seed(seed: Any, generators: bool = True) -> None:
@@ -301,7 +302,7 @@ def check_seed(seed: Any, generators: bool = True) -> None:
         return
     check_count("seed", seed, minimum=0)
     if not generators and seed >= 2**32:
-        raise ValueError(f"seed must be below 2**32, got {seed!r}")
+        raise ValueError(f"seed must be below 2**32, got {_plain(seed)!r}")
 
 
 def check_range(name: str, value: Any, low: float, high: float, include_high: bool = True) -> float:
@@ -317,7 +318,7 @@ def check_range(name: str, value: Any, low: float, high: float, include_high: bo
             pass
     if not (low <= number <= high) or (number == high and not include_high):
         interval = f"[{low:g}, {high:g}{']' if include_high else ')'}"
-        raise ValueError(f"{name} must be a number in {interval}, got {value!r}")
+        raise ValueError(f"{name} must be a number in {interval}, got {_plain(value)!r}")
     return number
 
 
@@ -776,7 +777,10 @@ def palette(n: int, colors: Sequence[str] | str | None = None) -> list[str]:
     uniform ``viridis`` colormap beyond that. The eighth Okabe–Ito colour is
     black, so under a style with a dark ``rcParams["axes.facecolor"]`` (such
     as ``dark_background``) it is white instead. A string names any
-    Matplotlib colormap; a sequence of colours is cycled.
+    Matplotlib colormap; a sequence of colours is cycled. A qualitative
+    colormap (a list of fewer than 256 colours, such as ``"tab10"``) gives
+    its first *n* colours in order, and raises an error if it has fewer than
+    *n*; any other colormap is sampled evenly from end to end.
     """
     check_count("n", n, minimum=0)
     if n <= 0:
@@ -787,16 +791,21 @@ def palette(n: int, colors: Sequence[str] | str | None = None) -> list[str]:
         colors = "viridis"
     if isinstance(colors, str):
         if colors not in matplotlib.colormaps:
-            hint = f"; for one colour use [{colors!r}]" if is_color_like(colors) else ""
-            raise ValueError(f"colors must be a Matplotlib colormap name or a list of colours, got {colors!r}{hint}")
+            hint = f"; for one colour use [{_plain(colors)!r}]" if is_color_like(colors) else ""
+            raise ValueError(f"colors must be a Matplotlib colormap name or a list of colours, got {_plain(colors)!r}{hint}")
         cmap = plt.get_cmap(colors)
+        if isinstance(cmap, ListedColormap) and cmap.N < 256:  # sampling evenly would skip and repeat its colours
+            if n > cmap.N:
+                raise ValueError(f"colormap {_plain(colors)!r} has {cmap.N} colours, too few for {n} categories; "
+                                 "use a larger one or a list of colours")
+            return [to_hex(c) for c in cmap(np.arange(n))]
         return [to_hex(c) for c in cmap(np.linspace(0, 1, n) if n > 1 else [0.5])]
     colors = list(colors)
     if not colors:
         raise ValueError("colors must not be empty")
     bad = [c for c in colors if not is_color_like(c)]
     if bad:
-        raise ValueError(f"colors contains invalid colour(s): {bad}")
+        raise ValueError(f"colors contains invalid colour(s): {_plain(bad)}")
     return [colors[i % len(colors)] for i in range(n)]
 
 
@@ -808,20 +817,20 @@ def slot_colors(colors: Any, slots: Sequence[str], name: str = "colors") -> list
     """
     layout = f"{len(slots)} colours ({', '.join(slots)})"
     if isinstance(colors, str) or not isinstance(colors, Iterable):
-        raise ValueError(f"{name} must be a tuple of {layout}, got {colors!r}")
+        raise ValueError(f"{name} must be a tuple of {layout}, got {_plain(colors)!r}")
     colors = list(colors)
     if len(colors) != len(slots):
-        raise ValueError(f"{name} must be a tuple of {layout}, got {len(colors)}: {colors!r}")
+        raise ValueError(f"{name} must be a tuple of {layout}, got {len(colors)}: {_plain(colors)!r}")
     bad = [c for c in colors if not is_color_like(c)]
     if bad:
-        raise ValueError(f"{name} contains invalid colour(s): {bad}")
+        raise ValueError(f"{name} contains invalid colour(s): {_plain(bad)}")
     return colors
 
 
 def check_color(name: str, value: Any) -> None:
     """Raise unless *value* is one Matplotlib colour; a list of colours is rejected rather than cycled over the marks."""
     if not is_color_like(value):
-        raise ValueError(f"{name} must be one colour, such as 'red', '#0072B2' or an RGB tuple, got {value!r}")
+        raise ValueError(f"{name} must be one colour, such as 'red', '#0072B2' or an RGB tuple, got {_plain(value)!r}")
 
 
 def check_cmap(name: str, value: Any) -> None:
@@ -829,7 +838,7 @@ def check_cmap(name: str, value: Any) -> None:
     if value is None or isinstance(value, Colormap) or isinstance(value, str) and value in matplotlib.colormaps:
         return
     hint = ", which is a colour, not a colormap" if is_color_like(value) else ""
-    raise ValueError(f"{name} must be a Matplotlib colormap name such as 'viridis', got {value!r}{hint}")
+    raise ValueError(f"{name} must be a Matplotlib colormap name such as 'viridis', got {_plain(value)!r}{hint}")
 
 
 class _VisibleBar:
@@ -895,43 +904,107 @@ def category_order(values: pd.Series, order: Sequence[Any] | None = None, comple
     """Levels of a categorical series in a stable order.
 
     Uses *order* if given (every entry must exist), the categorical order for
-    ``Categorical`` data, and sorted order otherwise. With ``complete=True``
+    ``Categorical`` data, and sorted order otherwise. Levels that cannot be
+    compared with each other, such as numbers next to text, are sorted one
+    type at a time: numbers first, then the other types in alphabetical
+    order of their names. With ``complete=True``
     the *order* must also list every level present, for charts whose shares
     would otherwise be silently renormalized over a subset. With
     ``allow_absent=True`` the *order* may name levels that do not occur (for
     example the unused points of a response scale); they are drawn as zero.
 
-    Levels taken from the data come back as pandas or Python scalars (a
-    ``Timestamp``, not a ``numpy.datetime64``). An *order* is returned as
-    given and matched to the data by value, so it may hold either kind.
+    Levels come back as the data holds them, as pandas or Python scalars (a
+    ``Timestamp``, not a ``numpy.datetime64``); a float32 or float16 level
+    stays a NumPy scalar, so it is labelled with the digits of its own
+    precision. An *order* is matched to the data by value, so it may hold
+    either kind, and an entry that matches a level is returned as that level
+    (``1.0`` or ``True`` for the level ``1``). Two levels that would be
+    labelled alike, such as ``1`` and ``"1"``, raise an error.
     """
     if isinstance(order, str):
         raise TypeError(f"order for {values.name!r} must be a list of levels, not a str")
-    present = values.dropna().drop_duplicates().tolist()
+    present = _scalars(values.dropna().drop_duplicates())
     if not present:
         raise ValueError(f"column {values.name!r} has no non-missing values")
-    known = {_level_key(p) for p in present}
+    own = {_level_key(p): p for p in present}
     if order is not None:
         order = list(order)
         duplicated = sorted({str(o) for o in order if order.count(o) > 1})
         if duplicated:
             raise ValueError(f"order for {values.name!r} repeats level(s): {duplicated}")
-        unknown = [o for o in order if _level_key(o) not in known]
+        unknown = [o for o in order if _level_key(o) not in own]
         if unknown and not allow_absent:
-            raise ValueError(f"order for {values.name!r} contains levels not in the data: {unknown}")
+            raise ValueError(f"order for {values.name!r} contains levels not in the data: {_plain(unknown)}")
         if complete:
             listed = {_level_key(o) for o in order}
             left_out = [p for p in present if _level_key(p) not in listed]
             if left_out:
-                hint = f"; listed but not in the data (a typo?): {unknown}" if unknown else ""
-                raise ValueError(f"order for {values.name!r} must list every level; missing: {left_out}{hint}")
-        return order
-    if isinstance(values.dtype, pd.CategoricalDtype):
-        return [c for c in values.cat.categories if _level_key(c) in known]
+                hint = f"; listed but not in the data (a typo?): {_plain(unknown)}" if unknown else ""
+                raise ValueError(f"order for {values.name!r} must list every level; missing: {_plain(left_out)}{hint}")
+        levels = [own.get(_level_key(o), o) for o in order]
+    elif isinstance(values.dtype, pd.CategoricalDtype):
+        levels = [c for c in _scalars(values.cat.categories) if _level_key(c) in own]
+    else:
+        levels = _sorted(present)
+    check_labels(values.name, levels)
+    return levels
+
+
+def _scalars(values: pd.Series | pd.Index) -> list[Any]:
+    """*values* as pandas or Python scalars; float32 and float16 values stay NumPy scalars (a missing one is NaN).
+
+    ``tolist`` would turn a float32 0.1 into the Python float
+    0.10000000149011612, which prints every digit of the widened value.
+    Nullable and Arrow-backed float32 columns are read the same way.
+    """
+    dtype = getattr(values.dtype, "numpy_dtype", values.dtype)
+    if isinstance(dtype, np.dtype) and dtype.kind == "f" and dtype.itemsize < 8:
+        return list(values.to_numpy(dtype=dtype, na_value=np.nan))
+    return values.tolist()
+
+
+def _sorted(levels: Sequence[Any]) -> list[Any]:
+    """*levels* sorted; levels that cannot be compared are sorted one type at a time (numbers first).
+
+    The order does not depend on the order in which the levels occur.
+    """
     try:
-        return sorted(present)
+        return sorted(levels)
     except TypeError:
-        return present
+        pass
+    kinds: dict[tuple[bool, str], list[Any]] = {}
+    for v in levels:
+        number = isinstance(v, (numbers.Real, np.number)) and not isinstance(v, np.timedelta64)
+        kinds.setdefault((not number, "" if number else type(v).__name__.lower()), []).append(v)
+    result = []
+    for kind in sorted(kinds):
+        try:
+            result += sorted(kinds[kind])
+        except TypeError:  # one type whose values cannot be compared, such as tuples of mixed types
+            result += sorted(kinds[kind], key=str)
+    return result
+
+
+def check_labels(name: Any, levels: Sequence[Any], missing: bool = False) -> None:
+    """Raise if two of *levels* of the column *name* would be labelled alike.
+
+    Such levels, for example ``1`` and ``"1"``, could not be told apart on
+    the chart. With ``missing=True`` the column's missing values are drawn as
+    a group named "(missing)", so a level labelled "(missing)" is rejected
+    too.
+    """
+    seen: dict[str, Any] = {}
+    for level in levels:
+        text = group_label(level)
+        if text in seen:
+            hint = (f"convert the column to one type first, e.g. data[{_plain(name)!r}].astype(str)"
+                    if type(seen[text]) is not type(level) else "rename one of them")
+            raise ValueError(f"levels {_plain(seen[text])!r} and {_plain(level)!r} of column {_plain(name)!r} would "
+                             f"both be labelled {text!r}; {hint}")
+        seen[text] = level
+    if missing and "(missing)" in seen:
+        raise ValueError(f"column {_plain(name)!r} has a level {_plain(seen['(missing)'])!r} and missing values, "
+                         "which are drawn as \"(missing)\"; rename that level or fill the missing values")
 
 
 def level_mask(values: pd.Series, level: Any) -> pd.Series:
@@ -955,9 +1028,13 @@ def with_missing(levels: Sequence[Any], values: pd.Series) -> list[Any]:
     """*levels*, then ``None`` if *values* has missing values: the level of the rows whose group is missing.
 
     :func:`group_mask` selects those rows and :func:`group_label` names the
-    level "(missing)".
+    level "(missing)"; a level of *levels* labelled "(missing)" too raises
+    an error.
     """
-    return [*levels, None] if values.isna().any() else list(levels)
+    if not values.isna().any():
+        return list(levels)
+    check_labels(values.name, levels, missing=True)
+    return [*levels, None]
 
 
 def group_mask(values: pd.Series, level: Any) -> pd.Series:
@@ -966,8 +1043,8 @@ def group_mask(values: pd.Series, level: Any) -> pd.Series:
 
 
 def group_label(level: Any) -> str:
-    """:func:`level_label`, except that the level ``None`` reads "(missing)"."""
-    return "(missing)" if level is None else level_label(level)
+    """:func:`level_label`: the level ``None`` (or any other missing value) reads "(missing)"."""
+    return level_label(level)
 
 
 def group_key(values: pd.Series) -> pd.Series:
@@ -1006,8 +1083,39 @@ def _level_key(value: Any) -> Any:
     return value
 
 
+def _plain(value: Any) -> Any:
+    """*value* with NumPy scalars turned into Python ones, also inside a list or tuple, for an error message.
+
+    NumPy 2 writes ``np.float64(1.5)`` and ``np.str_('a')`` where NumPy 1
+    wrote ``1.5`` and ``'a'``. A float32 or float16 value keeps the digits of
+    its own precision, and a ``numpy.datetime64`` becomes a ``Timestamp``.
+    """
+    if isinstance(value, (list, tuple)):
+        return type(value)(map(_plain, value)) if type(value) in (list, tuple) else value
+    if isinstance(value, (np.datetime64, np.timedelta64)):
+        return _level_key(value)
+    if isinstance(value, np.floating) and value.dtype.itemsize < 8:
+        return float(str(value))
+    if isinstance(value, np.generic) and not isinstance(value, np.longdouble):
+        return value.item()
+    return value
+
+
+#: C0 control characters other than tab and newline, and DEL. They cannot be drawn, and Matplotlib writes them
+#: into SVG files as they are, which XML does not allow.
+_CONTROL = {c: "\ufffd" for c in (*range(0x20), 0x7F) if c not in (0x09, 0x0A)}
+
+
 def level_label(value: Any) -> str:
-    """Text for a category level. A date with no time of day reads ``2024-01-01``, with or without a time zone."""
+    """Text for a category level or a column label.
+
+    A date with no time of day reads ``2024-01-01``, with or without a time
+    zone, and a missing value reads "(missing)". A control character
+    (U+0000 to U+001F other than a tab or a newline, and U+007F) is replaced
+    with U+FFFD.
+    """
+    if pd.api.types.is_scalar(value) and pd.isna(value):
+        return "(missing)"
     value = _level_key(value)
     if isinstance(value, datetime) and not isinstance(value, pd.Timestamp):
         value = pd.Timestamp(value)
@@ -1015,7 +1123,42 @@ def level_label(value: Any) -> str:
         wall = value.tz_localize(None)  # local clock time; normalizing in the zone could land on a skipped midnight
         if wall == wall.normalize():
             return value.strftime("%Y-%m-%d")
-    return str(value)
+    return str(value).translate(_CONTROL)
+
+
+def abbreviate_axes(*axes: Axis) -> None:
+    """Number the ticks of each of *axes* with :class:`AbbrevFormatter`; an axis on a log or other scale is left alone.
+
+    A caller's *ax* set to a log scale keeps Matplotlib's ``10^n`` labels.
+    """
+    for axis in axes:
+        if axis.get_scale() == "linear":
+            axis.set_major_formatter(AbbrevFormatter())
+
+
+def short_label(text: str, limit: int = 30) -> str:
+    """*text* cut to *limit* characters, an ellipsis in place of its middle, for a tick label or title in a small panel.
+
+    Longer text would not fit beside the other panels of a page, and
+    ``tight_layout`` would leave the page unarranged, with labels overlapping
+    the panels around them. The start and the end are kept, so texts that
+    share a long opening or a long ending still read apart (``"I strongly
+    agree that the price is fair"`` and ``"... is unfair"``).
+    """
+    if len(text) <= limit:
+        return text
+    tail = (limit - 1) // 2
+    return f"{text[:limit - 1 - tail]}\u2026{text[len(text) - tail:]}"
+
+
+def legend_label(value: Any) -> str:
+    """:func:`group_label`, kept in a legend: Matplotlib leaves out an empty label and one that starts with ``_``.
+
+    Such a label gets a zero-width space in front, which Matplotlib 3.7 and
+    later keep even when the legend's handles are given.
+    """
+    text = group_label(value)
+    return f"\u200b{text}" if not text or text.startswith("_") else text
 
 
 def level_percent(level: Any) -> str:
