@@ -181,7 +181,7 @@ def pca_plot(
         covariance, radius ``sqrt(chi2_2(level))`` in the eigenbasis of the
         group covariance. For a large group it holds about *level* of the
         population; a small group's own points nearly all fall inside it.
-        ``"confidence"``: a *level* confidence region for the group **mean**
+        ``"confidence"``: a *level* confidence region for the group mean
         from Hotelling's T², radius ``sqrt(2(n - 1)/(n - 2) F_2,n-2(level))``
         on the covariance of the mean, exact for normal data in groups of 3
         or more. It does not set the axis limits, so a small group's ellipse
@@ -299,7 +299,7 @@ def radar(
     Rows are first aggregated to one value per group and metric (*stat*).
     Because metrics usually have different units, each axis is rescaled:
 
-    * ``"data"`` (default): 0 = smallest and 1 = largest **observed value**
+    * ``"data"`` (default): 0 = smallest and 1 = largest observed value
       of the metric in the rows drawn (a group left out of *order* does not
       count), so group summaries sit inside the range of the data.
     * ``"groups"``: 0 = lowest group, 1 = highest group. Exaggerates small

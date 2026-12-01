@@ -951,7 +951,7 @@ def animated_bubble(
 ) -> VizResult:
     """Animated bubble chart ("Gapminder" style) over the distinct values of *time*.
 
-    Two choices keep frames comparable: bubble **area** is proportional to
+    Two choices keep frames comparable: bubble area is proportional to
     *size* using one scale for the whole animation (not rescaled per frame),
     and the axes limits are fixed across frames. Colours map to *color*
     categories consistently, and every category keeps its legend entry in

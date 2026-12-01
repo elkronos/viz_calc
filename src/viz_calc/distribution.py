@@ -108,7 +108,7 @@ def histogram(
     every group and facet uses the same bins and can be compared directly.
     Use ``stat="density"`` or ``"percent"`` when groups differ in size.
 
-    ``ref_line`` draws the mean or median **of each facet** (and of each hue
+    ``ref_line`` draws the mean or median of each facet (and of each hue
     group within it), not a single global value; a finite number draws a
     fixed line at that value.
 

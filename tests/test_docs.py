@@ -642,16 +642,15 @@ def test_docs_and_docstrings_avoid_banned_words_and_emphasis():
             assert not re.search(rf"\b{word}\b", text, re.I), f"{where}: {word!r}"
         assert not re.search(r"\bhonest(ly)?\b|\bNote:", text), f"{where}: 'honest' or 'Note:'"
         assert not [c for c in text if ord(c) >= 0x1F000], f"{where}: emoji"
-        if where in VOICE_PAGES:
-            prose = re.sub(r"^```.*?^```", "", text, flags=re.S | re.M)
-            for line in prose.splitlines():
-                for m in re.finditer(r"\*\*([^*]+)\*\*", line):
-                    lead = line[:m.start()]
-                    if line.lstrip().startswith("|"):
-                        lead = lead.rsplit("|", 1)[1]  # the text before the bold in its table cell
-                    if re.fullmatch(r"[*\-]?|\d+\.", lead.strip()):
-                        continue  # a label at the start of a line, list item or table cell
-                    assert m[1] in DEFINED_TERMS, f"{where}: bold inside a sentence: {m[0]}"
+        prose = re.sub(r"^```.*?^```", "", text, flags=re.S | re.M) if where in VOICE_PAGES else text
+        for line in prose.splitlines():
+            for m in re.finditer(r"(?<!\w)\*\*([^*]+)\*\*", line):  # a power such as 2**53 is not bold
+                lead = line[:m.start()]
+                if line.lstrip().startswith("|"):
+                    lead = lead.rsplit("|", 1)[1]  # the text before the bold in its table cell
+                if re.fullmatch(r"[*\-]?|\d+\.", lead.strip()):
+                    continue  # a label at the start of a line, list item or table cell
+                assert m[1] in DEFINED_TERMS, f"{where}: bold inside a sentence: {m[0]}"
     for page in ("README.md", "docs/index.md"):  # a bold run across two lines
         assert "**getting the statistics" not in _read(page), page
 

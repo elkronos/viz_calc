@@ -251,7 +251,7 @@ def percent_grid(
         ``table`` has one row per panel: ``facet`` (the *facet* level; the
         column is left out without *facet*), ``n``, ``successes``,
         ``percent`` and the Wilson interval ``ci_low``/``ci_high``.
-        ``percent``, ``ci_low`` and ``ci_high`` are **percentages** (0–100),
+        ``percent``, ``ci_low`` and ``ci_high`` are percentages (0–100),
         unlike ``stats.wilson_ci`` and ``centered_bar``, whose intervals are
         proportions (0–1). A group with ``n = 0`` has ``nan`` for all three.
     """
@@ -593,7 +593,7 @@ def circular_bar(
         Radius of the empty centre, where bars start, relative to the
         longest bar's length of 1 (a finite number >= 0).
     ax
-        A **polar** Axes to draw into, e.g. ``plt.subplot(projection='polar')``
+        A polar Axes to draw into, e.g. ``plt.subplot(projection='polar')``
         or ``plt.subplots(subplot_kw={'projection': 'polar'})``; any other
         Axes raises ``ValueError`` before anything is drawn. By default a new
         figure is created.
