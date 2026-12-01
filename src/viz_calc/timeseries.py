@@ -751,7 +751,8 @@ def duration_plot(
     [`gantt`][viz_calc.gantt], it raises if a window ends before it starts;
     it also raises if an inner window starts before its row's window or ends
     after it. Rows whose inner window is missing get no inner bar. Rows with
-    a missing *start* or *end* keep their row, with no overall bar and a
+    a missing *start* or *end* keep their row and their ``inner_days`` but
+    get no bars, since an inner bar needs the window around it, and a
     missing ``outer_days``; ``info["missing_start_or_end"]`` counts them.
     The date columns must differ from *label*, and each window needs two
     different columns; an inner window may reuse *start* and *end* (active
@@ -792,7 +793,9 @@ def duration_plot(
     names = [level_label(v) for v in d[label]]
     fig, ax = get_ax(ax, figsize=(10, 0.5 * len(d) + 1.5))
     _timeline(ax, names, d[start], d[end], [colors[0]] * len(d), 0.7, zorder=2)
-    _timeline(ax, names, d[inner_start], d[inner_end], [colors[1]] * len(d), 0.35, zorder=3)
+    framed = d[start].notna() & d[end].notna()  # no inner bar without the window around it
+    _timeline(ax, names, d[inner_start].where(framed), d[inner_end].where(framed), [colors[1]] * len(d), 0.35,
+              zorder=3)
     ax.set_yticks(np.arange(len(d))[::-1], names)
     ax.xaxis_date()
     _date_axis(ax, tz=tz)

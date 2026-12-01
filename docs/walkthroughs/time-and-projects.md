@@ -103,8 +103,8 @@ columns is named like a table column they add (`duration_days`,
 overwritten. `today` takes a date or `"now"`; a number such as `2024`
 raises instead of being read as nanoseconds since 1970. A task with a
 missing start or end keeps its row without its bar (in `duration_plot`,
-without the overall bar), and `res.info["missing_start_or_end"]` counts
-such rows.
+without the overall bar and the inner bar), and
+`res.info["missing_start_or_end"]` counts such rows.
 
 ## 5. Animated bubbles
 

@@ -227,6 +227,21 @@ def test_rows_missing_a_start_or_an_end_are_kept_and_counted():
     assert len(res.table) == 6 and res.table["outer_days"].isna().sum() == 2
 
 
+def test_duration_plot_draws_no_inner_bar_for_a_row_without_its_window():
+    # an inner bar was drawn on a row whose own start or end was missing, with no window around it
+    proj = datasets.projects()
+    proj.loc[0, "start"] = pd.NaT
+    proj.loc[2, "end"] = pd.NaT
+    res = vc.duration_plot(proj, label="task", start="start", end="end", inner_start="work_start",
+                           inner_end="work_end")
+    rows = {t.get_position()[1]: t.get_text() for t in res.axes.get_yticklabels()}
+    inner = {rows[round(p.get_y() + p.get_height() / 2)]: np.isfinite(p.get_width())
+             for p in res.axes.patches if p.get_zorder() == 3}  # the outer bars have zorder 2
+    assert {task for task, shown in inner.items() if shown} == set(proj["task"]) - {"Discovery", "Build API"}
+    assert res.info["missing_start_or_end"] == 2
+    assert res.table.set_index("task").loc[["Discovery", "Build API"], "inner_days"].notna().all()
+
+
 # --- date axes ------------------------------------------------------------------------------------------------------
 
 
