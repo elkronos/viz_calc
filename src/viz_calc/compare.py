@@ -200,7 +200,8 @@ def estimation_plot(
         is cycled). Defaults to the Okabe–Ito palette.
     seed
         Seed for jitter and bootstrap, so the figure is reproducible:
-        ``None``, an ``int`` of at least 0 or a NumPy ``Generator``.
+        ``None``, an ``int`` of at least 0 or a NumPy ``Generator``,
+        ``BitGenerator`` or ``SeedSequence``.
     ci
         Interval for the mean difference: ``"bca"`` (bias-corrected and
         accelerated bootstrap, the default), ``"percentile"`` (bootstrap

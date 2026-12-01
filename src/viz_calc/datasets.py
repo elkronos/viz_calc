@@ -3,8 +3,8 @@
 They are generated, not downloaded, so the examples work offline and give
 the same numbers every time. None of them describe real people or companies.
 Sizes are ``int`` values of at least 1, and a *seed* is ``None``, an ``int``
-of at least 0 or a NumPy ``Generator``, as :func:`numpy.random.default_rng`
-takes it.
+of at least 0 or a NumPy ``Generator``, ``BitGenerator`` or ``SeedSequence``,
+as :func:`numpy.random.default_rng` takes it.
 """
 
 from __future__ import annotations

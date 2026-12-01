@@ -298,6 +298,11 @@ def test_conventions_note_the_pandas2_multiindex_limit():
     assert "pandas 2" in section and "repeat a tuple" in section
 
 
+def test_seed_docs_name_every_seed_type_check_seed_takes():
+    assert "SeedSequence" in inspect.getdoc(vc.estimation_plot)
+    assert "SeedSequence" in datasets.__doc__
+
+
 def test_polar_functions_draw_into_a_polar_axes():
     meas = datasets.measurements()
     fig = plt.figure()
