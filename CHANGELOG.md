@@ -294,8 +294,6 @@
   `duration_plot` drew them in 0001, `period_bars` failed with
   `OutOfBoundsDatetime` and `timeseries_fill` inside Matplotlib's date
   converter, while pandas 2 refused the column with advice to use one format.
-  Time-only text such as `"12:30"` still reads as today's date, on every pandas
-  version.
 - `gantt(today=...)` refuses numbers. `pd.Timestamp` read `today=2024` as 2024
   nanoseconds after 1970, so the line went to 1970-01-01 and the axis stretched
   from 1967 to 2027; a float such as `1.7e18` landed silently in 2023.
@@ -316,6 +314,104 @@
   and importing one module such as `viz_calc.datasets` no longer loads them
   either. Results are unchanged.
 - The package metadata also lists Python 3.14, which CI now tests.
+- The `category_order_` alias of `stacked_percentages` will be removed in 2.0.
+  Its `FutureWarning` says so: "category_order_ is deprecated and will be
+  removed in 2.0; use category_order".
+- `to_pptx` adds `.pptx` to a path without an extension, as `VizResult.save`
+  adds its format's: `to_pptx(res, "deck")` writes and returns `"deck.pptx"`. It
+  wrote a file named `deck`, which PowerPoint does not open by double-click. A
+  path that names a directory is used as given, and an extension such as `.potx`
+  is kept.
+- `duration_plot` draws no inner bar on a row whose own start or end is missing.
+  Such a row had no overall bar but kept its inner bar, with no window around
+  it. The row stays, `info["missing_start_or_end"]` counts it and the table
+  keeps its `inner_days`.
+- `bullet` cuts labels longer than 30 characters to 30, an ellipsis in place of
+  their middle, as `profile_bars` does, unless two labels would then read the
+  same; the table keeps the full text. A 150-character label left `tight_layout`
+  unable to fit the panels: it warned "Tight layout not applied" and left the
+  page unarranged.
+- `upset` reports how many intersections it leaves out, by `max_intersections`
+  or by `min_size`: `info["hidden_intersections"]` counts them (0 when every one
+  is shown), and the figure notes "15 of 26 intersections shown" above the bars
+  when some are hidden. The bars and the table were a subset with nothing to say
+  so; the walkthrough's call shows 15 of 26 intersections. The gallery image is
+  redrawn with the note.
+- The time charts read `Period` columns: a period stands for its start, and in
+  the `end` and `inner_end` columns of `gantt` and `duration_plot` for its end
+  (the start of the next period), so a task from the period `2024-01` to the
+  period `2024-03` lasts 91 days. A `period[M]` column raised a `ValueError`,
+  while the same periods as objects or in a `Categorical` were read as their
+  start in every role: a task from the period `2024-02` to the period `2024-02`
+  lasted 0 days, and now lasts 29. A task whose end period comes before its
+  start period still raises "end is before start", although the end of the
+  period `2024-01` is the start of `2024-02`. With pandas 2, periods outside
+  1677-09-21 to 2262-04-11 raise a `ValueError` giving that range.
+- Numeric text dates such as `"05/01/2021"` are read in `period_bars`,
+  `timeseries_fill`, `calendar_heatmap`, `gantt` and `duration_plot` by the rule
+  `animated_bubble` uses for its labels, which now share one check: month first,
+  or day first when only that reading fits every value. A column whose values
+  read both ways round in different orders raises a `ValueError` ("column 'd'
+  holds dates that read both month first and day first, in different orders; use
+  ISO 8601 (YYYY-MM-DD)"); pandas read `["01/02/2021", "02/01/2021",
+  "03/01/2021"]` month first without a word. pandas' `UserWarning` "Parsing
+  dates in %d/%m/%Y format when dayfirst=False (the default) was specified" no
+  longer reaches the caller, and a column that reads only day first is read day
+  first whatever the order of its rows: `["01/02/2024", "15/02/2024"]` raised
+  "use one consistent format", while `["15/02/2024", "01/02/2024"]` was read day
+  first with that warning. The test that pinned the first error now checks the
+  day-first reading. Dates with two-digit years, which pandas reads one value at
+  a time, follow the same rule: `["13/01/21", "05/02/21", "20/03/21"]` was read
+  with 5 February as 2 May, and `animated_bubble` raised for such labels, also
+  for US ones such as `["01/13/21", "02/01/21"]`. Where both readings fit, the
+  column is parsed twice: 50,000 distinct values with two-digit years, such as
+  `"03/01/21 10:00:00"`, which pandas parses one value at a time, take 3.3 to
+  3.5 s instead of 1.5 to 1.8 s on pandas 3.1 and 2.0, and with four-digit years
+  0.16 to 0.22 s instead of 0.06 to 0.11 s.
+- A time without a date, such as `"12:30"` or `"9:30 PM"`, raises the
+  `ValueError` that `"9am"` and other text without a year raise ("column 'd'
+  holds dates without a year, such as '12:30' (row 0)"), on every pandas
+  version. Every pandas version read such text as today's date. To find such
+  values, each distinct value read as today or yesterday whose text does not
+  write that year in four digits is read once more with dateutil: 50,000 of
+  today's timestamps such as `"01 Dec 26 10:00:00"` take 3.7 to 4.0 s instead of
+  1.9 to 2.5 s on pandas 3.1 and 2.0, and such as `"12/01/26 10:00:00"`, which
+  also read both ways round, 4.9 to 5.0 s instead of 1.6 to 1.8 s.
+- A time zone name that pandas does not recognise, as in `"2021-01-01 10:00
+  EST"`, raises a `ValueError` on every pandas version in the time charts.
+  pandas 3 raised a less specific message; pandas 2.0 to 2.3 dropped the zone
+  and read the times as if they had none, with dateutil's
+  `UnknownTimezoneWarning` on pandas 2.0 and no warning on 2.1 to 2.3.
+  `period_bars`, `timeseries_fill`, `calendar_heatmap`, `gantt` and
+  `duration_plot` name the first such value, its row and the zone ("... has a
+  time zone name that pandas does not recognise, 'EST'; write its UTC offset
+  instead") when the first value that is not missing carries the zone name;
+  `animated_bubble` raises the "not in one consistent format" error that pandas
+  3 gave.
+- `None` for a required argument of a chart, such as
+  `stacked_percentages(group=None)`, raises a `TypeError` naming the argument
+  ("group is required and cannot be None, which marks an argument as not given")
+  before anything is checked or drawn. It reached pandas and failed with
+  `KeyError: None`, `'[nan] not in index'` or `'NoneType' object is not
+  iterable`. `None` still means "not given" for optional arguments.
+- `import viz_calc` no longer imports the chart modules, pandas or Matplotlib's
+  pyplot. Each module is imported the first time one of its names is used (a
+  module `__getattr__`, PEP 562), so the import takes 5 to 11 ms instead of 0.56
+  to 0.68 s with the newest releases and 0.46 to 0.48 s with the minimum ones
+  (`python -X importtime`, medians of 7 to 11 runs), and the first chart takes
+  the rest. `__all__`, `dir(viz_calc)`, `help(viz_calc)`, `from viz_calc import
+  *`, `import viz_calc.datasets` and every documented import are unchanged, and
+  so are the results: the 35 gallery images, the 40 Python blocks of the docs
+  and the built site are identical. `viz_calc.stats`, `viz_calc.datasets`,
+  `VizResult`, `palette` and `OKABE_ITO` still load pyplot when first used,
+  through the module they share with the charts.
+- A new `image` extra installs Kaleido 1 or later, and plotly 6.1.1 or later,
+  which Kaleido 1 needs, for PNG, SVG and PDF files of the Plotly charts.
+  `res.save("flow.png")` for a `sankey` or `network_map(interactive=True)`
+  result raised plotly's "Image export requires the Kaleido package" error, and
+  no extra installed it. Kaleido draws the image in Google Chrome, which it
+  finds on the system (`plotly_get_chrome` downloads one). The extra is not part
+  of `all`, whose plotly floor is 5.15.
 
 ### Fixed
 - `datasets.sales()` and `calendar_heatmap` read `DatetimeIndex.day_of_week`
@@ -693,11 +789,9 @@
   `AttributeError` when used outside an Axes, for example reused from `res.axes`
   in `scatter.legend_elements(fmt=...)`, once the values reached 10,000.
 - Date parsing hid every `FutureWarning` from `pd.to_datetime`, not only the
-  pandas 2.x warning about mixed UTC offsets it is meant to hide. On pandas 2.1
-  to 2.3 a time zone name pandas does not recognise, as in `"2021-01-01 10:00
-  EST"`, was dropped without the deprecation warning pandas gives for it; that
-  warning now reaches the caller, as dateutil's `UnknownTimezoneWarning` does on
-  pandas 2.0.
+  pandas 2.x warning about mixed UTC offsets it is meant to hide. The others now
+  reach the caller, except the one pandas 2.1 to 2.3 give for a time zone name
+  they do not recognise, which is an error, as on pandas 3.
 - A missing label reads "(missing)" in `dumbbell`, `circular_bar`, `waterfall`,
   `funnel`, `bullet`, `gantt`, `duration_plot` and `donut_grid` titles. It was
   drawn as "nan", "None", "<NA>" or "NaT" depending on the dtype and the pandas
@@ -831,11 +925,9 @@
   only from ISO 8601 text". pandas' own error is chained. The message asked for
   "one consistent format, ideally ISO 8601" in every case, also for an ISO 8601
   column with one impossible date. A column of booleans or durations is named by
-  its type, and a `Period` column gets "holds periods (period[D]), not dates;
-  convert them first, e.g. data['start'].dt.to_timestamp()".
+  its type.
 - pandas' "Could not infer format, so each element will be parsed individually"
-  `UserWarning` no longer reaches the user from the time charts. The warning
-  that a column is read day first ("Parsing dates in %d/%m/%Y format") is kept.
+  `UserWarning` no longer reaches the user from the time charts.
 - `period_bars` drew nothing for dates before 1677-09-21 or after 2262-04-11: it
   failed with `OutOfBoundsDatetime` (or `OverflowError: Overflow in int64
   addition` for April 2262 on pandas 3). On pandas 3 it now draws them, as
@@ -883,6 +975,47 @@
 - `likert(colors=None)` draws the default `"RdBu"` colormap. It coloured the
   response levels with the categorical Okabe–Ito palette, so the diverging scale
   did not show which side was negative.
+- `upset` built its membership table one cell at a time (a `pd.notna` call per
+  value, a set lookup per element and set) and keyed every element with a
+  row-wise `apply`, about 10 microseconds per member. Frame columns are now
+  converted whole, the members of a mapping are matched by position, and the
+  intersections are counted with `np.unique`: with 15 sets, a frame of a million
+  rows takes 1 s instead of 9 to 10 s, and a mapping of a million members 5 s
+  instead of 12 s, as it still builds one Python set per set (pandas 3.1 and 2.0
+  alike). Each column of the dot matrix also autoscaled the axes, reading the
+  sticky edges of every earlier artist, so drawing grew with the square of the
+  intersections: with `max_intersections=None` and 3,729 intersections the call
+  takes 10 s instead of 35 s with Matplotlib 3.11 and 12 s instead of 123 s with
+  Matplotlib 3.7. Counting and drawing this way gives the same table, `info`,
+  artists and saved images.
+- `estimation_plot`, `benchmark_bar`, `centered_bar`, `percent_grid`,
+  `compare_correlations`, `histogram`, `ridgeplot`, `raincloud`,
+  `profile_boxes`, `pca_plot` and `animated_bubble` selected each group by
+  comparing every row with it, so the time grew with the groups times the rows:
+  `benchmark_bar` with 1,000 groups in a million rows took 90 s on pandas 3.1
+  and 109 s on pandas 2.0. The group column is now factorized once and each
+  group compared with one row of each distinct value, and that call takes 4 to 7
+  s; `centered_bar` with the same data takes 2 to 3 s instead of 57 to 74 s, and
+  `pca_plot` with 100 groups in 100,000 rows 0.3 to 0.4 s instead of 0.6 to 0.8
+  s. A numeric group column with three groups costs the same as before, within
+  30 ms per million rows. The same rows are selected for every kind of group
+  value (dates held as `numpy.datetime64` or `Timestamp`, `0`/`False` and
+  `1`/`True`, missing values, Arrow-backed, nullable and read-only columns), and
+  tables, `info` and figures are unchanged. An object column holding values of
+  more than one type, such as `numpy.datetime64` values next to `datetime`
+  objects, is still compared row by row, as equality across those types is not
+  transitive. `animated_bubble` finds the rows of every frame in one pass when
+  it is called, and the colour groups of a frame in one pass over that frame;
+  with 10,000 frames the call takes 1.3 s instead of 0.3 s, and the frames are
+  drawn as fast as before.
+- `category_order(order=...)`, the repeated-column check of column lists such as
+  `columns=` and `features=`, and `likert`'s `levels=` check compared each entry
+  with every other one: 20,000 entries took 2 to 7 s, and 12 to 27 s for an
+  order of Timestamps. Numbers, text, dates and durations are now counted by
+  hash and only those that share one are compared, so the same checks take 0.01
+  to 0.04 s (0.15 to 0.17 s for Timestamps), with the same messages and errors.
+  Lists holding other values, such as pandas offsets, which equal a `Timedelta`
+  but hash apart, are still compared pair by pair.
 
 ### Documentation
 - The `to_pptx` docstring and the walkthroughs point to the install section
@@ -970,11 +1103,11 @@
 - docs/methodology.md lists the charts whose group means are correctly rounded
   and the statistics that rescale by a power of two.
 - The time walkthrough says that text dates must name their year, how a column
-  that does not parse is reported, that a `Period` column needs
-  `.dt.to_timestamp()`, which dates `period_bars` and `calendar_heatmap` draw on
-  pandas 2, and how `gantt` and `duration_plot` treat a numeric `today`, an
-  inner window outside its row and rows missing a start or end. The gallery
-  images of `gantt` and `duration_plot` show the new date axis labels.
+  that does not parse is reported, which dates `period_bars` and
+  `calendar_heatmap` draw on pandas 2, and how `gantt` and `duration_plot` treat
+  a numeric `today`, an inner window outside its row and rows missing a start or
+  end. The gallery images of `gantt` and `duration_plot` show the new date axis
+  labels.
 - The methodology page says how the exact Spearman p-value counts the pairings
   and how long a table takes.
 - Only the methodology page, the one page with math, loads MathJax. The other 12
@@ -1039,6 +1172,19 @@
   used for emphasis, rhetorical summary lines or "honest"; the walkthroughs, the
   methodology page and the docstrings describe what the code does and leave the
   old scripts' history to the migration page.
+- The site's description and the package summary read "Visual calculators:
+  charts for pandas data that return the numbers behind them, computed with
+  cited methods." The site's description had an em dash, and both called the
+  charts "statistically sound".
+- The time walkthrough describes `Period` columns, the reading of numeric dates,
+  times without a date and time zone names, with a dated example of the UTC
+  offset to write; the proportions walkthrough mentions `upset`'s note and
+  `info["hidden_intersections"]`; Getting started says that `None` for a
+  required role raises.
+- The `VizResult.save` docstring, the install section of Getting started and the
+  README name the `image` extra for PNG, SVG and PDF files of the Plotly charts.
+- The README says that the site is published only for the commit at the head of
+  `main`, and that CI checks the committed gallery.
 
 ### Development
 - CI also runs every Monday against the newest dependency releases, and can be
@@ -1147,6 +1293,61 @@
   walkthrough and the `animated_bubble` docstring write.
 - `mkdocs.yml` drops `edit_uri`, which had no effect without Material's
   `content.action.edit` feature.
+- ruff's B905 is no longer ignored, and every `zip` call passes `strict=`:
+  `strict=False` at the nine calls in the package that rely on truncation (a
+  grid or page with spare axes, pairs of neighbours, the one grey shade of a
+  bullet without bands) and at three in the tests, `strict=True` everywhere
+  else. With every `zip` in the package instrumented over the full suite, only
+  those calls saw inputs of different lengths. A test checks that each `zip` in
+  the package passes `strict=` and that B905 stays on.
+- Tests check that `upset`'s table matches an element-by-element count on data
+  with tied sizes, that it reads memberships without a pandas call per value and
+  autoscales the dot matrix once; that the charts above compare each group with
+  a handful of rows instead of every row; that `level_rows` selects the rows
+  `group_mask` selects; and that the repeat checks compare only entries that
+  hash alike, still find repeats that NumPy or pandas compares equal although
+  they hash apart, and raise only where comparing the entries raises.
+- CI runs the test suite on Windows and macOS (checks `test (3.13, windows)` and
+  `test (3.13, macos)`) with the newest releases and every extra. The test job's
+  steps run in bash on all three systems, Git Bash on Windows.
+- CI builds the documentation with `mkdocs build --strict` for every change,
+  pull requests included (check `docs`). The Docs workflow builds the site only
+  after CI passes on `main`.
+- CI checks the gallery (check `gallery`): it draws `examples/gallery.py` with
+  the releases the images were drawn with (Python 3.11, Matplotlib 3.11.2, NumPy
+  2.4.6, pandas 3.1.1, SciPy 1.17.1, networkx 3.6.1, kiwisolver 1.5.1) and fails
+  when `docs/gallery.md` changes, an image is added or removed, or a pixel
+  channel of an image differs by more than 2 of 255 levels. Three runs with the
+  pinned releases gave identical files, and NumPy 2.5 and SciPy 1.18 under
+  Python 3.14 moved 14 and 21 pixels of two images by one level, which the
+  tolerance accepts. A failed check uploads the drawn files as the `gallery`
+  artifact.
+- A `pre-release` CI job installs the dependencies with `pip install --pre` and
+  runs the suite on Python 3.14 on the weekly schedule and when CI is started by
+  hand, never on a push or pull request. Its failure does not fail the run.
+- CI installs the `image` extra in every test job that installs extras, except
+  the minimum-versions one, whose plotly 5.15 Kaleido 1 does not support, and
+  the job without extras also checks that kaleido is absent. The new export test
+  skips without kaleido, as the tests of the other extras skip without their
+  packages.
+- The Docs workflow publishes only the commit at the head of `main`. CI runs for
+  two pushes can finish out of order, and the Docs run of the earlier commit
+  replaced the newer site with the older one until the next push; it now
+  publishes nothing and leaves a notice. When the head of `main` cannot be read,
+  the deploy step fails instead of publishing.
+- CI's check of the built wheel imports every public name, so it still imports
+  every module of the package now that `import viz_calc` leaves them until first
+  use.
+- New tests check that `import viz_calc` loads neither the chart modules nor
+  pyplot (in a fresh interpreter), that the first chart loads only its own
+  module, that star imports and `help()` list the public API, that each public
+  name is the object its module defines, the `image` extra's floors and docs,
+  PNG and SVG export with kaleido installed, the Windows, macOS, docs, gallery
+  and pre-release jobs, the gallery comparison against eight kinds of change in
+  a scratch repository, that the gallery draws the same image under another
+  matplotlibrc, that an older Docs run leaves the newer site in place, that a
+  Docs run that cannot read the head of `main` publishes nothing, and that CI's
+  check of the built wheel imports every module.
 
 ## 1.1.0
 
