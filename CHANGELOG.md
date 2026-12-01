@@ -1142,7 +1142,8 @@
 - `examples/gallery.py` stops with an error that lists the valid names when
   given an unknown one, deletes images whose example was removed on a full run,
   stops when an example draws more than one page, and reads and writes text as
-  UTF-8.
+  UTF-8. It draws with Matplotlib's default settings, so a local matplotlibrc,
+  such as one that sets another font, leaves the images unchanged.
 - `.gitignore` ignores GIF and MP4 files at the repository root, which the time
   walkthrough and the `animated_bubble` docstring write.
 - `mkdocs.yml` drops `edit_uri`, which had no effect without Material's
