@@ -300,7 +300,7 @@
   for float64 to hold separate bins, such as the int64 values 2⁵³ + 0 to 6:
   NumPy 2.1 and later raised "Too many bins for data range", and older NumPy
   gave bins of zero width. They now raise a `ValueError` that gives the span and
-  size of the values and says to subtract an offset first.
+  size of the values and says to subtract an offset or rescale the values first.
 - `profile_scatters` and `quadrant_plot(standardize=False)` let NumPy's
   "Polyfit may be poorly conditioned" warning through for values with a large
   offset next to a small spread, such as the int64 values 2⁵³ + 0 to 15 or

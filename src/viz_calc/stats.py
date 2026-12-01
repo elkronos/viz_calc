@@ -684,7 +684,7 @@ def histogram_bins(x: Sequence[float], rule: Literal["fd", "sturges", "scott", "
 
     Values too close together for float64 to hold separate bins, such as the
     int64 values 2**53 + 0 to 6, raise a ``ValueError`` that says to subtract
-    an offset first.
+    an offset or rescale the values first.
 
     References
     ----------
