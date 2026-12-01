@@ -109,6 +109,17 @@ def test_sankey_rejects_columns_with_no_values(edges, change, match):
         vc.sankey(edges.assign(**change), "s", "t", "w")
 
 
+def test_sankey_finds_an_integer_node_by_label_among_text_nodes():
+    pytest.importorskip("plotly")
+    d = pd.DataFrame({"s": [1, 1, "b"], "t": ["b", "c", "c"], "w": [1.0, 2.0, 1.5]})
+    t = vc.sankey(d, source="s", target="t", value="w").table.set_index("node")
+    assert t.loc[1, "inflow"] == 0 and t.loc["c", "inflow"] == 3.5  # pandas 2 gave node 1 the inflow of "c"
+    dates = pd.to_datetime(["2024-01-01", "2024-01-01", "2024-01-02"])
+    d = pd.DataFrame({"s": dates, "t": dates + pd.Timedelta(days=1), "w": [1.0, 2.0, 1.5]})
+    t = vc.sankey(d, source="s", target="t", value="w").table
+    assert t["inflow"].tolist() == [0.0, 3.0, 1.5] and t["outflow"].tolist() == [3.0, 1.5, 0.0]
+
+
 # --- column lists --------------------------------------------------------------------------------------------------
 
 

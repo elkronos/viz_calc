@@ -357,6 +357,11 @@
   file, `A<br>B` was split over two lines and `AT&amp;T` showed as `AT&T`. Node
   names are now escaped and show as written; the hover text keeps its bold name
   and line breaks, and `sankey`'s `title=` is passed through unchanged.
+- On pandas 2, the `sankey` table gave an integer node among text nodes (a
+  step `1` next to `"b"`) another node's inflow or outflow when it had none of
+  its own: pandas looked the missing key up by position, so the node got 3.5
+  instead of 0, and pandas 2.1 to 2.3 warned that treating keys as positions is
+  deprecated. Each node is now found by its label.
 - `centered_bar`, `likert` and `stacked_percentages` results could not be
   pickled, for a cache or a process pool: Matplotlib places centred bar labels
   with a lambda, and `centered_bar` and `likert` formatted their ticks with
