@@ -1327,7 +1327,7 @@
 - CI tests Python 3.14 (check `test (3.14)`), and the minimum-versions job also
   installs pytest 7.0.0, the dev extra's floor.
 - The pandas 2.2 CI job installs pyarrow 17.0.0 and the Python 3.12 job the
-  newest pyarrow, so the 36 tests of Arrow-backed columns run in CI; every job
+  newest pyarrow, so the 38 tests of Arrow-backed columns run in CI; every job
   skipped them.
 - CI lints with ruff 0.17.5 in every test job that installs the dev extra, and
   the dev extra requires `ruff>=0.17.5` instead of `ruff>=0.4`. Every ruff from
