@@ -196,7 +196,7 @@ def _unknown_zone(s: pd.Series, exc: Exception, name: str) -> str:
 
 
 def _first(values: Any) -> Any:
-    """The first non-missing value of *values* (a Series or an Index), or ``None``."""
+    """The first non-missing value of *values* (a Series, an Index or another iterable), or ``None``."""
     for v in values:  # most columns have one in their first row
         if not (pd.api.types.is_scalar(v) and pd.isna(v)):
             return v
@@ -229,12 +229,20 @@ def _period_times(s: pd.Series, name: str, end: bool) -> pd.Series | None:
                          f"{pd.Timestamp.max:%Y-%m-%d}") from exc
 
 
+# Text that pandas reads as a missing date
+_MISSING_TEXT = ["", "NaT", "nat", "NAT", "nan", "NaN", "NAN"]
+
+
 def _numeric_texts(values: Any) -> np.ndarray | None:
-    """The distinct values of *values* if each is text holding a numeric date (``"05/01/2021"``), else ``None``."""
-    first = _first(values)
+    """The distinct values of *values* if each is text holding a numeric date (``"05/01/2021"``), else ``None``.
+
+    Missing values and the text pandas reads as missing (``""``, ``"NaT"``) are left out.
+    """
+    first = _first(v for v in values if not (isinstance(v, str) and v in _MISSING_TEXT))
     if not (isinstance(first, str) and _NUMERIC_DATE.match(first)):
         return None  # most columns stop at their first value
-    texts = pd.unique(pd.Series(values, dtype=object).dropna().to_numpy())
+    present = pd.Series(values, dtype=object).dropna()
+    texts = pd.unique(present[~present.isin(_MISSING_TEXT)].to_numpy())
     return texts if all(isinstance(v, str) and _NUMERIC_DATE.match(v) for v in texts) else None
 
 

@@ -350,10 +350,11 @@
 - Numeric text dates such as `"05/01/2021"` are read in `period_bars`,
   `timeseries_fill`, `calendar_heatmap`, `gantt` and `duration_plot` by the rule
   `animated_bubble` uses for its labels, which now share one check: month first,
-  or day first when only that reading fits every value. A column whose values
-  read both ways round in different orders raises a `ValueError` ("column 'd'
-  holds dates that read both month first and day first, in different orders; use
-  ISO 8601 (YYYY-MM-DD)"); pandas read `["01/02/2021", "02/01/2021",
+  or day first when only that reading fits every value. Blank text and `"NaT"`,
+  which pandas reads as missing, are left out of that check. A column whose
+  values read both ways round in different orders raises a `ValueError` ("column
+  'd' holds dates that read both month first and day first, in different orders;
+  use ISO 8601 (YYYY-MM-DD)"); pandas read `["01/02/2021", "02/01/2021",
   "03/01/2021"]` month first without a word. pandas' `UserWarning` "Parsing
   dates in %d/%m/%Y format when dayfirst=False (the default) was specified" no
   longer reaches the caller, and a column that reads only day first is read day

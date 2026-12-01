@@ -184,6 +184,38 @@ def test_numeric_dates_with_two_digit_years_that_read_only_day_first_are_read_da
     assert "2021-05" not in " ".join(read)
 
 
+@pytest.mark.parametrize("blank", ["", "NaT"])
+@pytest.mark.parametrize("at", [0, 1])
+@pytest.mark.parametrize("call", list(_DATE_CALLS.values()), ids=list(_DATE_CALLS))
+def test_numeric_dates_next_to_text_that_reads_as_missing_follow_the_same_rule(call, at, blank):
+    # "" and "NaT" read as missing dates; they left the column to pandas, which read "05/02/21" as 2 May next to
+    # 13 January and read an ambiguous column month first
+    dates = ["13/01/21", "05/02/21", "20/03/21"]
+    res = call(_frame(dates[:at] + [blank] + dates[at:]))
+    read = res.table.select_dtypes("datetime").iloc[:, 0].dropna().dt.strftime("%Y-%m-%d")
+    assert read.min() >= "2021-01" and read.max() < "2021-04"  # 5 February, not 2 May
+    ambiguous = ["01/02/2024", "02/01/2024", "03/01/2024"]
+    with pytest.raises(ValueError, match="read both month first and day first"):
+        call(_frame(ambiguous[:at] + [blank] + ambiguous[at:]))
+
+
+@pytest.mark.parametrize("blank", ["", "NaT"])
+def test_numeric_dates_with_a_blank_cell_follow_the_rule_for_both_readings(blank):
+    d = pd.DataFrame({"d": ["01/02/2021", "02/01/2021", blank, "03/01/2021"], "v": 1.0})
+    with pytest.raises(ValueError, match="read both month first and day first"):
+        vc.period_bars(d, date="d", value="v", freq="day")
+    d = pd.DataFrame({"d": ["13/01/21", "05/02/21", blank, "20/03/21"], "v": 1.0})
+    t = vc.period_bars(d, date="d", value="v", freq="day").table
+    assert t.loc[t["n"] > 0, "period"].astype(str).tolist() == ["2021-01-13", "2021-02-05", "2021-03-20"]
+
+
+def test_gantt_reads_start_and_end_alike_when_one_has_a_blank_cell():
+    d = pd.DataFrame({"t": ["a", "b", "c", "d"], "s": ["13/01/21", "05/02/21", "20/03/21", ""],
+                      "e": ["20/01/21", "06/02/21", "25/03/21", "26/03/21"]})
+    t = vc.gantt(d, task="t", start="s", end="e", sort=False).table
+    assert t["duration_days"].iloc[1] == 1
+
+
 def test_animated_bubble_plays_two_digit_day_first_dates_in_date_order():
     d = pd.DataFrame({"t": ["05/02/21", "20/03/21", "13/01/21"], "x": 1.0, "y": 2.0, "s": 3.0})
     assert vc.animated_bubble(d, time="t", x="x", y="y", size="s").info["frames"] == ["13/01/21", "05/02/21",
