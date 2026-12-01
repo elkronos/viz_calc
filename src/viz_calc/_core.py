@@ -271,7 +271,8 @@ def with_full_labels(*names: str, lists: Sequence[str] = ()) -> Callable[[Callab
     A column such as ``("g", "")`` from reset_index can then be named
     ``"g"``, and the function runs as when it is given ``("g", "")``: its
     selections, table and text are the same. Arguments that name no such
-    column are passed on as given.
+    column are passed on as given, and so is a list with an entry that is
+    no label of *data*, such as bullet's numeric band limits.
     """
     def decorate(func: Callable[P, R]) -> Callable[P, R]:
         signature = inspect.signature(func)
@@ -296,9 +297,15 @@ def with_full_labels(*names: str, lists: Sequence[str] = ()) -> Callable[[Callab
                     entries = list(given)
                 except TypeError:  # not a list; the function raises its own error for it
                     continue
-                labels = [full_label(data.columns, c) for c in entries]
-                if iter(given) is given or any(a is not b for a, b in zip(labels, entries)):  # an iterator is spent
-                    bound.arguments[name] = labels
+                if iter(given) is given:  # an iterator is spent once listed
+                    bound.arguments[name] = entries
+                try:
+                    with _no_lexsort_warning(data.columns):
+                        labels_only = all(c in data.columns for c in entries)
+                except TypeError:  # an unhashable entry
+                    labels_only = False
+                if labels_only:
+                    bound.arguments[name] = [full_label(data.columns, c) for c in entries]
             return func(*bound.args, **bound.kwargs)
 
         return wrapper

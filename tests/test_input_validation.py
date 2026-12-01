@@ -600,6 +600,14 @@ def _assert_same(a, b):
         assert type(a) is type(b)
 
 
+def test_numeric_bands_stay_numbers_next_to_a_column_named_by_one_of_them():
+    # bands of numbers that are not all column labels are limits, also where (2, "") could be named 2
+    d = pd.DataFrame({"k": ["a"], "v": [2.5], 2: [9.0]})
+    d.columns = pd.MultiIndex.from_tuples([("k", ""), ("v", ""), (2, "")])
+    res = vc.bullet(d, label=("k", ""), value=("v", ""), bands=[2, 3])
+    assert [p.get_width() for p in res.axes[0].patches][:2] == [2.0, 1.0]
+
+
 def test_each_function_that_takes_columns_has_a_reset_index_call():
     assert sorted(COLUMN_FUNCTIONS) == sorted(RESET_CALLS)
 
