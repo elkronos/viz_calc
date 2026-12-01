@@ -278,6 +278,19 @@ def test_fd_bins_unchanged_for_non_integer_or_huge_values():
     assert np.array_equal(st.histogram_bins(np.arange(20), "auto"), np.histogram_bin_edges(np.arange(20), "auto"))
 
 
+def test_bins_that_float64_cannot_separate_raise_a_clear_error():
+    # NumPy 2.1 and later raised "Too many bins for data range"; older NumPy gave bins of zero width
+    x = 2**53 + np.arange(30) % 7
+    with pytest.raises(ValueError, match="x spans 6 at a size of 9.0072e[+]15, too narrow for float64"):
+        st.histogram_bins(x)
+    with pytest.raises(ValueError, match="too narrow for float64"):
+        vc.histogram(pd.DataFrame({"v": x}), x="v", bins=10)
+    with pytest.raises(ValueError, match="x spans 0 at"):
+        st.histogram_bins(np.full(5, 2**53))
+    quarters = 1e15 + np.arange(40) * 0.25  # a large offset that float64 still separates keeps its bins
+    assert np.array_equal(st.histogram_bins(quarters), np.histogram_bin_edges(quarters, bins="fd"))
+
+
 # --- option validation ---------------------------------------------------------------------------------------------
 
 

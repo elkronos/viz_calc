@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import copy
 import functools
 import inspect
 import math
@@ -182,7 +183,7 @@ def check_dataframe(data: Any, columns: Iterable[str | None] = ()) -> pd.DataFra
         hint = "; convert it first with .to_pandas()" if hasattr(data, "to_pandas") else ""
         raise TypeError(f"data must be a pandas DataFrame, got {name}{hint}")
     columns = [c for c in columns if c is not None]
-    with _no_lexsort_warning():
+    with _no_lexsort_warning(data.columns):
         missing = [c for c in columns if c not in data.columns]
     if missing:
         raise KeyError(f"column(s) not found in data: {missing}. Available: {list(data.columns)}")
@@ -193,13 +194,17 @@ def check_dataframe(data: Any, columns: Iterable[str | None] = ()) -> pd.DataFra
 
 
 @contextlib.contextmanager
-def _no_lexsort_warning() -> Iterator[None]:
-    """Hide pandas 2's lexsort PerformanceWarning while a label is looked up in MultiIndex columns.
+def _no_lexsort_warning(columns: pd.Index) -> Iterator[None]:
+    """Hide pandas 2's lexsort PerformanceWarning while a label is looked up in MultiIndex *columns*.
 
     pandas 2 warns when unsorted columns repeat a label or the label is
     partial; the lookup then ends in an error naming the label, so the
-    warning adds nothing to it.
+    warning adds nothing to it. Other columns never warn, so the warning
+    filters, which all threads share, are left alone for them.
     """
+    if not isinstance(columns, pd.MultiIndex):
+        yield
+        return
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", pd.errors.PerformanceWarning)
         yield
@@ -210,12 +215,17 @@ def check_unique_labels(data: pd.DataFrame, columns: Iterable[Any], name: str = 
     for c in columns:
         if c is None or data.columns.is_unique and not isinstance(data.columns, pd.MultiIndex):
             continue
-        with _no_lexsort_warning():
+        with _no_lexsort_warning(data.columns):
             loc = data.columns.get_loc(c)
         if isinstance(loc, (int, np.integer)):
             continue
         labels = list(data.columns[loc])
         partial = isinstance(data.columns, pd.MultiIndex) and not (isinstance(c, tuple) and len(c) == data.columns.nlevels)
+        depth = len(c) if isinstance(c, tuple) else 1
+        if partial and len(labels) == 1 and all(part == "" for part in labels[0][depth:]):
+            continue  # pandas selects ("g", "") by "g" as a Series, as reset_index leaves such columns
+        if len(labels) == 1 and partial:
+            raise ValueError(f"column {c!r} is only part of the label {labels[0]!r}; name the column by its full label")
         if len(labels) == 1 and not partial:  # pandas 2: a full tuple found once, in columns where others repeat
             repeated = list(dict.fromkeys(data.columns[data.columns.duplicated()]))
             raise ValueError(f"column {c!r} cannot be used while {name} repeats the column label(s) {repeated}: pandas "
@@ -334,6 +344,22 @@ def float_eps(values: Any) -> float:
     if isinstance(dtype, np.dtype) and dtype.kind == "f":
         return float(np.finfo(dtype).eps)
     return float(np.finfo(float).eps)
+
+
+def integer_mean_ceiling(values: pd.Series) -> int | None:
+    """The smallest integer at or above the mean of *values*, found exactly; ``None`` unless they are integers.
+
+    An integer is at or above the mean exactly when it is at or above this
+    ceiling. In float64 with a tolerance for rounding, neighbouring integers
+    fall on the same side of the mean once the tolerance reaches 1 (from
+    about 2**50), and float64 cannot hold every integer above 2**53.
+    Missing values are skipped.
+    """
+    dtype = getattr(values.dtype, "numpy_dtype", values.dtype)
+    if not (isinstance(dtype, np.dtype) and dtype.kind in "iu"):
+        return None
+    v = values.dropna().tolist()
+    return -(-sum(v) // len(v)) if v else None
 
 
 def stored_threshold(threshold: float, values: Any) -> float:
@@ -548,8 +574,8 @@ def _note_figure(figure: Any) -> None:
 
 def _style(text: Text) -> tuple[Text, str, Any, bool]:
     """A copy of *text*'s look (font, colour, alignment, rotation), its text, position and ``parse_math``."""
-    look = Text()
-    look.update_from(text)
+    look = copy.copy(text)  # cheaper than a new Text, which sets up its font from rcParams
+    look.set_fontproperties(text.get_fontproperties())  # a copy, since set_fontsize changes the font in place
     return look, text.get_text(), text.get_position(), text.get_parse_math()
 
 
@@ -1272,8 +1298,9 @@ def group_mean(values: pd.Series, by: Any, sort: bool = False, dropna: bool = Tr
         v = x.to_numpy()
         rows = ~np.isnan(v) & ~np.isnan(codes)
         rows[rows] = mixed[codes[rows].astype(np.int64)]
-        order = np.argsort(codes[rows], kind="stable")
-        codes, v = codes[rows][order].astype(np.int64), v[rows][order]
+        rows = np.flatnonzero(rows)  # sorted row positions, so each column is gathered once
+        rows = rows[np.argsort(codes[rows], kind="stable")]
+        codes, v = codes[rows].astype(np.int64), v[rows]
         starts = np.flatnonzero(np.r_[True, codes[1:] != codes[:-1]])
         means[codes[starts]] = [exact_mean(part) for part in np.split(v, starts[1:])]
     return pd.Series(means, index=low.index, name=values.name)

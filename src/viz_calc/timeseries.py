@@ -683,9 +683,10 @@ def gantt(
     check_complete(data, start, end)
     d = plain_index(data).copy()
     tz = _timeline_columns(d, [start, end])
+    check_complete(d, start, end)  # text such as "" or "NaT" reads as missing only once parsed
     bad = d[d[end] < d[start]]
     if len(bad):
-        raise ValueError(f"end is before start for task(s): {bad[task].tolist()}")
+        raise ValueError(f"end is before start for task(s): {_plain(_scalars(bad[task]))}")
     if today is not None:  # parsed before drawing, so a bad value fails early with a clear message
         if isinstance(today, numbers.Number):  # pd.Timestamp reads 2024 as nanoseconds since 1970
             raise ValueError(f"today must be a date or 'now', got {_plain(today)!r}")
@@ -782,10 +783,11 @@ def duration_plot(
     # dict.fromkeys: the inner window may reuse the outer window's columns, which must be selected once
     columns = list(dict.fromkeys([label, start, end, inner_start, inner_end]))
     tz = _timeline_columns(d, columns[1:])
+    check_complete(d, start, end)
     for s, e in ((start, end), (inner_start, inner_end)):
         bad = d[d[e] < d[s]]  # missing dates compare False, so empty inner windows pass
         if len(bad):
-            raise ValueError(f"{e!r} is before {s!r} for row(s): {bad[label].tolist()}")
+            raise ValueError(f"{e!r} is before {s!r} for row(s): {_plain(_scalars(bad[label]))}")
     outside = d[(d[inner_start] < d[start]) | (d[inner_end] > d[end])]  # missing dates compare False here too
     if len(outside):
         raise ValueError(f"the inner window ({inner_start!r} to {inner_end!r}) is not inside the window ({start!r} "

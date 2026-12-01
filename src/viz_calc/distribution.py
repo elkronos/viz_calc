@@ -186,7 +186,7 @@ def histogram(
     if isinstance(bins, str):
         edges, rule = st._bin_edges(values, bins)
     else:
-        edges, rule = np.histogram_bin_edges(values, bins=bins), "user"
+        edges, rule = st._edges(values, bins), "user"
     outside = int(((values < edges[0]) | (values > edges[-1])).sum())  # only given edges can leave values out
 
     facets = with_missing(category_order(data[facet], facet_order), data[facet]) if facet is not None else [None]
@@ -229,10 +229,11 @@ def histogram(
                     scale = {"density": ratio, "percent": 100 * np.mean(width) * ratio,
                              "count": s.size * np.mean(width)}[stat]
                     ax.plot(grid, dens * scale, color=col, lw=1.5)
+            summary = _describe(pd.Series(s))  # the line sits at the table's mean or median; the mean cannot overflow
             if ref_line is not None and s.size:
-                v = {"mean": np.mean, "median": np.median}[ref_line](s) if isinstance(ref_line, str) else float(ref_line)
+                v = summary[ref_line] if isinstance(ref_line, str) else float(ref_line)
                 ax.axvline(v, color=col if hue is not None else foreground(ax), ls="--", lw=1.2)
-            rows.append({"facet": f, "hue": h, **_describe(pd.Series(s))})
+            rows.append({"facet": f, "hue": h, **summary})
             bars.append(pd.DataFrame({"facet": [f] * len(counts), "hue": [h] * len(counts), "bin_left": edges[:-1],
                                       "bin_right": edges[1:], "count": counts, "height": heights}))
         if facet is not None:

@@ -773,6 +773,10 @@ def histogram_bins(x: Sequence[float], rule: Literal["fd", "sturges", "scott", "
     published and can have a fractional width, with values on their edges.
     The other rules are used as published.
 
+    Values too close together for float64 to hold separate bins, such as the
+    int64 values 2**53 + 0 to 6, raise a ``ValueError`` that says to subtract
+    an offset first.
+
     References
     ----------
     Freedman, D., & Diaconis, P. (1981). On the histogram as a density
@@ -784,6 +788,26 @@ def histogram_bins(x: Sequence[float], rule: Literal["fd", "sturges", "scott", "
     return _bin_edges(x, rule)[0]
 
 
+def _edges(x: np.ndarray, bins: Any) -> np.ndarray:
+    """np.histogram_bin_edges, with an error naming the data when float64 cannot hold that many separate bins."""
+    try:
+        edges, error = np.histogram_bin_edges(x, bins=bins), None
+    except ValueError as exc:  # NumPy 2.1 and later; older NumPy returns edges of zero width
+        if "Too many bins for data range" not in str(exc):
+            raise
+        edges, error = None, exc
+    if edges is None or not np.all(np.diff(edges) > 0):
+        with np.errstate(over="ignore"):
+            span = np.ptp(x)
+        if np.isfinite(span):  # a span that overflows is a different problem, left to NumPy
+            raise ValueError(f"x spans {span:g} at a size of {np.max(np.abs(x)):.6g}, too narrow for float64 to "
+                             "hold separate bins; subtract an offset or rescale the values first, e.g. "
+                             "data[x] - data[x].min()") from None
+        if error is not None:
+            raise error
+    return edges
+
+
 def _bin_edges(x: Sequence[float], rule: str) -> tuple[np.ndarray, str]:
     """Bin edges and the rule actually used (FD falls back to Sturges when IQR = 0; whole-number widths on integers)."""
     x = _clean(x, "x")
@@ -792,14 +816,14 @@ def _bin_edges(x: Sequence[float], rule: str) -> tuple[np.ndarray, str]:
     if rule not in ("fd", "sturges", "scott", "auto"):
         raise ValueError(f"rule must be 'fd', 'sturges', 'scott' or 'auto', got {_plain(rule)!r}")
     if rule in ("fd", "auto") and np.ptp(x) == 0:  # one distinct value: the IQR is 0 as well
-        return np.histogram_bin_edges(x, bins="sturges"), "sturges (IQR is 0, so FD is undefined)"
+        return _edges(x, "sturges"), "sturges (IQR is 0, so FD is undefined)"
     if rule in ("fd", "auto") and np.ptp(x) > 0:
         # Decide before calling NumPy, which would try to allocate the huge bin array.
         span = float(np.ptp(x))
         q3, q1 = np.percentile(x, [75, 25])
         iqr = float(q3 - q1)
         if iqr <= 4 * np.spacing(max(abs(q1), abs(q3))):  # zero, or ties differing by rounding only (a few ulps)
-            return np.histogram_bin_edges(x, bins="sturges"), "sturges (IQR is 0, so FD is undefined)"
+            return _edges(x, "sturges"), "sturges (IQR is 0, so FD is undefined)"
         width = 2 * iqr * x.size ** (-1 / 3)
         # Whole numbers (below 2**50, where half-integers are still exact): whole-number widths, half-integer edges.
         # The limit is checked on the rounded count only, since that is what is built (a width below 1 rounds up).
@@ -807,12 +831,12 @@ def _bin_edges(x: Sequence[float], rule: str) -> tuple[np.ndarray, str]:
             width = max(1.0, float(np.floor(width + 0.5)))
             count = int(np.ceil((span + 1) / width))
             if count > 100_000:
-                return np.histogram_bin_edges(x, bins="sturges"), f"sturges (FD would need {count:,} bins)"
+                return _edges(x, "sturges"), f"sturges (FD would need {count:,} bins)"
             return x.min() - 0.5 + width * np.arange(count + 1), "fd (whole-number widths for integer data)"
         n_bins = span / width
         if n_bins > 100_000:
-            return np.histogram_bin_edges(x, bins="sturges"), f"sturges (FD would need {n_bins:,.0f} bins)"
-    return np.histogram_bin_edges(x, bins=rule), rule
+            return _edges(x, "sturges"), f"sturges (FD would need {n_bins:,.0f} bins)"
+    return _edges(x, rule), rule
 
 
 def largest_remainder(values: Sequence[float], total: int) -> np.ndarray:

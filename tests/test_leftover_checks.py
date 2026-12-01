@@ -156,6 +156,21 @@ def test_radar_scales_data_from_the_rows_drawn_only(meas):
         assert t[f"{m}_scaled"].tolist() == pytest.approx(expected.tolist(), abs=1e-12), m
 
 
+@pytest.mark.filterwarnings("error")
+@pytest.mark.parametrize("levels", [
+    [0.1, 0.2],
+    [pd.Timestamp("2024-01-01"), pd.Timestamp("2024-02-01")],
+    [pd.Period("2024-01", "M"), pd.Period("2024-02", "M")],
+], ids=["float32", "dates", "periods"])
+def test_radar_with_dated_or_float32_groups_does_not_warn(levels):
+    # pandas 2.1 to 2.3 warned "The behavior of array concatenation with empty entries is deprecated"
+    d = pd.DataFrame({"g": levels * 3, "a": [1.0, 2, 3, 4, 5, 6], "b": [2.0, 1, 4, 3, 6, 5], "c": [0.0, 1, 0, 1, 0, 2]})
+    if isinstance(levels[0], float):
+        d["g"] = d["g"].astype("float32")
+    t = vc.radar(d, metrics=["a", "b", "c"], group="g").table
+    assert t["a_scaled"].tolist() == pytest.approx([0.4, 0.6])  # means 3 and 4 on the data range 1 to 6
+
+
 def test_radar_still_needs_one_named_group(meas):
     with pytest.raises(ValueError, match="no non-missing values"):
         vc.radar(meas.assign(group=None), metrics=METRICS, group="group")
