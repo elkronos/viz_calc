@@ -298,7 +298,7 @@ def test_upset_autoscales_the_dot_matrix_once(monkeypatch):
     membership = pd.DataFrame(np.arange(400)[:, None] >> np.arange(7) & 1 == 1, columns=list("abcdefg"))
     res = vc.upset(membership, max_intersections=None)
     assert len(res.table) == 127
-    assert len(scaled) < 20  # one per scatter and line call, about 380, when every column autoscales
+    assert len(scaled) < 20  # one per scatter call, 256, when every column autoscales
     assert res.axes[1].get_xlim() == res.axes[0].get_xlim() == pytest.approx((-6.63, 132.63))
 
 

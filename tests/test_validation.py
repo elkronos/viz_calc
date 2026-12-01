@@ -1,6 +1,7 @@
 """Shared validation, thresholds, colours, labels and saving (compare, distribution, multivariate, explore, _core)."""
 
 import inspect
+from datetime import date
 from fractions import Fraction
 from io import BytesIO
 
@@ -341,7 +342,7 @@ def test_repeat_checks_compare_only_entries_that_hash_alike(check):
 
 
 @pytest.mark.parametrize("entries", [
-    [np.datetime64("2024-01-01"), __import__("datetime").date(2024, 1, 1)],  # equal in NumPy, hashed apart
+    [np.datetime64("2024-01-01"), date(2024, 1, 1)],  # equal in NumPy, hashed apart
     [[1], [1]],  # unhashable
     [pd.offsets.Hour(1), pd.Timedelta(hours=1)],  # equal, hashed apart
     # past the year 9999 pandas hashes a Timestamp by its value in its own unit
