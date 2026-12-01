@@ -198,16 +198,21 @@ def _first(values: Any) -> Any:
     return None
 
 
+def _holds_periods(s: pd.Series) -> bool:
+    """Whether *s* holds Periods of one frequency: a period dtype, Period objects, or a Categorical of them."""
+    values = s.cat.categories if isinstance(s.dtype, pd.CategoricalDtype) else s
+    return isinstance(values.dtype, pd.PeriodDtype) or (
+        values.dtype == object and isinstance(_first(values), pd.Period)
+        and pd.api.types.infer_dtype(values, skipna=True) == "period")
+
+
 def _period_times(s: pd.Series, name: str, end: bool) -> pd.Series | None:
     """The start of each period of a column of Periods, or with *end* its end; ``None`` for other columns.
 
     The end of a period is the instant the next one starts, so the periods
     2024-01 to 2024-03 span three whole months.
     """
-    values = s.cat.categories if isinstance(s.dtype, pd.CategoricalDtype) else s
-    if not isinstance(values.dtype, pd.PeriodDtype) and not (
-            values.dtype == object and isinstance(_first(values), pd.Period)
-            and pd.api.types.infer_dtype(values, skipna=True) == "period"):  # Periods of one frequency
+    if not _holds_periods(s):
         return None
     periods = s if isinstance(s.dtype, pd.PeriodDtype) else pd.Series(pd.PeriodIndex(s.to_numpy(dtype=object)),
                                                                         index=s.index)
@@ -793,8 +798,10 @@ def gantt(
     check_has_values(data, task, start, end)
     check_complete(data, start, end)
     d = plain_index(data).copy()
+    # A Period end stands for the end of its period, so an end period just before the start period ends at the start
+    through = _holds_periods(d[end])
     tz = _timeline_columns(d, [start, end], ends=[end])
-    bad = d[d[end] < d[start]]
+    bad = d[(d[end] <= d[start]) if through else (d[end] < d[start])]
     if len(bad):
         raise ValueError(f"end is before start for task(s): {bad[task].tolist()}")
     if today is not None:  # parsed before drawing, so a bad value fails early with a clear message
@@ -895,9 +902,10 @@ def duration_plot(
     d = plain_index(data).copy()
     # dict.fromkeys: the inner window may reuse the outer window's columns, which must be selected once
     columns = list(dict.fromkeys([label, start, end, inner_start, inner_end]))
+    through = [c for c in (end, inner_end) if _holds_periods(d[c])]  # Period ends: see gantt
     tz = _timeline_columns(d, columns[1:], ends=[end, inner_end])
     for s, e in ((start, end), (inner_start, inner_end)):
-        bad = d[d[e] < d[s]]  # missing dates compare False, so empty inner windows pass
+        bad = d[(d[e] <= d[s]) if e in through else (d[e] < d[s])]  # missing dates compare False: empty windows pass
         if len(bad):
             raise ValueError(f"{e!r} is before {s!r} for row(s): {bad[label].tolist()}")
     outside = d[(d[inner_start] < d[start]) | (d[inner_end] > d[end])]  # missing dates compare False here too

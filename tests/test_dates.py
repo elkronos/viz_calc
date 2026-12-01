@@ -253,6 +253,24 @@ def test_period_ends_in_gantt_and_duration_plot_are_the_ends_of_their_periods(fo
     assert res.table["inner_share"].round(4).tolist() == [round(31 / 91, 4), 1.0]
 
 
+@pytest.mark.parametrize("form", list(_AS_PERIODS))
+def test_an_end_period_before_its_start_period_raises(form):
+    # the period 2024-01 ends where 2024-02 starts, so a task from 2024-02 to 2024-01 was drawn as 0 days long
+    as_periods = _AS_PERIODS[form]
+    d = pd.DataFrame({"t": ["a", "b"], "s": as_periods(pd.PeriodIndex(["2024-01", "2024-02"], freq="M")),
+                      "e": as_periods(pd.PeriodIndex(["2024-03", "2024-01"], freq="M"))})
+    with pytest.raises(ValueError, match=re.escape("end is before start for task(s): ['b']")):
+        vc.gantt(d, task="t", start="s", end="e")
+    with pytest.raises(ValueError, match=re.escape("'e' is before 's' for row(s): ['b']")):
+        vc.duration_plot(d, label="t", start="s", end="e", inner_start="s", inner_end="e")
+    d["e"] = as_periods(pd.PeriodIndex(["2024-03", "2024-03"], freq="M"))
+    d["i"], d["j"] = d["e"], as_periods(pd.PeriodIndex(["2024-02", "2024-03"], freq="M"))
+    with pytest.raises(ValueError, match=re.escape("'j' is before 'i' for row(s): ['a']")):
+        vc.duration_plot(d, label="t", start="s", end="e", inner_start="i", inner_end="j")
+    one = vc.gantt(d.assign(e=d["s"]), task="t", start="s", end="e")  # a task within one period lasts that period
+    assert one.table["duration_days"].tolist() == [31.0, 29.0]
+
+
 def test_days_as_periods_count_both_ends():
     d = pd.DataFrame({"t": ["a"], "s": pd.Series(pd.PeriodIndex(["2024-01-01"], freq="D")),
                       "e": pd.Series(pd.PeriodIndex(["2024-01-03"], freq="D"))})
