@@ -1182,7 +1182,8 @@ def test_float64_values_a_few_epsilons_below_the_mean_are_classified_alike():
     d = pd.DataFrame({"g": list("abcdef"), "x": x, "y": [1.0, 2, 3, 4, 5, 6]})
     assert vc.centered_bar(d, x="g", y="x").table["n_above"].iloc[0] == 0
     assert vc.quadrant_plot(d, x="x", y="y", standardize=False).table.set_index("quadrant").loc["low x, low y", "n"] == 2
-    b = pd.DataFrame({"g": list("abcdef"), "x": [1 - 17 * eps / 2, 0.5 + 17 * eps / 2, 1.0, 1.5, 2.0, 0.0]})
+    # two equal rows per group, as Matplotlib 3.7 warns on the error bars of a single row
+    b = pd.DataFrame({"g": list("abcdef") * 2, "x": [1 - 17 * eps / 2, 0.5 + 17 * eps / 2, 1.0, 1.5, 2.0, 0.0] * 2})
     assert vc.benchmark_bar(b, x="g", y="x", classify="mean").table["status"].iloc[0] == "below"
 
 
