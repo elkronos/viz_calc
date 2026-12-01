@@ -382,7 +382,7 @@ def _api_objects() -> dict[str, object]:
 def test_api_docstrings_use_links_the_api_page_renders():
     # mkdocstrings reads Markdown: a Sphinx role such as :func:`gantt` shows up as the literal text ":func:gantt"
     objs = _api_objects()
-    for name, obj in objs.items():
+    for name, obj in {**objs, "viz_calc.stats": stats, "viz_calc.datasets": datasets}.items():  # modules: page text
         doc = inspect.getdoc(obj) or ""
         assert not re.search(r":\w+:`", doc), f"{name} has a Sphinx role: {re.search(r':[a-z]+:`[^`]*`', doc)[0]}"
         for target in re.findall(r"\]\[([\w.]+)\]", doc):  # [`text`][viz_calc.name] links to another API entry
