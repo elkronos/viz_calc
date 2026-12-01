@@ -274,11 +274,9 @@ def with_full_labels(*names: str, lists: Sequence[str] = ()) -> Callable[[Callab
     column are passed on as given, and so is a list with an entry that is
     no label of *data*, such as bullet's numeric band limits.
 
-    The charts that select a list of columns, drop rows by subset, add a
-    column, group or read a row by such a name use it, as pandas fails,
-    warns or returns a Series there for the first level. The charts that
-    read each column by itself work with ``"g"`` as pandas selects it and
-    keep the caller's name in their table and text, so they do not use it.
+    The functions whose call by first level failed inside pandas, warned,
+    or wrote a Series as a label use it. The others select such a name as
+    pandas does and keep the caller's name in their table and text.
     """
     def decorate(func: Callable[P, R]) -> Callable[P, R]:
         signature = inspect.signature(func)

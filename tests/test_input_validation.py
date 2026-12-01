@@ -649,8 +649,8 @@ def test_each_function_that_takes_columns_has_a_reset_index_call():
 
 @pytest.mark.parametrize("name", COLUMN_FUNCTIONS)
 def test_a_reset_index_column_named_by_its_first_level_works_as_by_its_full_label(name):
-    # Charts that select a list of columns, drop rows by subset, add a column, group or read a row by the name failed
-    # inside pandas with the first level, warned where the full label does not, or wrote a Series as a label
+    # The RESOLVED functions failed inside pandas with the first level, warned where the full label does not, or wrote
+    # a Series as a label
     if name in ("network_map", "sankey"):
         pytest.importorskip({"network_map": "networkx", "sankey": "plotly"}[name])
     call = RESET_CALLS[name]
