@@ -129,9 +129,6 @@ def _unparsed(s: pd.Series, values: Any, name: str, dayfirst: bool) -> str:
     *values* is *s*, or its categories for a Categorical.
     """
     kind = pd.api.types.infer_dtype(values, skipna=True)
-    if kind == "period":
-        return (f"column {name!r} holds periods ({values.dtype}), not dates; convert them first, e.g. "
-                f"data[{name!r}].dt.to_timestamp() for the start of each period")
     if kind in ("boolean", "timedelta", "timedelta64", "interval", "time"):
         return f"column {name!r} holds {kind} values ({values.dtype}), which cannot be read as dates"
     present = s.notna().to_numpy()
@@ -172,7 +169,37 @@ def _unparsed(s: pd.Series, values: Any, name: str, dayfirst: bool) -> str:
             "use one consistent format, ideally ISO 8601 (YYYY-MM-DD or YYYY-MM-DD HH:MM[+HH:MM])")
 
 
-def _dates(s: pd.Series, name: str, keep_tz: bool = False, dayfirst: bool = False) -> pd.Series:
+def _first(values: Any) -> Any:
+    """The first non-missing value of *values* (a Series or an Index), or ``None``."""
+    for v in values:  # most columns have one in their first row
+        if not (pd.api.types.is_scalar(v) and pd.isna(v)):
+            return v
+    return None
+
+
+def _period_times(s: pd.Series, name: str, end: bool) -> pd.Series | None:
+    """The start of each period of a column of Periods, or with *end* its end; ``None`` for other columns.
+
+    The end of a period is the instant the next one starts, so the periods
+    2024-01 to 2024-03 span three whole months.
+    """
+    values = s.cat.categories if isinstance(s.dtype, pd.CategoricalDtype) else s
+    if not isinstance(values.dtype, pd.PeriodDtype) and not (
+            values.dtype == object and isinstance(_first(values), pd.Period)
+            and pd.api.types.infer_dtype(values, skipna=True) == "period"):  # Periods of one frequency
+        return None
+    periods = s if isinstance(s.dtype, pd.PeriodDtype) else pd.Series(pd.PeriodIndex(s.to_numpy(dtype=object)),
+                                                                        index=s.index)
+    try:
+        return (periods + 1 if end else periods).dt.start_time
+    except pd.errors.OutOfBoundsDatetime as exc:  # pandas 2 times periods in nanoseconds
+        raise ValueError(f"column {name!r} holds periods from {periods.min()} to {periods.max()}, but pandas "
+                         f"{pd.__version__} reads only dates from {pd.Timestamp.min:%Y-%m-%d} to "
+                         f"{pd.Timestamp.max:%Y-%m-%d}") from exc
+
+
+def _dates(s: pd.Series, name: str, keep_tz: bool = False, dayfirst: bool = False,
+           period_end: bool = False) -> pd.Series:
     """Parse *s* to datetimes, strictly.
 
     Accepts datetime columns (Arrow-backed ones too), strings pandas can
@@ -192,6 +219,9 @@ def _dates(s: pd.Series, name: str, keep_tz: bool = False, dayfirst: bool = Fals
     With ``dayfirst=True`` numeric dates such as ``"05/01/2021"`` are read
     day first (5 January). It is not meant for ISO 8601 strings, which
     pandas would then read as year-day-month.
+
+    A column of Periods is read as the start of each period, or with
+    ``period_end=True`` as its end (the start of the next period).
 
     A column that does not parse raises a ``ValueError`` naming its first
     value that fails, with its row label, and why it fails. Text dates
@@ -216,6 +246,9 @@ def _dates(s: pd.Series, name: str, keep_tz: bool = False, dayfirst: bool = Fals
     s = _numpy_dates(s)
     if s.notna().sum() == 0:  # e.g. a blank CSV column read as float NaN: nothing to parse
         return pd.Series(pd.NaT, index=s.index, dtype="datetime64[ns]")
+    periods = _period_times(s, name, end=period_end)
+    if periods is not None:
+        return periods
     values = s.cat.categories if isinstance(s.dtype, pd.CategoricalDtype) else s
     numeric = pd.api.types.is_numeric_dtype(values) and not pd.api.types.is_bool_dtype(values)
     if not numeric and values.dtype == object:  # any number among dates, e.g. an Excel serial in one cell
@@ -330,7 +363,8 @@ def period_bars(
     average of the bars over *trend_window* periods. Periods with no data are
     kept (as zero for sums/counts, a gap otherwise), so every period has a
     slot and the axis spacing follows time. Calendar periods are used (a
-    month is a month, not 30 days).
+    month is a month, not 30 days). A *date* column of ``Period`` values
+    stands for the start of each period.
 
     The table has one row per period: ``value`` (the statistic), ``n`` (the
     number of non-missing values behind it, which is what ``count`` counts),
@@ -412,7 +446,8 @@ def timeseries_fill(
     Shading is interpolated at the crossing points, so the colour switches
     exactly where the lines cross. Duplicate time stamps are averaged, with
     correctly rounded means, so their row order cannot change the leader.
-    The ``info`` reports the number of crossovers.
+    The ``info`` reports the number of crossovers. A *time* column of
+    ``Period`` values stands for the start of each period.
 
     Parameters
     ----------
@@ -528,7 +563,8 @@ def calendar_heatmap(
     Days without data are drawn in *missing_color* so they are not confused
     with zero. One colour scale is shared across years. Years without any
     dated rows get no row, so a stray placeholder date such as
-    ``1900-01-01`` adds one row, not one for every year in between.
+    ``1900-01-01`` adds one row, not one for every year in between. A
+    *date* column of ``Period`` values stands for the start of each period.
 
     Parameters
     ----------
@@ -611,10 +647,13 @@ def _check_distinct(**roles: Any) -> None:
         seen[column] = role
 
 
-def _timeline_columns(d: pd.DataFrame, columns: Sequence[str]) -> Any:
-    """Parse timeline columns keeping time zones; return the zone used to label the axis."""
+def _timeline_columns(d: pd.DataFrame, columns: Sequence[str], ends: Sequence[str]) -> Any:
+    """Parse timeline columns keeping time zones; return the zone used to label the axis.
+
+    Periods in the columns listed in *ends* stand for the end of each period.
+    """
     for c in columns:
-        d[c] = _dates(d[c], c, keep_tz=True)
+        d[c] = _dates(d[c], c, keep_tz=True, period_end=c in ends)
     used = [c for c in columns if d[c].notna().any()]  # an all-empty column has no zone to compare
     zones = [getattr(d[c].dtype, "tz", None) for c in used]
     if any(z is None for z in zones) and any(z is not None for z in zones):
@@ -669,7 +708,9 @@ def gantt(
     *start* or *end* keep their row, with no bar and a missing
     ``duration_days``; ``info["missing_start_or_end"]`` counts them. No
     column may be named ``"duration_days"``, which names the table's own
-    column.
+    column. A ``Period`` in *start* stands for the start of its period, and
+    one in *end* for its end, the start of the next period, so a task from
+    the period 2024-01 to the period 2024-03 lasts 91 days.
     """
     check_dataframe(data, [task, start, end, group])
     check_choice("sort", sort, [True, False])
@@ -679,7 +720,7 @@ def gantt(
     check_has_values(data, task, start, end)
     check_complete(data, start, end)
     d = plain_index(data).copy()
-    tz = _timeline_columns(d, [start, end])
+    tz = _timeline_columns(d, [start, end], ends=[end])
     bad = d[d[end] < d[start]]
     if len(bad):
         raise ValueError(f"end is before start for task(s): {bad[task].tolist()}")
@@ -758,7 +799,9 @@ def duration_plot(
     different columns; an inner window may reuse *start* and *end* (active
     for the whole period). No column may be named ``"outer_days"``,
     ``"inner_days"`` or ``"inner_share"``, which name the table's own
-    columns.
+    columns. A ``Period`` stands for the start of its period in *start* and
+    *inner_start*, and for its end (the start of the next period) in *end*
+    and *inner_end*.
 
     Parameters
     ----------
@@ -779,7 +822,7 @@ def duration_plot(
     d = plain_index(data).copy()
     # dict.fromkeys: the inner window may reuse the outer window's columns, which must be selected once
     columns = list(dict.fromkeys([label, start, end, inner_start, inner_end]))
-    tz = _timeline_columns(d, columns[1:])
+    tz = _timeline_columns(d, columns[1:], ends=[end, inner_end])
     for s, e in ((start, end), (inner_start, inner_end)):
         bad = d[d[e] < d[s]]  # missing dates compare False, so empty inner windows pass
         if len(bad):
