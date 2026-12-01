@@ -871,7 +871,9 @@
 - The Conventions in Getting started say how tied values and levels of mixed
   types are ordered, and how missing labels, look-alike levels, empty or
   underscore levels and control characters are labelled. The Colours table says
-  that a qualitative colormap needs at least one colour per group.
+  that a qualitative colormap needs at least one colour per group, and the
+  "Text in charts" section that `profile_bars` and `profile_boxes` cut labels
+  longer than 30 characters.
 - `network_map`'s docstring says how communities are numbered and that the
   partition and layout can change with the row order for the same seed.
 - `largest_remainder`, `waffle`, docs/getting-started.md and docs/methodology.md

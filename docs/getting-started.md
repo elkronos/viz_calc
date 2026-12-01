@@ -117,6 +117,10 @@ These functions have no `ax=` and always create their own figure:
 ## Text in charts
 
 Category values, column names and the labels you pass are drawn as written.
+`profile_bars` and `profile_boxes` cut tick labels, and the column names in
+titles, that are longer than 30 characters to 30, with an ellipsis in place of
+the middle, unless two ticks of a chart would then read the same; `res.table`
+keeps the full text.
 Matplotlib reads text with a pair of `$` as mathtext, so a price band such as
 `$5-$10` would lose its dollar signs and `$a^$` would raise an error when the
 figure is drawn or saved. Wherever text a chart draws holds a `$`, mathtext is

@@ -264,6 +264,21 @@ def test_ax_claims_match_signatures():
             assert "ax" in _params(name), f"{name} has no ax= but is not listed as creating its own figure"
 
 
+def test_text_in_charts_names_the_profile_label_cut():
+    section = _section(_read("docs/getting-started.md"), "## Text in charts")
+    assert "longer than 30 characters to 30" in section
+    assert [n for n in re.findall(r"`(\w+)`", section) if n.startswith("profile_")] == ["profile_bars", "profile_boxes"]
+    name = "c" * 45
+    d = pd.DataFrame({name: ["A" * 40 + "x", "A" * 40 + "y", "short"] * 3, "y": range(9)})
+    bars = vc.profile_bars(d, columns=[name])
+    boxes = vc.profile_boxes(d, categorical=[name], numeric=["y"])
+    for res in (bars, boxes):
+        ax = res.figure[0].axes[0]
+        assert [len(t.get_text()) for t in ax.get_xticklabels()] == [30, 30, 5]
+        assert "c" * 15 + "\u2026" + "c" * 14 + "  (" in ax.get_title(loc="left")
+    assert bars.table["column"].iloc[0] == boxes.table["categorical"].iloc[0] == name
+
+
 def test_conventions_note_matches_signatures():
     section = _section(_read("docs/getting-started.md"), "## Conventions")
     for token in re.findall(r"`([^`]+)`", section):  # every name is a chart function or one of their arguments
