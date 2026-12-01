@@ -310,7 +310,7 @@ def network_map(
     implementation. Node size encodes *size_by* (``"degree"``, ``"strength"``
     or ``"betweenness"``); colour encodes community.
     The layout is seeded so it is reproducible (*seed* is ``None`` or an
-    ``int`` from 0 to 2**32 - 1, as networkx takes it). Rows missing *source*
+    ``int`` from 0 to ``2**32 - 1``, as networkx takes it). Rows missing *source*
     or *target* are left out, whatever their weight. Repeated edges (including
     B→A after A→B in an undirected graph) are merged, summing their weights;
     missing weights raise an error. Weighted betweenness uses 1/weight as edge
@@ -329,8 +329,8 @@ def network_map(
     and the result does not depend on row order. If a shortest path's length
     (the sum of 1/weight along it) exceeds the largest float, a
     ``ValueError`` asks for the weights to be rescaled, as does a node
-    strength above the largest float. If the largest weight is above 2**256
-    or below 2**-256, the weights are divided or multiplied by a power of two
+    strength above the largest float. If the largest weight is above ``2**256``
+    or below ``2**-256``, the weights are divided or multiplied by a power of two
     for community detection and the layout, which would otherwise overflow
     or underflow to zero; this is exact and does not change modularity.
     ``info["betweenness_arithmetic"]`` says which was used and

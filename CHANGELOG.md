@@ -381,7 +381,7 @@
   for float64 to hold separate bins, such as the int64 values 2⁵³ + 0 to 6:
   NumPy 2.1 and later raised "Too many bins for data range", and older NumPy
   gave bins of zero width. They now raise a `ValueError` that gives the span and
-  size of the values and says to subtract an offset first.
+  size of the values and says to subtract an offset or rescale the values first.
 - `profile_scatters` and `quadrant_plot(standardize=False)` let NumPy's
   "Polyfit may be poorly conditioned" warning through for values with a large
   offset next to a small spread, such as the int64 values 2⁵³ + 0 to 15 or
@@ -393,7 +393,10 @@
   or above their mean 2⁵⁰ + 1, and for int64 values from 2⁵³ to 2⁵³ + 30 it
   counted every value at or above the mean and `quadrant_plot` raised "every
   point of 'v' is on one side of its mean". Integer columns, nullable and
-  unsigned ones too, are now compared with their mean exactly.
+  unsigned ones too, are now compared with their mean exactly. `quadrant_plot`
+  raises a `ValueError` that says to subtract an offset first when float64
+  stores a column's different integers as one number, such as the int64 values
+  2⁶² + 0 to 15, which it drew as an empty chart.
 - `histogram(alpha=)`, `ridgeplot(overlap=)` and `to_pptx(dpi=)` accepted a
   `Decimal`, `Fraction` or 0-d array in their range check and then failed inside
   Matplotlib or in arithmetic with a `TypeError`. They now use the checked
@@ -486,6 +489,9 @@
   in a frame, or every bubble of a frame without `color`, had no size. A bubble
   without x, y or size is now left out of its frame, and every colour group
   keeps its legend entry in every frame.
+- `animated_bubble` writes the values of an integer `label` column as "10", not
+  "10.0", also in a frame whose other columns are all numeric, where it read
+  each row as floats.
 - The `value` column of the `waffle` and `nested_pie` tables is int64 or float64
   for nullable (`Int64`, `Float64`, `boolean`) input. On pandas 2.0 and 2.1 it
   was object for `waffle`, so `select_dtypes("number")` dropped it, and on every
@@ -610,8 +616,10 @@
   unsorted. A label that names only the first level of a MultiIndex column
   gets an error that gives the column's full label: `histogram(x="z")` on a
   column `("z", "score")` reported "column(s) must be numeric: ['z']". A column
-  whose other levels are empty, such as `("g", "")` from `reset_index`, is
-  still selected by its first level, as pandas selects it.
+  whose other levels are empty, such as `("g", "")` from `reset_index`, can be
+  named by its first level in every chart, also next to full tuples, where
+  several charts failed inside pandas with a `KeyError` or `ValueError`, let a
+  pandas warning through or wrote a Series as a label.
 - `None` in a list of columns (`profile_boxes(categorical=[None])`,
   `correlogram(columns=[...])`, `pca(features=[...])`, ...) raises a
   `ValueError` that says it names no column, instead of a pandas `KeyError`
@@ -626,11 +634,13 @@
   tuple as a list of values, so they failed with "Lengths of operands do not
   match", "Cannot broadcast np.ndarray with operand of type list" or "All arrays
   must be of the same length".
-- `lollipop` takes a column whose levels pandas cannot sort against each other,
-  such as numbers next to dates or tuples next to numbers; it failed with
-  pandas' "'<' not supported between instances of 'Timestamp' and 'int'". On
-  pandas 3 it also warned for tuples next to text ("Constructing a DataFrame
-  from a list of sequences with mismatched lengths is deprecated").
+- `stacked_percentages` and `lollipop` take a column whose levels pandas cannot
+  sort against each other, such as numbers next to dates or tuples next to
+  numbers: `stacked_percentages` drew the chart and then failed, and `lollipop`
+  failed, with pandas' "'<' not supported between instances of 'Timestamp' and
+  'int'". With tuples next to text, pandas 3 also gave a `Pandas4Warning` in
+  `stacked_percentages`, and `lollipop` warned "Constructing a DataFrame from a
+  list of sequences with mismatched lengths is deprecated".
 - `circular_bar(inner_radius=)`, the `min_label=` of `donut_grid` and
   `stacked_percentages`, and `timeseries_fill(alpha=)` accept a `Fraction` or a
   `Decimal` and use it as a float: `inner_radius=Fraction(1, 2)` failed with
@@ -646,10 +656,10 @@
 - Frames with MultiIndex columns work in `lollipop`, `sankey`, `radar` and
   `divergent_bar` (which failed with "Cannot subset columns with a tuple" or
   "Length of new names must be 1, got 2"), in `timeseries_fill` on Matplotlib
-  3.11 ("label must be scalar"), in `gantt` and `duration_plot` on pandas 3
-  without a `Pandas4Warning`, and in `donut_grid` on pandas 2.0 ("'MultiIndex'
-  object has no attribute '_data'"), as they already did in `pca` and
-  `network_map`: a column is named by its full tuple label.
+  3.11 ("label must be scalar"), in `gantt`, `duration_plot`, `funnel` and
+  `dumbbell` on pandas 3 without a `Pandas4Warning`, and in `donut_grid` on
+  pandas 2.0 ("'MultiIndex' object has no attribute '_data'"), as they already
+  did in `pca` and `network_map`: a column is named by its full tuple label.
 - `benchmark_bar`, `centered_bar` and `quadrant_plot` classify float32 and
   float16 values (nullable `Float32` too) as they do the same values in float64.
   A float32 0.7 is 0.699999988, so `centered_bar(threshold=0.7)` counted 0 of 4
@@ -896,13 +906,13 @@
 - The Conventions section of Getting started says how column labels are matched
   (a label repeated in the frame, or 0 next to False, raises an error when a
   chart uses it, and with pandas 2 a repeated MultiIndex tuple makes every
-  column raise; a column labelled `None` cannot be used in any role; a column
-  of a frame with MultiIndex columns is named by its full tuple, or by its
-  first level when its other levels are empty, as after `reset_index`), that
-  complex columns are rejected and which charts raise when no row holds the
-  values they need. The Colours section says which colour arguments are
-  checked, and the first example says to convert a polars DataFrame or a
-  pyarrow Table with `.to_pandas()`.
+  column named by its full tuple raise; a column labelled `None` cannot be used
+  in any role; a column of a frame with MultiIndex columns is named by its full
+  tuple, or by its first level when its other levels are empty, as after
+  `reset_index`), that complex columns are rejected and which charts raise when
+  no row holds the values they need. The Colours section says which colour
+  arguments are checked, and the first example says to convert a polars
+  DataFrame or a pyarrow Table with `.to_pandas()`.
 - The `viz_calc.stats` module docstring says what the functions take as samples,
   `correlation_test`, `wilson_ci` and `compare_correlations_test` say how their
   arguments pair up, and the methodology page lists the values `bw_method`
@@ -932,6 +942,9 @@
   works: every |r| above 0.999999, not only ±1, is treated as 0.999999.
 - docs/methodology.md lists the charts whose group means are correctly rounded
   and the statistics that rescale by a power of two.
+- The API page shows the powers of two in the `network_map` docstring as
+  written (`2**32 - 1`, `2**256`, `2**-256`). Markdown read their asterisks as
+  bold, so the page printed "2256" and set the text between two powers in bold.
 
 ### Development
 - CI also runs every Monday against the newest dependency releases, and can be

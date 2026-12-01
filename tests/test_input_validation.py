@@ -1,6 +1,7 @@
 """Input checks shared by the charts: column roles, infinite and missing values, read-only columns, sums."""
 
 import contextlib
+import inspect
 import re
 import types
 import warnings
@@ -12,6 +13,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import pytest
+from matplotlib.figure import Figure
+from matplotlib.text import Text
 
 import viz_calc as vc
 from viz_calc import _core, datasets
@@ -424,10 +427,307 @@ def test_a_partial_label_that_matches_one_column_is_named_with_that_column():
         vc.histogram(d, x="m")
 
 
+@pytest.mark.parametrize("chart", ["quadrant_plot", "timeseries_fill", "gantt", "duration_plot", "radar",
+                                   "animated_bubble"])
+def test_reset_index_columns_named_by_their_first_level_draw_as_by_their_full_label(chart):
+    rng = np.random.default_rng(7)
+    d = pd.DataFrame({"g": list("abc"), "h": list("pqp"), "x": rng.normal(size=3), "y": rng.normal(size=3),
+                      "z": rng.normal(size=3), "w": [1.0, 2, 3], "t0": pd.date_range("2024-01-01", periods=3),
+                      "t1": pd.date_range("2024-01-03", periods=3)})
+    d.columns = pd.MultiIndex.from_tuples([(c, "") for c in d.columns])  # as reset_index leaves them
+    calls = {
+        "quadrant_plot": lambda k: vc.quadrant_plot(d, x=k("x"), y=k("y")),
+        "timeseries_fill": lambda k: vc.timeseries_fill(d, time=k("t0"), series=[k("x"), k("y")]),
+        "gantt": lambda k: vc.gantt(d, task=k("g"), start=k("t0"), end=k("t1")),
+        "duration_plot": lambda k: vc.duration_plot(d, label=k("g"), start=k("t0"), end=k("t1"), inner_start=k("t0"),
+                                                    inner_end=k("t1")),
+        "radar": lambda k: vc.radar(d, metrics=[k("x"), k("y"), k("z")], group=k("g")),
+        "animated_bubble": lambda k: vc.animated_bubble(d, time=k("h"), x=k("x"), y=k("y"), size=k("w"),
+                                                        label=k("g")),
+    }
+    by_first, by_full = calls[chart](lambda c: c), calls[chart](lambda c: (c, ""))
+    assert by_first.table.shape == by_full.table.shape
+    for name in ("number", "datetime"):
+        np.testing.assert_array_equal(by_first.table.select_dtypes(name).to_numpy(),
+                                      by_full.table.select_dtypes(name).to_numpy())
+    assert [t.get_text() for t in by_first.axes.texts] == [t.get_text() for t in by_full.axes.texts]
+
+
 def test_a_reset_index_column_is_found_by_its_first_level():
     d = pd.DataFrame({"g": list("aabbc"), "v": [1.0, 2, 3, 4, 5]})
     agg = d.groupby("g").agg({"v": ["mean", "count"]}).reset_index()
     assert vc.waffle(agg, category="g", value=("v", "count")).table["g"].tolist() == ["a", "b", "c"]
+
+
+@pytest.mark.parametrize("chart", ["divergent_bar", "raincloud", "circular_bar", "timeseries_fill", "gantt",
+                                   "duration_plot", "profile_boxes"])
+def test_a_first_level_name_works_next_to_full_tuples(chart):
+    # groupby(...).agg(...).reset_index() leaves ("g", "") next to ("x", "mean"): "g" passed the label check, then the
+    # list ["g", ("x", "mean")] failed inside pandas with KeyError
+    d = pd.DataFrame({"g": list("abcd"), "x": [1.0, 3, 2, 5], "y": [2.0, 1, 4, 3],
+                      "t0": pd.date_range("2024-01-01", periods=4), "t1": pd.date_range("2024-01-03", periods=4)})
+    d.columns = pd.MultiIndex.from_tuples([(c, "") if c in ("g", "t0") else (c, "mean") for c in d.columns])
+    calls = {
+        "divergent_bar": lambda k: vc.divergent_bar(d, category=k("g"), left=k("x"), right=k("y")),
+        "raincloud": lambda k: vc.raincloud(d, x=k("g"), y=k("x")),
+        "circular_bar": lambda k: vc.circular_bar(d, label=k("g"), value=k("x")),
+        "timeseries_fill": lambda k: vc.timeseries_fill(d, time=k("t0"), series=[k("x"), k("y")]),
+        "gantt": lambda k: vc.gantt(d, task=k("g"), start=k("t0"), end=k("t1")),
+        "duration_plot": lambda k: vc.duration_plot(d, label=k("g"), start=k("t0"), end=k("t1"), inner_start=k("t0"),
+                                                    inner_end=k("t1")),
+        "profile_boxes": lambda k: vc.profile_boxes(d, numeric=[k("x")], categorical=[k("g")]),
+    }
+    mixed = calls[chart](lambda c: c if c in ("g", "t0") else (c, "mean"))
+    full = calls[chart](lambda c: (c, "") if c in ("g", "t0") else (c, "mean"))
+    assert mixed.table.shape == full.table.shape
+    np.testing.assert_array_equal(mixed.table.select_dtypes("number").to_numpy(),
+                                  full.table.select_dtypes("number").to_numpy())
+
+
+@pytest.mark.parametrize("call", [
+    lambda d, agg: vc.raincloud(d, "g", ("y", "v")),
+    lambda d, agg: vc.quadrant_plot(d, ("y", "v"), ("a", "v"), label="g"),
+    lambda d, agg: vc.dumbbell(agg, "g", ("y", "mean"), ("y", "max")),
+    lambda d, agg: vc.funnel(agg, "g", ("y", "max")),
+], ids=["raincloud", "quadrant_plot", "dumbbell", "funnel"])
+def test_a_reset_index_column_is_found_by_its_first_level_next_to_full_labels(call):
+    # A first-level label in a list of tuples reached pandas, which raised KeyError: "[('y', 'v')] not in index"
+    rng = np.random.default_rng(0)
+    d = pd.DataFrame({"g": list("abc") * 10, "y": rng.normal(size=30), "a": rng.normal(size=30)})
+    agg = d.groupby("g").agg({"y": ["mean", "max"]}).reset_index()
+    d.columns = pd.MultiIndex.from_tuples([("g", ""), ("y", "v"), ("a", "v")])
+    assert len(call(d, agg).table)
+
+
+# groupby(...).agg(...).reset_index() leaves its keys as ("id", ""), ("g", ""), ... next to ("v", "mean") and the
+# other aggregates; each call below names the keys with k, by their first level or by their full label
+_KEYS = pd.DataFrame({"id": [f"t{i:02d}" for i in range(24)], "g": list("abc") * 8, "h": list("pq") * 12,
+                      "d": pd.date_range("2024-01-01", periods=24, freq="5D"),
+                      "n": np.random.default_rng(3).permutation(24) + 1})
+_KEYS["e"] = _KEYS["d"] + pd.to_timedelta(np.random.default_rng(4).integers(2, 9, 24), unit="D")
+_RAW = pd.concat([_KEYS, _KEYS], ignore_index=True).assign(v=np.random.default_rng(5).normal(10, 2, 48),
+                                                           w=np.random.default_rng(6).uniform(1, 5, 48))
+RESET = _RAW.groupby(["id", "g", "h", "d", "e", "n"]).agg({"v": ["mean", "max"], "w": ["mean", "sum"]}).reset_index()
+_V, _VMAX, _W, _WSUM = ("v", "mean"), ("v", "max"), ("w", "mean"), ("w", "sum")
+RESET_CALLS = {
+    "estimation_plot": lambda d, k: vc.estimation_plot(d, x=k("g"), y=_V, n_resamples=200),
+    "benchmark_bar": lambda d, k: vc.benchmark_bar(d, x=k("g"), y=_V),
+    "lollipop": lambda d, k: vc.lollipop(d, x=k("g"), y=_V),
+    "dumbbell": lambda d, k: vc.dumbbell(d, label=k("id"), start=k("n"), end=_VMAX),
+    "divergent_bar": lambda d, k: vc.divergent_bar(d, category=k("id"), left=k("n"), right=_W),
+    "centered_bar": lambda d, k: vc.centered_bar(d, x=k("g"), y=_V),
+    "likert": lambda d, k: vc.likert(d, items=[k("g"), k("h")], levels=["a", "b", "c", "p", "q"]),
+    "correlogram": lambda d, k: vc.correlogram(d, columns=[k("n"), _V, _W]),
+    "compare_correlations": lambda d, k: vc.compare_correlations(d, group=k("h"), columns=[k("n"), _V, _W]),
+    "quadrant_plot": lambda d, k: vc.quadrant_plot(d, x=k("n"), y=_V, label=k("id")),
+    "histogram": lambda d, k: vc.histogram(d, x=_V, hue=k("h"), facet=k("g")),
+    "ridgeplot": lambda d, k: vc.ridgeplot(d, x=_V, group=k("g")),
+    "raincloud": lambda d, k: vc.raincloud(d, x=k("g"), y=_V),
+    "waffle": lambda d, k: vc.waffle(d, category=k("g"), value=_WSUM),
+    "percent_grid": lambda d, k: vc.percent_grid(d, column=k("h"), success="p", facet=k("g")),
+    "stacked_percentages": lambda d, k: vc.stacked_percentages(d, group=k("g"), category=k("h")),
+    "donut_grid": lambda d, k: vc.donut_grid(d.head(4), columns=[k("n"), _WSUM]),
+    "nested_pie": lambda d, k: vc.nested_pie(d, outer=k("g"), inner=k("h"), value=_WSUM),
+    "circular_bar": lambda d, k: vc.circular_bar(d, label=k("id"), value=_WSUM, group=k("g")),
+    "waterfall": lambda d, k: vc.waterfall(d, label=k("id"), value=_V),
+    "funnel": lambda d, k: vc.funnel(d, stage=k("id"), value=_WSUM),
+    "bullet": lambda d, k: vc.bullet(d.head(3), label=k("id"), value=_V, target=k("n"), bands=[_VMAX, k("n")]),
+    "period_bars": lambda d, k: vc.period_bars(d, date=k("d"), value=_V),
+    "timeseries_fill": lambda d, k: vc.timeseries_fill(d, time=k("d"), series=[k("n"), _V]),
+    "calendar_heatmap": lambda d, k: vc.calendar_heatmap(d, date=k("d"), value=_V),
+    "gantt": lambda d, k: vc.gantt(d, task=k("id"), start=k("d"), end=k("e"), group=k("g")),
+    "duration_plot": lambda d, k: vc.duration_plot(d, label=k("id"), start=k("d"), end=k("e"), inner_start=k("d"),
+                                                   inner_end=k("e")),
+    "animated_bubble": lambda d, k: vc.animated_bubble(d, time=k("h"), x=k("n"), y=_V, size=_WSUM, color=k("g"),
+                                                       label=k("id")),
+    "pca": lambda d, k: vc.pca(d, features=[k("n"), _V, _W]),
+    "pca_plot": lambda d, k: vc.pca_plot(d, features=[k("n"), _V, _W], group=k("g")),
+    "radar": lambda d, k: vc.radar(d, metrics=[k("n"), _V, _W], group=k("g")),
+    "network_map": lambda d, k: vc.network_map(d, source=k("g"), target=k("h"), weight=_WSUM),
+    "sankey": lambda d, k: vc.sankey(d, source=k("g"), target=k("h"), value=_WSUM),
+    "profile_bars": lambda d, k: vc.profile_bars(d, columns=[k("g"), k("h")]),
+    "profile_boxes": lambda d, k: vc.profile_boxes(d, categorical=[k("g")], numeric=[k("n"), _V]),
+    "profile_scatters": lambda d, k: vc.profile_scatters(d, columns=[k("n"), _V, _W]),
+}
+
+
+def _takes_columns(func):
+    return inspect.isfunction(func) and "data" in inspect.signature(func).parameters
+
+
+#: Every public function that takes column names of a frame.
+COLUMN_FUNCTIONS = [n for n in vc.__all__ if _takes_columns(getattr(vc, n))] + [
+    n for n, f in vars(st).items() if not n.startswith("_") and _takes_columns(f) and f.__module__ == st.__name__]
+
+#: The functions whose call by first level failed before they resolved such a name to its full label: pandas raised
+#: (KeyError, "truth value of a Series is ambiguous", "setting an array element with a sequence"), compare_correlations
+#: warned, bullet wrote a Series as a label.
+#: The others drew with the first level and keep the caller's name in their table, info and text.
+RESOLVED = ["dumbbell", "divergent_bar", "compare_correlations", "quadrant_plot", "raincloud", "donut_grid",
+            "circular_bar", "funnel", "bullet", "timeseries_fill", "gantt", "duration_plot", "animated_bubble", "pca",
+            "pca_plot", "radar", "profile_boxes", "profile_scatters"]
+_FIRST_LEVEL = {(c, ""): c for c in _KEYS.columns}
+
+
+def _recorded(call):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = call()
+    return result, {(w.category, str(w.message)) for w in caught}
+
+
+def _texts(res):
+    texts = []
+    for figure in res.figure if isinstance(res.figure, list) else [res.figure]:
+        if isinstance(figure, Figure):
+            figure.canvas.draw()  # tick labels get their text when drawn
+            texts += [t.get_text() for t in figure.findobj(Text)]
+        else:  # a Plotly figure
+            texts.append(figure.to_json())
+    return texts
+
+
+def _assert_same(a, b):
+    if isinstance(a, pd.DataFrame):
+        pd.testing.assert_frame_equal(a, b)
+    elif isinstance(a, pd.Series):
+        pd.testing.assert_series_equal(a, b)
+    elif isinstance(a, np.ndarray):
+        np.testing.assert_array_equal(a, b)
+    elif isinstance(a, dict):
+        assert list(a) == list(b)
+        for key in a:
+            _assert_same(a[key], b[key])
+    elif isinstance(a, (list, tuple)):
+        assert type(a) is type(b) and len(a) == len(b)
+        for x, y in zip(a, b):
+            _assert_same(x, y)
+    elif pd.api.types.is_scalar(a):
+        assert pd.isna(b) if pd.isna(a) else a == b, (a, b)
+    else:  # a figure, a graph or an animation
+        assert type(a) is type(b)
+
+
+def _by_first_level(obj):
+    # obj with each reset key written as its first level, as a chart writes the name it is given
+    if isinstance(obj, pd.DataFrame):
+        obj = obj.copy()
+        for axis in ("index", "columns"):
+            labels = getattr(obj, axis)
+            if (any(c in _FIRST_LEVEL for c in labels) if not isinstance(labels, pd.MultiIndex)
+                    else all(c in _FIRST_LEVEL for c in labels)):
+                setattr(obj, axis, pd.Index([_by_first_level(c) for c in labels], tupleize_cols=False))
+        for c in obj.columns:
+            if obj[c].dtype == object:
+                obj[c] = obj[c].map(_by_first_level)
+        return obj
+    if isinstance(obj, str):
+        for key, name in _FIRST_LEVEL.items():
+            obj = obj.replace(str(key), name)
+        return obj
+    if isinstance(obj, tuple):
+        return _FIRST_LEVEL[obj] if obj in _FIRST_LEVEL else tuple(map(_by_first_level, obj))
+    if isinstance(obj, list):
+        return [_by_first_level(v) for v in obj]
+    if isinstance(obj, dict):
+        return {_by_first_level(k): _by_first_level(v) for k, v in obj.items()}
+    return obj
+
+
+def test_numeric_bands_stay_numbers_next_to_a_column_named_by_one_of_them():
+    # bands of numbers that are not all column labels are limits, also where (2, "") could be named 2
+    d = pd.DataFrame({"k": ["a"], "v": [2.5], 2: [9.0]})
+    d.columns = pd.MultiIndex.from_tuples([("k", ""), ("v", ""), (2, "")])
+    res = vc.bullet(d, label=("k", ""), value=("v", ""), bands=[2, 3])
+    assert [p.get_width() for p in res.axes[0].patches][:2] == [2.0, 1.0]
+
+
+def test_each_function_that_takes_columns_has_a_reset_index_call():
+    assert sorted(COLUMN_FUNCTIONS) == sorted(RESET_CALLS)
+    assert set(RESOLVED) <= set(COLUMN_FUNCTIONS)
+
+
+@pytest.mark.parametrize("name", COLUMN_FUNCTIONS)
+def test_a_reset_index_column_named_by_its_first_level_works_as_by_its_full_label(name):
+    # The RESOLVED functions failed inside pandas with the first level, warned where the full label does not, or wrote
+    # a Series as a label
+    if name in ("network_map", "sankey"):
+        pytest.importorskip({"network_map": "networkx", "sankey": "plotly"}[name])
+    call = RESET_CALLS[name]
+    full, full_warnings = _recorded(lambda: call(RESET, lambda c: (c, "")))
+    first, first_warnings = _recorded(lambda: call(RESET, lambda c: c))
+    assert first_warnings <= full_warnings
+    if not isinstance(full, vc.VizResult):  # pca returns its numbers in a dict
+        _assert_same(first, full)
+        return
+    np.testing.assert_array_equal(first.table.select_dtypes("number").to_numpy(),
+                                  full.table.select_dtypes("number").to_numpy())
+    if name in RESOLVED:  # the function runs as with the full label
+        _assert_same(first.table, full.table)
+        _assert_same(first.info, full.info)
+        assert _texts(first) == _texts(full)
+    else:  # as it drew before: "g" where the full label gives ("g", ""), never "('g', '')"
+        texts = _texts(first)
+        assert not any(str(key) in text for key in _FIRST_LEVEL for text in texts)
+        assert not set(first.table.columns) & set(_FIRST_LEVEL)
+        _assert_same(first.table, _by_first_level(full.table))
+        _assert_same(first.info, _by_first_level(full.info))
+        assert texts == _by_first_level(_texts(full))
+
+
+# charts outside RESOLVED with their value role also named by a reset key, which RESET_CALLS names by an aggregate
+RESET_VALUE_CALLS = {
+    "waterfall": lambda d, k: vc.waterfall(d.head(8), label=k("id"), value=k("n")),
+    "period_bars": lambda d, k: vc.period_bars(d, date=k("e"), value=k("n")),
+    "calendar_heatmap": lambda d, k: vc.calendar_heatmap(d, date=k("d"), value=k("n")),
+    "sankey": lambda d, k: vc.sankey(d, source=k("g"), target=k("h"), value=k("n")),
+    "network_map": lambda d, k: vc.network_map(d, source=k("g"), target=k("h"), weight=k("n")),
+}
+
+
+@pytest.mark.parametrize("name", sorted(RESET_VALUE_CALLS))
+def test_a_reset_index_value_named_by_its_first_level_keeps_that_name(name):
+    if name in ("network_map", "sankey"):
+        pytest.importorskip({"network_map": "networkx", "sankey": "plotly"}[name])
+    assert name not in RESOLVED
+    call = RESET_VALUE_CALLS[name]
+    full, full_warnings = _recorded(lambda: call(RESET, lambda c: (c, "")))
+    first, first_warnings = _recorded(lambda: call(RESET, lambda c: c))
+    assert first_warnings <= full_warnings
+    texts = _texts(first)
+    assert not any(str(key) in text for key in _FIRST_LEVEL for text in texts)
+    _assert_same(first.table, _by_first_level(full.table))
+    _assert_same(first.info, _by_first_level(full.info))
+    assert texts == _by_first_level(_texts(full))
+
+
+def _full_label_wrapped(func):
+    # each with_full_labels wrapper runs the same code object; functools.wraps links the wrapped function
+    marker = _core.with_full_labels()(lambda data: None).__code__
+    while func is not None:
+        if getattr(func, "__code__", None) is marker:
+            return True
+        func = getattr(func, "__wrapped__", None)
+    return False
+
+
+def test_only_the_resolved_functions_resolve_a_first_level_name():
+    # network_map and percent_grid draw the same either way, so only their decorators tell them apart
+    every = {**{n: getattr(vc, n) for n in vc.__all__}, **{n: f for n, f in vars(st).items() if not n.startswith("_")}}
+    assert sorted(n for n in COLUMN_FUNCTIONS if _full_label_wrapped(every[n])) == sorted(RESOLVED)
+
+
+@pytest.mark.parametrize("call", [
+    lambda agg: vc.funnel(agg, ("g", ""), ("y", "max")),
+    lambda agg: vc.dumbbell(agg, ("g", ""), ("y", "mean"), ("y", "max")),
+], ids=["funnel", "dumbbell"])
+def test_tables_of_multiindex_frames_add_columns_by_their_full_label(call):
+    # pandas 3.1 warns (Pandas4Warning, which the pyproject filter makes an error) when a column is added to
+    # MultiIndex columns by a shorter key
+    d = pd.DataFrame({"g": list("abc") * 10, "y": np.arange(1.0, 31.0)})
+    agg = d.groupby("g").agg({"y": ["mean", "max"]}).reset_index()
+    table = call(agg).table
+    assert all(isinstance(c, tuple) and len(c) == 2 for c in table.columns)
 
 
 @pytest.mark.parametrize("call, name", [
@@ -945,6 +1245,15 @@ def test_lower_precision_values_just_below_a_threshold_stay_below():
     assert (pd.Series(d["y"]) >= 0.7).sum() == 2  # as pandas counts them
 
 
+def test_float64_values_get_the_same_tie_around_the_mean_in_every_chart():
+    u = 2.0 ** -53
+    v = np.array([1 - 9 * u, 1 - u, 1 + 6 * u, 1 + 4 * u])  # exact mean 1; the first value 4.5 epsilons below it
+    n_above = vc.centered_bar(pd.DataFrame({"g": ["a"] * 4, "y": v}), x="g", y="y").table["n_above"].tolist()
+    table = vc.quadrant_plot(pd.DataFrame({"x": v, "y": [1.0, 2, 3, 4]}), x="x", y="y").table
+    high_x = sum(n for q, n in zip(table["quadrant"], table["n"]) if q.startswith("high x"))
+    assert n_above == [high_x] == [3]
+
+
 @pytest.mark.parametrize("dtype, low", [("float16", 10.7421875), ("float32", 10.762496948242188)])
 def test_lower_precision_values_a_few_spacings_below_the_mean_stay_below(dtype, low):
     y = np.array([low, 9.0, 12.5, 10.0, 11.0, 11.3125], dtype=dtype)
@@ -953,6 +1262,17 @@ def test_lower_precision_values_a_few_spacings_below_the_mean_stay_below(dtype, 
     assert vc.centered_bar(d, x="g", y="y").table["n_above"].tolist() == expected == [1, 2]
     p = pd.DataFrame({"x": y, "y": [1.0, 2, 3, 4, 5, 7]})
     assert vc.quadrant_plot(p, x="x", y="y").table["n"].tolist() == [2, 1, 2, 1]
+
+
+def test_float64_values_a_few_epsilons_below_the_mean_are_classified_alike():
+    eps = np.finfo(float).eps
+    x = np.array([1 - 9 * eps / 2, 0.5 + 9 * eps / 2, 1.0, 1.5, 2.0, 0.0])  # mean exactly 1; the first 4.5 eps below
+    d = pd.DataFrame({"g": list("abcdef"), "x": x, "y": [1.0, 2, 3, 4, 5, 6]})
+    assert vc.centered_bar(d, x="g", y="x").table["n_above"].iloc[0] == 0
+    assert vc.quadrant_plot(d, x="x", y="y", standardize=False).table.set_index("quadrant").loc["low x, low y", "n"] == 2
+    # two equal rows per group, as Matplotlib 3.7 warns on the error bars of a single row
+    b = pd.DataFrame({"g": list("abcdef") * 2, "x": [1 - 17 * eps / 2, 0.5 + 17 * eps / 2, 1.0, 1.5, 2.0, 0.0] * 2})
+    assert vc.benchmark_bar(b, x="g", y="x", classify="mean").table["status"].iloc[0] == "below"
 
 
 @pytest.mark.parametrize("stat", ["mean", "median"])
@@ -1050,6 +1370,75 @@ def test_integers_far_from_zero_are_compared_with_their_mean_exactly(dtype):
                                                         "low x, low y": 4, "high x, low y": 2}
 
 
+I64, U64 = np.iinfo(np.int64), np.iinfo(np.uint64)
+_INTEGERS = {
+    "int64 max": pd.Series([I64.max] * 1000),
+    "int64 min": pd.Series([I64.min] * 1000),
+    "int64 both ends": pd.Series([I64.min, I64.max] * 500 + [I64.max]),
+    "int64 near max": pd.Series(I64.max - np.arange(1000)),
+    "int64 near min": pd.Series(I64.min + np.arange(1000)),
+    "int64 random": pd.Series(np.random.default_rng(7).integers(I64.min, I64.max, 1000, dtype=np.int64)),
+    "int64 across 2**32": pd.Series([-(2**32) - 1, 2**32 + 1, 7, -1]),
+    "int8": pd.Series(np.array([-128, 127, 3], dtype=np.int8)),
+    "uint64 max": pd.Series(np.full(1000, U64.max, dtype=np.uint64)),
+    "uint64 near 2**64": pd.Series(U64.max - np.arange(1000, dtype=np.uint64)),
+    "uint64 random": pd.Series(np.random.default_rng(8).integers(2**63, U64.max, 1000, dtype=np.uint64)),
+    "uint8": pd.Series(np.array([0, 255, 254], dtype=np.uint8)),
+    "Int64 with NA": pd.Series(pd.array([2**62, None, -3, I64.min, I64.max], dtype="Int64")),
+    "UInt64 with NA": pd.Series(pd.array([U64.max, None, 2**63, 1], dtype="UInt64")),
+}
+
+
+def _check_integer_ceiling(values):
+    present = [int(t) for t in values.astype(object) if not pd.isna(t)]
+    ceiling = _core.integer_mean_ceiling(values)
+    assert ceiling == -(-sum(present) // len(present))
+    expected = [not pd.isna(t) and int(t) >= ceiling for t in values.astype(object)]
+    assert _core.at_or_above_integer(values, ceiling).tolist() == expected
+
+
+@pytest.mark.parametrize("values", _INTEGERS.values(), ids=_INTEGERS.keys())
+def test_integers_are_compared_with_their_mean_ceiling_exactly(values):
+    _check_integer_ceiling(values)
+
+
+def test_arrow_integers_are_compared_with_their_mean_ceiling_exactly():
+    pa = pytest.importorskip("pyarrow")
+    _check_integer_ceiling(pd.Series(pd.array([1, None, 2**62, -3, I64.min], dtype=pd.ArrowDtype(pa.int64()))))
+    _check_integer_ceiling(pd.Series(pd.array([U64.max, None, 2**63], dtype=pd.ArrowDtype(pa.uint64()))))
+
+
+def test_integer_mean_ceiling_is_none_without_integers():
+    for values in (pd.Series([], dtype="int64"), pd.Series(pd.array([None, None], dtype="Int64")),
+                   pd.Series([1.5, 2.0]), pd.Series([True, False])):
+        assert _core.integer_mean_ceiling(values) is None
+
+
+@pytest.mark.parametrize("dtype", ["int64", "Int64"])
+def test_quadrant_plot_compares_integers_with_their_mean_without_listing_them(monkeypatch, dtype):
+    # a Python comparison of each value made quadrant_plot 1.4 to 2 times slower on integer columns
+    d = pd.DataFrame({"x": pd.array(np.arange(60) % 5, dtype=dtype), "y": pd.array(np.arange(60) % 7, dtype=dtype)})
+    expected = vc.quadrant_plot(d, x="x", y="y").table
+
+    def listed(self):
+        raise AssertionError("Series.tolist")
+
+    monkeypatch.setattr(pd.Series, "tolist", listed)
+    pd.testing.assert_frame_equal(vc.quadrant_plot(d, x="x", y="y").table, expected)
+
+
+@pytest.mark.parametrize("standardize", [True, False])
+@pytest.mark.parametrize("x", [2**62 + np.arange(16, dtype=np.int64), np.uint64(2**63) + np.arange(16, dtype=np.uint64),
+                               pd.array(2**62 + np.arange(16), dtype="Int64")], ids=["int64", "uint64", "Int64"])
+def test_quadrant_plot_rejects_integers_float64_stores_as_one_number(x, standardize):
+    # 2**62 + 0 to 15 are 2**62 in float64: the chart was empty, with NaN centre and RuntimeWarnings
+    d = pd.DataFrame({"x": x, "y": np.arange(16.0) % 5})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match=r"'x' spans 15 at a size of .*subtract an offset"):
+            vc.quadrant_plot(d, x="x", y="y", standardize=standardize)
+
+
 # --- tuples as group values ---------------------------------------------------------------------------------------
 
 
@@ -1068,6 +1457,16 @@ def test_group_charts_take_tuples_as_group_values():
 
 UNSORTABLE = [[5, pd.Timestamp("2024-01-01")], [5, pd.Timedelta("1D")], [("a", 1), 5],
               [("a", 1), pd.Timestamp("2024-01-01")], [("a", 1), "b"]]
+
+
+@pytest.mark.parametrize("levels", UNSORTABLE)
+def test_stacked_percentages_takes_levels_pandas_cannot_sort(levels):
+    # pandas cannot sort a number against a date or a tuple against a number, and pads a tuple next to text
+    d = pd.DataFrame({"g": pd.Series(levels * 3, dtype=object), "c": list("xyxyxy")})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        table = vc.stacked_percentages(d, group="g", category="c").table
+    assert table["g"].nunique() == 2
 
 
 @pytest.mark.parametrize("levels", UNSORTABLE)

@@ -716,8 +716,8 @@ def histogram_bins(x: Sequence[float], rule: Literal["fd", "sturges", "scott", "
     The other rules are used as published.
 
     Values too close together for float64 to hold separate bins, such as the
-    int64 values 2**53 + 0 to 6, raise a ``ValueError`` that says to subtract
-    an offset first.
+    int64 values ``2**53`` + 0 to 6, raise a ``ValueError`` that says to
+    subtract an offset or rescale the values first.
 
     References
     ----------
@@ -792,7 +792,7 @@ def largest_remainder(values: Sequence[float], total: int) -> np.ndarray:
     equal get the leftover units in input order: the earlier value first.
 
     The quotas are exact. Values held in an integer type (an integer array,
-    Series or list of ints) are used as they are, so counts above 2**53
+    Series or list of ints) are used as they are, so counts above ``2**53``
     are not rounded to floats first; other values are read as floats.
 
     References

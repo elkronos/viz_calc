@@ -52,6 +52,7 @@ from ._core import (
     select_columns,
     slot_colors,
     text_as_written,
+    with_full_labels,
 )
 
 __all__ = ["period_bars", "timeseries_fill", "calendar_heatmap", "gantt", "duration_plot", "animated_bubble"]
@@ -275,6 +276,7 @@ def period_bars(
 
 
 @cleanup_on_error
+@with_full_labels("time", lists=("series",))
 def timeseries_fill(
     data: pd.DataFrame,
     time: str,
@@ -518,6 +520,7 @@ def _timeline(ax: Axes, labels: list[str], starts: pd.Series, ends: pd.Series, c
 
 
 @cleanup_on_error
+@with_full_labels("task", "start", "end", "group")
 def gantt(
     data: pd.DataFrame,
     task: str,
@@ -599,6 +602,7 @@ def gantt(
 
 
 @cleanup_on_error
+@with_full_labels("label", "start", "end", "inner_start", "inner_end")
 def duration_plot(
     data: pd.DataFrame,
     label: str,
@@ -792,6 +796,7 @@ def _check_positive(name: str, value: Any) -> None:
 
 
 @cleanup_on_error
+@with_full_labels("time", "x", "y", "size", "color", "label")
 def animated_bubble(
     data: pd.DataFrame,
     time: str,
@@ -890,8 +895,9 @@ def animated_bubble(
             ax.scatter(sub[x], sub[y], s=sub[size] / smax * max_area, color=col, alpha=0.65, edgecolors="white",
                        label=name)
             if label is not None:  # label only the bubbles that are drawn, and only when there is a label
-                for _, r in sub.dropna(subset=[label]).iterrows():
-                    ax.annotate(level_label(r[label]), (r[x], r[y]), fontsize=7, ha="center", va="center")
+                shown = sub[sub[label].notna()]
+                for text, px, py in zip(shown[label], shown[x], shown[y]):
+                    ax.annotate(level_label(text), (px, py), fontsize=7, ha="center", va="center")
         ax.set_xlim(*xlim)
         ax.set_ylim(*ylim)
         ax.set_xlabel(level_label(x))

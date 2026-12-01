@@ -40,11 +40,13 @@ from ._core import (
     palette,
     plain_index,
     select_columns,
+    with_full_labels,
 )
 
 __all__ = ["pca", "pca_plot", "radar"]
 
 
+@with_full_labels(lists=("features",))
 def pca(data: pd.DataFrame, features: Sequence[str], scale: bool = True) -> dict[str, Any]:
     """Principal component analysis by singular value decomposition.
 
@@ -145,6 +147,7 @@ def _ellipse(ax: Axes, pts: np.ndarray, level: float, kind: str, color: str) -> 
 
 
 @cleanup_on_error
+@with_full_labels("group", lists=("features",))
 def pca_plot(
     data: pd.DataFrame,
     features: Sequence[str],
@@ -283,6 +286,7 @@ def _group_stat(frame: pd.DataFrame, keys: Any, stat: str) -> pd.DataFrame:
 
 
 @cleanup_on_error
+@with_full_labels("group", lists=("metrics",))
 def radar(
     data: pd.DataFrame,
     metrics: Sequence[str],

@@ -55,6 +55,7 @@ from ._core import (
     level_label,
     level_mask,
     level_percent,
+    new_column,
     numpy_values,
     palette,
     plain_index,
@@ -62,6 +63,7 @@ from ._core import (
     select_columns,
     slot_colors,
     text_color,
+    with_full_labels,
     with_missing,
 )
 from ._core import (
@@ -373,12 +375,14 @@ def stacked_percentages(
     ax.legend(title=level_label(category), frameon=False, loc="upper left", bbox_to_anchor=(1.01, 1))
     ax.spines[["top", "right"]].set_visible(False)
     table = counts.stack().rename("n").reset_index()
-    group_n = table.groupby(group, dropna=False)["n"].transform("sum")
+    # counts.stack() lists each group's categories in turn; a groupby would sort levels pandas cannot compare
+    group_n = pd.Series(np.repeat(counts.sum(axis=1).to_numpy(), counts.shape[1]), index=table.index)
     table["percent"] = table["n"] / group_n.replace(0, np.nan) * 100  # nan for a group with n = 0
     return VizResult(fig, ax, table)
 
 
 @cleanup_on_error
+@with_full_labels(lists=("columns",))
 def donut_grid(
     data: pd.DataFrame,
     columns: Sequence[str] | None = None,
@@ -545,6 +549,7 @@ def nested_pie(
 
 
 @cleanup_on_error
+@with_full_labels("label", "value", "group")
 def circular_bar(
     data: pd.DataFrame,
     label: str,
@@ -754,6 +759,7 @@ def waterfall(
 
 
 @cleanup_on_error
+@with_full_labels("stage", "value")
 def funnel(
     data: pd.DataFrame,
     stage: str,
@@ -791,15 +797,16 @@ def funnel(
         raise ValueError("funnel values must be non-negative")
     t = select_columns(data, [stage, value]).reset_index(drop=True).copy()
     v = t[value].to_numpy(dtype=float)
-    t["pct_of_first"] = v / v[0] * 100 if len(v) and v[0] else np.nan
-    t["pct_of_previous"] = np.r_[100.0, v[1:] / np.where(v[:-1] == 0, np.nan, v[:-1]) * 100] if len(v) else []
+    t[new_column(t, "pct_of_first")] = v / v[0] * 100 if len(v) and v[0] else np.nan
+    t[new_column(t, "pct_of_previous")] = (np.r_[100.0, v[1:] / np.where(v[:-1] == 0, np.nan, v[:-1]) * 100]
+                                           if len(v) else [])
     counts = t[value]
     if (pd.api.types.is_integer_dtype(counts) and not pd.api.types.is_bool_dtype(counts)
             and int(counts.max()) < 2**63):  # exact: floats drop whole units above 2**53
         whole = counts.to_numpy(dtype=np.int64)  # non-negative, so the differences cannot wrap around
-        t["drop_off"] = np.r_[np.int64(0), whole[:-1] - whole[1:]]
+        t[new_column(t, "drop_off")] = np.r_[np.int64(0), whole[:-1] - whole[1:]]
     else:
-        t["drop_off"] = np.r_[0.0, v[:-1] - v[1:]] if len(v) else []
+        t[new_column(t, "drop_off")] = np.r_[0.0, v[:-1] - v[1:]] if len(v) else []
     vmax = float(v.max()) or 1.0  # all-zero stages still get a usable axis
     fig, ax = get_ax(ax, figsize=(8, 0.7 * len(t) + 1.5))
     pos = np.arange(len(t))[::-1]
@@ -833,6 +840,7 @@ def funnel(
 
 
 @cleanup_on_error
+@with_full_labels("label", "value", "target", lists=("bands",))
 def bullet(
     data: pd.DataFrame,
     label: str,

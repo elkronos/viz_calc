@@ -24,6 +24,7 @@ from ._core import (
     _plain,
     abbreviate,
     abbreviate_axes,
+    at_or_above_integer,
     category_order,
     center_labels,
     check_choice,
@@ -51,12 +52,14 @@ from ._core import (
     level_label,
     level_mask,
     level_percent,
+    new_column,
     palette,
     safe_sum,
     select_columns,
     slot_colors,
     stored_threshold,
     text_color,
+    with_full_labels,
 )
 
 __all__ = ["estimation_plot", "benchmark_bar", "lollipop", "dumbbell", "divergent_bar", "centered_bar", "likert"]
@@ -83,6 +86,16 @@ def _drawn_rows(values: pd.Series, groups: Sequence[Any]) -> np.ndarray:
     return drawn
 
 
+def _tie(values: pd.Series) -> float:
+    """Relative tie tolerance around a mean of *values*: 4 float64 epsilons, plus one epsilon of float32 or float16.
+
+    The storage epsilon counts only where it is wider than float64's, as in
+    correlation._at_or_above, so the charts classify the same values alike.
+    """
+    eps = float_eps(values)
+    return 4 * np.finfo(float).eps + (eps if eps > np.finfo(float).eps else 0.0)
+
+
 def _threshold(values: pd.Series, threshold: Any) -> tuple[float, float]:
     """``(value, tie tolerance)`` for a valid *threshold* option: a number, or ``"mean"``/``"median"`` of *values*.
 
@@ -100,9 +113,9 @@ def _threshold(values: pd.Series, threshold: Any) -> tuple[float, float]:
     if threshold == "median":
         return float(np.median(v)), 0.0
     thr, scale = exact_mean(v), st._mean_abs(v)
-    # Rounding in the float64 arithmetic plus one machine epsilon of the values' own precision: a float32 or float16
-    # value sits up to half a spacing from its decimal value.
-    tie = 4 * np.finfo(float).eps + float_eps(values)
+    # Rounding in the float64 arithmetic, plus one machine epsilon of float32 or float16 storage: such a value sits up
+    # to half a spacing from its decimal value.
+    tie = _tie(values)
     return thr, (tie * scale if np.isfinite(thr) and np.isfinite(scale) else 0.0)
 
 
@@ -413,7 +426,7 @@ def benchmark_bar(
     groups = category_order(data[x], order)
     thr, tol = _threshold(data[y][_drawn_rows(data[x], groups)], threshold)
     rows = []
-    group_tie = 4 * np.finfo(float).eps + float_eps(data[y])  # as in _threshold, in the precision of the values
+    group_tie = _tie(data[y])  # as in _threshold, in the precision of the values
     for g in groups:
         s = data[y][level_mask(data[x], g)].dropna().to_numpy(float)
         m, lo, hi = st.mean_ci(s, level)
@@ -597,6 +610,7 @@ def lollipop(
 
 
 @cleanup_on_error
+@with_full_labels("label", "start", "end")
 def dumbbell(
     data: pd.DataFrame,
     label: str,
@@ -643,14 +657,15 @@ def dumbbell(
             table[c] = s.astype("int64")
         elif s.dtype != np.float64:
             table[c] = s.to_numpy(dtype=float, na_value=np.nan)
-    table["change"] = table[end] - table[start]
+    table[new_column(table, "change")] = table[end] - table[start]
     first, last = (table[c].to_numpy(dtype=float) for c in (start, end))
     if (table["change"].dtype == np.int64 and len(table)
             and np.max(np.abs(last - first)) >= 2.0**62):  # an int64 change past 2**63 would wrap around
-        table["change"] = last - first
+        table[new_column(table, "change")] = last - first
     with np.errstate(divide="ignore", invalid="ignore"):
         # In float: abs() of the smallest int64 wraps around to itself.
-        table["pct_change"] = np.where(first != 0, table["change"].to_numpy(dtype=float) / np.abs(first) * 100, np.nan)
+        table[new_column(table, "pct_change")] = np.where(
+            first != 0, table["change"].to_numpy(dtype=float) / np.abs(first) * 100, np.nan)
     if sort:
         table = table.sort_values("change", ignore_index=True, kind="stable")  # ties keep row order
     else:
@@ -679,6 +694,7 @@ def dumbbell(
 
 
 @cleanup_on_error
+@with_full_labels("category", "left", "right")
 def divergent_bar(
     data: pd.DataFrame,
     category: str,
@@ -830,7 +846,7 @@ def centered_bar(
         values = data[y][level_mask(data[x], g)].dropna()
         s = values.to_numpy(float)
         n = int(s.size)
-        k = int((s >= thr - tol).sum()) if ceiling is None else sum(t >= ceiling for t in values.tolist())
+        k = int((s >= thr - tol).sum()) if ceiling is None else int(at_or_above_integer(values, ceiling).sum())
         lo, hi = st.wilson_ci(k, n, level)
         rows.append({x: g, "n": n, "n_above": k, "p_above": k / n if n else np.nan,
                      "ci_low": float(lo), "ci_high": float(hi), "p_below": (n - k) / n if n else np.nan})
