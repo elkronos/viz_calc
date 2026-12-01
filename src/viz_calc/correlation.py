@@ -387,9 +387,12 @@ def quadrant_plot(
     ax.axvline(cx, color=foreground(ax), lw=0.8)
     ax.axhline(cy, color=foreground(ax), lw=0.8)
     if fit and np.ptp(xv) > 0:
-        slope, intercept = np.polyfit(xv, yv, 1)
+        # Centred on the midrange, which cannot overflow, so that a large offset such as 2**53 + 0..15 does not
+        # make the fit rank-deficient
+        mx, my = xv.min() / 2 + xv.max() / 2, yv.min() / 2 + yv.max() / 2
+        slope, intercept = np.polyfit(xv - mx, yv - my, 1)
         grid = np.linspace(xv.min(), xv.max(), 50)
-        ax.plot(grid, intercept + slope * grid, color=OKABE_ITO[5], lw=1.5)
+        ax.plot(grid, my + intercept + slope * (grid - mx), color=OKABE_ITO[5], lw=1.5)
     if label is not None:
         for xi, yi, t in zip(xv, yv, d[label]):
             if not pd.isna(t):  # a missing label is left off rather than written as "nan"

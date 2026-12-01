@@ -301,6 +301,11 @@
   NumPy 2.1 and later raised "Too many bins for data range", and older NumPy
   gave bins of zero width. They now raise a `ValueError` that gives the span and
   size of the values and says to subtract an offset first.
+- `profile_scatters` and `quadrant_plot(standardize=False)` let NumPy's
+  "Polyfit may be poorly conditioned" warning through for values with a large
+  offset next to a small spread, such as the int64 values 2⁵³ + 0 to 15 or
+  10¹⁵ + 0 to 15. The trend line is now fitted on values centred on their
+  midrange, which gives the same line up to rounding.
 - `histogram(alpha=)`, `ridgeplot(overlap=)` and `to_pptx(dpi=)` accepted a
   `Decimal`, `Fraction` or 0-d array in their range check and then failed inside
   Matplotlib or in arithmetic with a `TypeError`. They now use the checked

@@ -204,6 +204,16 @@ def test_profile_scatters_uses_exact_small_n_spearman_p_values():
         vc.profile_scatters(d, columns=["x", "y"], method="kendall")
 
 
+@pytest.mark.filterwarnings("error")
+def test_trend_lines_fit_values_with_a_large_offset_without_a_rank_warning():
+    # NumPy warned "Polyfit may be poorly conditioned" for a large offset next to a small spread
+    rng = np.random.default_rng(0)
+    d = pd.DataFrame({k: (2**53 + rng.integers(0, 16, 40)).astype("int64") for k in "vab"})
+    assert len(vc.profile_scatters(d, columns=["v", "a", "b"]).table) == 3
+    d = pd.DataFrame({k: 1e15 + rng.integers(0, 16, 40) for k in "xy"})
+    assert vc.quadrant_plot(d, x="x", y="y", standardize=False).table["n"].sum() == 40
+
+
 # --- quadrant ties and date titles ---------------------------------------------------------------------------------
 
 

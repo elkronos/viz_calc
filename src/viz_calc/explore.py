@@ -261,9 +261,12 @@ def profile_scatters(
             xs, ys = d[r.x].to_numpy(dtype=float), d[r.y].to_numpy(dtype=float)
             ax.scatter(xs, ys, s=6, alpha=0.5, color=OKABE_ITO[0], lw=0)
             if fit and len(d) > 2 and np.ptp(xs) > 0:
-                slope, icpt = np.polyfit(xs, ys, 1)
+                # Centred on the midrange, which cannot overflow, so that a large offset such as 2**53 + 0..15 does not
+                # make the fit rank-deficient
+                cx, cy = xs.min() / 2 + xs.max() / 2, ys.min() / 2 + ys.max() / 2
+                slope, icpt = np.polyfit(xs - cx, ys - cy, 1)
                 gx = np.linspace(xs.min(), xs.max(), 20)
-                ax.plot(gx, icpt + slope * gx, color=OKABE_ITO[5], lw=1.2)
+                ax.plot(gx, cy + icpt + slope * (gx - cx), color=OKABE_ITO[5], lw=1.2)
             ax.set_xlabel(r.x, fontsize=8)
             ax.set_ylabel(r.y, fontsize=8)
             if r.n == 0:
