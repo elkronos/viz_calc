@@ -416,6 +416,14 @@ def test_a_repeated_tuple_label_is_reported_as_repeated(trial):
             vc.histogram(d, x=("m", "baseline"))
 
 
+def test_a_partial_label_that_matches_one_column_is_named_with_that_column():
+    d = SMALL[["a"]].copy()
+    d.columns = pd.MultiIndex.from_tuples([("m", "a")])
+    with pytest.raises(ValueError, match=r"column 'm' is only part of the label \('m', 'a'\); name the column by "
+                                         "its full label"):
+        vc.histogram(d, x="m")
+
+
 @pytest.mark.parametrize("call, name", [
     (lambda d: vc.profile_boxes(d, categorical=[None], numeric=["width"]), "categorical"),
     (lambda d: vc.correlogram(d, columns=["length", None]), "columns"),

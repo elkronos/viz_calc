@@ -497,7 +497,9 @@
   pandas 2, which then selects even a tuple that occurs once as a frame, every
   tuple raises an error naming the repeat, without the "indexing past lexsort
   depth" `PerformanceWarning` pandas 2 gave first when the columns were
-  unsorted.
+  unsorted. A label that names only the first level of a MultiIndex column
+  gets an error that gives the column's full label: `histogram(x="z")` on a
+  column `("z", "score")` reported "column(s) must be numeric: ['z']".
 - `None` in a list of columns (`profile_boxes(categorical=[None])`,
   `correlogram(columns=[...])`, `pca(features=[...])`, ...) raises a
   `ValueError` that says it names no column, instead of a pandas `KeyError`

@@ -219,6 +219,8 @@ def check_unique_labels(data: pd.DataFrame, columns: Iterable[Any], name: str = 
             continue
         labels = list(data.columns[loc])
         partial = isinstance(data.columns, pd.MultiIndex) and not (isinstance(c, tuple) and len(c) == data.columns.nlevels)
+        if len(labels) == 1 and partial:
+            raise ValueError(f"column {c!r} is only part of the label {labels[0]!r}; name the column by its full label")
         if len(labels) == 1 and not partial:  # pandas 2: a full tuple found once, in columns where others repeat
             repeated = list(dict.fromkeys(data.columns[data.columns.duplicated()]))
             raise ValueError(f"column {c!r} cannot be used while {name} repeats the column label(s) {repeated}: pandas "
