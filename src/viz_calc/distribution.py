@@ -77,7 +77,6 @@ def _kde(values: np.ndarray, grid: np.ndarray, bw_method: Any = None) -> np.ndar
 
 
 @cleanup_on_error
-@with_full_labels("x", "hue", "facet")
 def histogram(
     data: pd.DataFrame,
     x: str,
@@ -240,7 +239,6 @@ def histogram(
 
 
 @cleanup_on_error
-@with_full_labels("x", "group")
 def ridgeplot(
     data: pd.DataFrame,
     x: str,

@@ -82,7 +82,6 @@ def _categorical(values: pd.Series) -> pd.Series:
 
 
 @cleanup_on_error
-@with_full_labels(lists=("columns",))
 def profile_bars(
     data: pd.DataFrame,
     columns: Sequence[str] | None = None,

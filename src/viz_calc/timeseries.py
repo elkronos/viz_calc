@@ -195,7 +195,6 @@ def _sum_by(values: pd.Series, by: pd.Series) -> pd.Series:
 
 
 @cleanup_on_error
-@with_full_labels("date", "value")
 def period_bars(
     data: pd.DataFrame,
     date: str,
@@ -372,7 +371,6 @@ def timeseries_fill(
 
 
 @cleanup_on_error
-@with_full_labels("date", "value")
 def calendar_heatmap(
     data: pd.DataFrame,
     date: str,

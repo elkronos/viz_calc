@@ -313,8 +313,7 @@ same thing everywhere. The exceptions are listed here.
   a frame with MultiIndex columns, a column is named by its full tuple label;
   a column whose other levels are empty, such as ("g", "") from reset_index,
   can also be named by its first level, in every chart and next to full
-  tuples, and the chart then gives the same table and text as with the full
-  label. An index level named like a column, as set_index("date",
+  tuples. An index level named like a column, as set_index("date",
   drop=False) leaves, does not change the result.
 
 ## Example datasets

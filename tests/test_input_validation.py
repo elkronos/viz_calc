@@ -456,8 +456,7 @@ def test_reset_index_columns_named_by_their_first_level_draw_as_by_their_full_la
 def test_a_reset_index_column_is_found_by_its_first_level():
     d = pd.DataFrame({"g": list("aabbc"), "v": [1.0, 2, 3, 4, 5]})
     agg = d.groupby("g").agg({"v": ["mean", "count"]}).reset_index()
-    # the chart works as with the full label ("g", ""), which also labels its table column
-    assert vc.waffle(agg, category="g", value=("v", "count")).table[("g", "")].tolist() == ["a", "b", "c"]
+    assert vc.waffle(agg, category="g", value=("v", "count")).table["g"].tolist() == ["a", "b", "c"]
 
 
 @pytest.mark.parametrize("chart", ["divergent_bar", "raincloud", "circular_bar", "timeseries_fill", "gantt",
@@ -560,6 +559,14 @@ def _takes_columns(func):
 COLUMN_FUNCTIONS = [n for n in vc.__all__ if _takes_columns(getattr(vc, n))] + [
     n for n, f in vars(st).items() if not n.startswith("_") and _takes_columns(f) and f.__module__ == st.__name__]
 
+#: The functions whose call by first level failed before they resolved such a name to its full label: pandas raised
+#: (KeyError, "truth value of a Series is ambiguous"), compare_correlations warned, bullet wrote a Series as a label.
+#: The others drew with the first level and keep the caller's name in their table, info and text.
+RESOLVED = ["dumbbell", "divergent_bar", "compare_correlations", "quadrant_plot", "raincloud", "donut_grid",
+            "circular_bar", "funnel", "bullet", "timeseries_fill", "gantt", "duration_plot", "animated_bubble", "pca",
+            "pca_plot", "radar", "profile_boxes", "profile_scatters"]
+_FIRST_LEVEL = {(c, ""): c for c in _KEYS.columns}
+
 
 def _recorded(call):
     with warnings.catch_warnings(record=True) as caught:
@@ -600,6 +607,31 @@ def _assert_same(a, b):
         assert type(a) is type(b)
 
 
+def _by_first_level(obj):
+    # obj with each reset key written as its first level, as a chart writes the name it is given
+    if isinstance(obj, pd.DataFrame):
+        obj = obj.copy()
+        for axis in ("index", "columns"):
+            labels = getattr(obj, axis)
+            if not isinstance(labels, pd.MultiIndex) and any(c in _FIRST_LEVEL for c in labels):
+                setattr(obj, axis, pd.Index([_by_first_level(c) for c in labels], tupleize_cols=False))
+        for c in obj.columns:
+            if obj[c].dtype == object:
+                obj[c] = obj[c].map(_by_first_level)
+        return obj
+    if isinstance(obj, str):
+        for key, name in _FIRST_LEVEL.items():
+            obj = obj.replace(str(key), name)
+        return obj
+    if isinstance(obj, tuple):
+        return _FIRST_LEVEL[obj] if obj in _FIRST_LEVEL else tuple(map(_by_first_level, obj))
+    if isinstance(obj, list):
+        return [_by_first_level(v) for v in obj]
+    if isinstance(obj, dict):
+        return {_by_first_level(k): _by_first_level(v) for k, v in obj.items()}
+    return obj
+
+
 def test_numeric_bands_stay_numbers_next_to_a_column_named_by_one_of_them():
     # bands of numbers that are not all column labels are limits, also where (2, "") could be named 2
     d = pd.DataFrame({"k": ["a"], "v": [2.5], 2: [9.0]})
@@ -610,24 +642,35 @@ def test_numeric_bands_stay_numbers_next_to_a_column_named_by_one_of_them():
 
 def test_each_function_that_takes_columns_has_a_reset_index_call():
     assert sorted(COLUMN_FUNCTIONS) == sorted(RESET_CALLS)
+    assert set(RESOLVED) <= set(COLUMN_FUNCTIONS)
 
 
 @pytest.mark.parametrize("name", COLUMN_FUNCTIONS)
 def test_a_reset_index_column_named_by_its_first_level_works_as_by_its_full_label(name):
-    # Charts that select a list of columns, drop rows by subset, add a column or group by the name failed inside
-    # pandas with the first level, or warned where the full label does not
+    # Charts that select a list of columns, drop rows by subset, add a column, group or read a row by the name failed
+    # inside pandas with the first level, warned where the full label does not, or wrote a Series as a label
     if name in ("network_map", "sankey"):
         pytest.importorskip({"network_map": "networkx", "sankey": "plotly"}[name])
     call = RESET_CALLS[name]
     full, full_warnings = _recorded(lambda: call(RESET, lambda c: (c, "")))
     first, first_warnings = _recorded(lambda: call(RESET, lambda c: c))
     assert first_warnings <= full_warnings
-    if isinstance(full, vc.VizResult):
+    if not isinstance(full, vc.VizResult):  # pca returns its numbers in a dict
+        _assert_same(first, full)
+        return
+    np.testing.assert_array_equal(first.table.select_dtypes("number").to_numpy(),
+                                  full.table.select_dtypes("number").to_numpy())
+    if name in RESOLVED:  # the function runs as with the full label
         _assert_same(first.table, full.table)
         _assert_same(first.info, full.info)
         assert _texts(first) == _texts(full)
-    else:  # pca returns its numbers in a dict
-        _assert_same(first, full)
+    else:  # as it drew before: "g" where the full label gives ("g", ""), never "('g', '')"
+        texts = _texts(first)
+        assert not any(str(key) in text for key in _FIRST_LEVEL for text in texts)
+        assert not set(first.table.columns) & set(_FIRST_LEVEL)
+        _assert_same(first.table, _by_first_level(full.table))
+        _assert_same(first.info, _by_first_level(full.info))
+        assert texts == _by_first_level(_texts(full))
 
 
 @pytest.mark.parametrize("call", [

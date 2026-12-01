@@ -30,7 +30,6 @@ from ._core import (
     palette,
     require,
     text_color,
-    with_full_labels,
 )
 
 __all__ = ["network_map", "sankey"]
@@ -286,7 +285,6 @@ def _weighted_betweenness(G, distance: dict, rel_tol: float = 1e-10, rounding: f
 
 
 @cleanup_on_error
-@with_full_labels("source", "target", "weight")
 def network_map(
     data: pd.DataFrame,
     source: str,
@@ -557,7 +555,6 @@ def network_map(
 
 
 @cleanup_on_error
-@with_full_labels("source", "target", "value")
 def sankey(
     data: pd.DataFrame,
     source: str,

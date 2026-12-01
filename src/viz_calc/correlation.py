@@ -124,7 +124,6 @@ def _draw_matrix(ax: Axes, mat: np.ndarray, labels: list[str], triangle: str, vl
 
 
 @cleanup_on_error
-@with_full_labels(lists=("columns",))
 def correlogram(
     data: pd.DataFrame,
     columns: Sequence[str] | None = None,
