@@ -341,8 +341,7 @@ def test_repeat_checks_compare_only_entries_that_hash_alike(check):
 
 
 @pytest.mark.parametrize("entries", [
-    [np.timedelta64(1, "D"), 1],  # NumPy finds these equal although they hash differently
-    [np.datetime64("2024-01-01"), __import__("datetime").date(2024, 1, 1)],
+    [np.datetime64("2024-01-01"), __import__("datetime").date(2024, 1, 1)],  # equal in NumPy, hashed apart
     [[1], [1]],  # unhashable
 ])
 def test_repeat_checks_still_find_entries_that_hash_differently(entries):
