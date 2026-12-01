@@ -315,6 +315,7 @@
   are imported the first time a chart or a `viz_calc.stats` function needs them,
   and importing one module such as `viz_calc.datasets` no longer loads them
   either. Results are unchanged.
+- The package metadata also lists Python 3.14, which CI now tests.
 
 ### Fixed
 - `datasets.sales()` and `calendar_heatmap` read `DatetimeIndex.day_of_week`
@@ -876,6 +877,12 @@
   of 12 to 13 s; saving it takes as long as before. The tiles, their order, the
   data limits (also after `relim()`) and the saved PNG and SVG files are
   unchanged.
+- The error for a missing optional dependency names the package to install,
+  `plotly` or `python-pptx`, instead of the module the function imports
+  (`plotly.graph_objects`, `pptx`). The install command after it is unchanged.
+- `likert(colors=None)` draws the default `"RdBu"` colormap. It coloured the
+  response levels with the categorical Okabe–Ito palette, so the diverging scale
+  did not show which side was negative.
 
 ### Documentation
 - The `to_pptx` docstring and the walkthroughs point to the install section
@@ -943,8 +950,8 @@
   attribute holds: `figure` is a list of figures for the multi-page `profile_*`
   results; `axes` is `None` for those as well as for Plotly output, and a 1-D or
   2-D array for the charts made of panels, even with one panel; and `info` holds
-  tables, test statistics, settings and objects such as the animation of
-  `animated_bubble`, not only scalars.
+  tables, test statistics and objects such as the animation of
+  `animated_bubble`, not only scalars, and for some charts the settings used.
 - The `VizResult.save` docstring says that pages left from an earlier save with
   more pages stay on disk, and the `to_pptx` docstring lists the accepted
   targets and titles and the dpi limits. *Getting started* says what `ax=`
@@ -970,6 +977,68 @@
   images of `gantt` and `duration_plot` show the new date axis labels.
 - The methodology page says how the exact Spearman p-value counts the pairings
   and how long a table takes.
+- Only the methodology page, the one page with math, loads MathJax. The other 12
+  pages of the site fetched the MathJax bundle from cdn.jsdelivr.net on every
+  visit and never used it.
+- The README's lint command is `ruff check src tests examples`, the command CI
+  runs, and the README says that the site is published once CI passes on a push
+  to `main`.
+- The migration page maps all 48 old scripts: `create_dumbbellplot` (now
+  `dumbbell`) and `create_bubbleplot` (use `plotly.express.scatter`) were
+  missing. It records the bubble script's min-max size scaling, which left
+  marker area out of proportion to the value and divided by zero for equal
+  sizes, and its global seaborn style. The page and the README link to commit
+  a34caa6, the last one that holds the old scripts.
+- The API reference shows links where seven docstrings showed raw Sphinx roles
+  such as ":func:gantt", gives `OKABE_ITO` a description, puts each entry of a
+  References section in its own paragraph (twelve sections ran their citations
+  together), and says which names import from the top level (the chart
+  functions, `pca`, `to_pptx`, `VizResult`, `palette` and `OKABE_ITO`) and that
+  the statistics and example datasets are in `viz_calc.stats` and
+  `viz_calc.datasets`.
+- The methodology page cites a source for every method: Student (1908) for the
+  mean interval, Scott (1992) for the KDE bandwidth (it pointed only to Scott's
+  1979 histogram paper), Kendall & Gibbons (1990) for the exact Spearman
+  p-value, Cohen (1988) for eta-squared, Johnson & Wichern (2007) for the
+  chi-square ellipse radius and Fruchterman & Reingold (1991) for the spring
+  layout. Wilson (1927) and WCAG 2.1 (W3C, 2018), already cited, are now in the
+  reference list.
+- The 1.1.0 entry on exact Spearman p-values names n = 3 and 4 as the sizes
+  where perfect rank agreement got an undeserved star; at n = 5 the exact p is
+  0.017, which earns it.
+- The `raincloud` docstring and the methodology page say that every cloud is
+  scaled to the same peak height, so cloud heights are not comparable between
+  groups, while `ridgeplot` uses one height scale.
+- Docstrings that did not match the code: `percent_grid` documents `facet` and
+  `facet_order`, `estimation_plot` documents `figsize`, `donut_grid` says that
+  `labels=False` keeps the centre totals, and `ridgeplot` says that a group with
+  fewer than two distinct values gets no curve and no median mark and documents
+  `colors`.
+- The Colours section of Getting started says that `ridgeplot` shades its rows
+  along `"viridis"` by default, and gives the direction of each diverging
+  default: `likert` draws the most negative level red, `correlogram` negative
+  correlations blue and `compare_correlations` negative differences purple.
+- Getting started says what `res.info` holds, and that it is empty for charts
+  with nothing beyond the table; it had promised "the settings used", but 14
+  charts, `dumbbell` and `waffle` among them, return an empty dict.
+- Getting started says that every Matplotlib chart registers its figure with
+  pyplot, which keeps it until it is closed, shows `plt.close(res.figure)` after
+  saving in a loop and how to close the pages of a `profile_*` result, and says
+  that the Plotly figures of `sankey` and `network_map(interactive=True)` are
+  not registered.
+- The proportions walkthrough says that `max_intersections=15` draws 15 of the
+  26 intersections (309 of 328 people) instead of saying `upset` shows every
+  intersection.
+- The gallery and the walkthroughs show `profile_bars`, `profile_scatters` and
+  the first frame of `animated_bubble`, which had no image anywhere in the docs.
+  The `profile_boxes` image is drawn with the walkthrough's call and shows all 8
+  panels; it showed 6, the first page of a two-page call. `sankey` draws only a
+  Plotly figure and still has no image.
+- The docs and docstrings follow the project's voice rules: no "robust" (the
+  Freedman–Diaconis rule is "resistant to outliers"), em dashes, emoji, bold
+  used for emphasis, rhetorical summary lines or "honest"; the walkthroughs, the
+  methodology page and the docstrings describe what the code does and leave the
+  old scripts' history to the migration page.
 
 ### Development
 - CI also runs every Monday against the newest dependency releases, and can be
@@ -1037,6 +1106,47 @@
   all n! pairings and that the null is counted without listing them, that
   weighted betweenness adds each edge length once per source in Python, and that
   `waffle` takes its data limits from three tiles.
+- The Docs workflow publishes the site only after CI passes for a push to
+  `main`, or when it is started by hand from `main`. It used to start on the
+  same push as CI and publish even when the tests failed, and a run started by
+  hand from any branch replaced the site. The whole workflow had `contents:
+  write`, and the checkout kept that token while pip installed the docs extra
+  and the gallery script ran. A read-only `build` job now renders the gallery
+  and runs `mkdocs build --strict`; the `deploy` job, the only one that can
+  write, downloads the site, runs no code from the checkout or from PyPI, and
+  pushes one commit without history to `gh-pages`, as `mkdocs gh-deploy` did.
+- Every workflow defaults to a read-only token (`ci.yml` had no `permissions`
+  key), and no checkout keeps the token for later steps.
+- Each action is pinned to the commit of its newest release, which a comment
+  names: checkout 7.0.1, setup-python 7.1.0, upload-artifact 7.0.2,
+  download-artifact 8.0.2 and gh-action-pypi-publish 1.14.3. checkout v4,
+  setup-python v5, upload-artifact v4 and download-artifact v4 targeted Node 20,
+  which GitHub has deprecated. Every job has a time limit of 10 to 30 minutes
+  instead of six hours, the CI test jobs and the docs build cache pip downloads,
+  and a new push to a pull request cancels the CI run for the commit it
+  replaces. `publish.yml` keeps no cache.
+- CI tests Python 3.14 (check `test (3.14)`), and the minimum-versions job also
+  installs pytest 7.0.0, the dev extra's floor.
+- CI lints with ruff 0.17.5 in every job, and the dev extra requires
+  `ruff>=0.17.5` instead of `ruff>=0.4`. Every ruff from 0.4 to 0.12 reported 15
+  or 16 errors on `main`, and the unpinned ruff could turn CI red without a code
+  change.
+- The docs extra requires `mkdocs-material<10`, next to the existing `mkdocs<2`.
+  Material for MkDocs 9 gets no fixes after 5 May 2027, so a change of docs
+  toolchain happens on purpose.
+- `tests/test_packaging.py` checks the action pins, time limits, pip caches,
+  read-only tokens and checkouts, the Docs triggers and their outcome for seven
+  events, the commit the Docs build checks out, the deploy step against a local
+  repository, the ruff pin, the tested Python range, the docs extra's caps and,
+  with Node.js installed, which pages load MathJax.
+- `examples/gallery.py` stops with an error that lists the valid names when
+  given an unknown one, deletes images whose example was removed on a full run,
+  stops when an example draws more than one page, and reads and writes text as
+  UTF-8.
+- `.gitignore` ignores GIF and MP4 files at the repository root, which the time
+  walkthrough and the `animated_bubble` docstring write.
+- `mkdocs.yml` drops `edit_uri`, which had no effect without Material's
+  `content.action.edit` feature.
 
 ## 1.1.0
 
