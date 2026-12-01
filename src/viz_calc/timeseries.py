@@ -110,11 +110,12 @@ def _yearless(s: pd.Series, parsed: pd.Series) -> np.ndarray:
     wall = parsed.dt.tz_localize(None) if getattr(parsed.dtype, "tz", None) is not None else parsed  # local days
     day = wall.to_numpy().astype("datetime64[D]")  # NaT compares False below
     today = np.datetime64(datetime.date.today(), "D")
+    yesterday = today - np.timedelta64(1, "D")  # too, for a call that ran past midnight
     mask = ((day >= np.datetime64("0001-01-01")) & (day < np.datetime64("0002-01-01"))
-            | (day == today) | (day == today - 1))  # yesterday too, for a call that ran past midnight
+            | (day == today) | (day == yesterday))
     if mask.any():
         raw = s.to_numpy(dtype=object)
-        this, last = str(today.astype(object).year), str((today - 1).astype(object).year)
+        this, last = str(today.astype(object).year), str(yesterday.astype(object).year)
         # text that writes this year has one, which dateutil need not confirm
         without = {v for v in pd.unique(raw[mask]) if isinstance(v, str) and this not in v and last not in v
                    and _has_year(v) is False}
