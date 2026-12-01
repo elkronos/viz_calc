@@ -92,6 +92,14 @@ def _numpy_dates(s: pd.Series) -> pd.Series:
     # Timestamp and datetime are subclasses of date, so timestamps are tested first.
     t = s.dtype.pyarrow_dtype
     if issubclass(s.dtype.type, datetime.datetime):
+        if t.tz is not None and int(pd.__version__.split(".")[0]) < 3:
+            # pandas 2.1 to 2.3 crash (segfault) converting values before 1677 in a zone with clock changes, such as
+            # America/New_York, even to object; hand them to _dates as Python datetimes, which names the first one
+            low = s.astype("int64[pyarrow]").min()  # in the column's own unit, cast by Arrow
+            per = {"s": 10**9, "ms": 10**6, "us": 10**3, "ns": 1}[t.unit]
+            changes = pd.DatetimeTZDtype("ns", t.tz).tz.utcoffset(None) is None  # UTC and fixed offsets convert
+            if changes and pd.notna(low) and low < pd.Timestamp.min.value // per:
+                return pd.Series(s.array.__arrow_array__().to_pylist(), index=s.index, name=s.name, dtype=object)
         try:
             return s.astype(pd.DatetimeTZDtype(t.unit, t.tz) if t.tz else f"datetime64[{t.unit}]")
         except (ValueError, OverflowError):  # past 2262 on pandas 2.0 (2.1 with a zone): _dates names the value

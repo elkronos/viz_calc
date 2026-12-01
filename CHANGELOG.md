@@ -893,8 +893,10 @@
   `datetime64[s]` column beyond that range on every pandas version, as before.
   On pandas 2.0, and on 2.1 for a column with a time zone, an Arrow-backed
   timestamp column outside that range raised `OutOfBoundsDatetime` in every
-  time chart; it now raises the error an Arrow date column gives ("... is
-  outside the dates pandas 2.0.3 can read, 1677-09-21 to 2262-04-11").
+  time chart, and on pandas 2.1 to 2.3 one with dates before 1677 in a zone
+  with clock changes, such as America/New_York, crashed Python (a segmentation
+  fault). Both now raise the error an Arrow date column gives ("... is outside
+  the dates pandas 2.0.3 can read, 1677-09-21 to 2262-04-11").
 - Date axes whose day ticks span several months (`gantt`, `duration_plot`,
   `period_bars`, `timeseries_fill`) named only the last tick's month in the
   corner: the gallery's January-to-May `gantt` read "2024-May", and its first
