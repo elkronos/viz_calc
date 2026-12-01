@@ -613,7 +613,8 @@ def _by_first_level(obj):
         obj = obj.copy()
         for axis in ("index", "columns"):
             labels = getattr(obj, axis)
-            if not isinstance(labels, pd.MultiIndex) and any(c in _FIRST_LEVEL for c in labels):
+            if (any(c in _FIRST_LEVEL for c in labels) if not isinstance(labels, pd.MultiIndex)
+                    else all(c in _FIRST_LEVEL for c in labels)):
                 setattr(obj, axis, pd.Index([_by_first_level(c) for c in labels], tupleize_cols=False))
         for c in obj.columns:
             if obj[c].dtype == object:
@@ -671,6 +672,48 @@ def test_a_reset_index_column_named_by_its_first_level_works_as_by_its_full_labe
         _assert_same(first.table, _by_first_level(full.table))
         _assert_same(first.info, _by_first_level(full.info))
         assert texts == _by_first_level(_texts(full))
+
+
+# charts outside RESOLVED with their value role also named by a reset key, which RESET_CALLS names by an aggregate
+RESET_VALUE_CALLS = {
+    "waterfall": lambda d, k: vc.waterfall(d.head(8), label=k("id"), value=k("n")),
+    "period_bars": lambda d, k: vc.period_bars(d, date=k("e"), value=k("n")),
+    "calendar_heatmap": lambda d, k: vc.calendar_heatmap(d, date=k("d"), value=k("n")),
+    "sankey": lambda d, k: vc.sankey(d, source=k("g"), target=k("h"), value=k("n")),
+    "network_map": lambda d, k: vc.network_map(d, source=k("g"), target=k("h"), weight=k("n")),
+}
+
+
+@pytest.mark.parametrize("name", sorted(RESET_VALUE_CALLS))
+def test_a_reset_index_value_named_by_its_first_level_keeps_that_name(name):
+    if name in ("network_map", "sankey"):
+        pytest.importorskip({"network_map": "networkx", "sankey": "plotly"}[name])
+    assert name not in RESOLVED
+    call = RESET_VALUE_CALLS[name]
+    full, full_warnings = _recorded(lambda: call(RESET, lambda c: (c, "")))
+    first, first_warnings = _recorded(lambda: call(RESET, lambda c: c))
+    assert first_warnings <= full_warnings
+    texts = _texts(first)
+    assert not any(str(key) in text for key in _FIRST_LEVEL for text in texts)
+    _assert_same(first.table, _by_first_level(full.table))
+    _assert_same(first.info, _by_first_level(full.info))
+    assert texts == _by_first_level(_texts(full))
+
+
+def _full_label_wrapped(func):
+    # each with_full_labels wrapper runs the same code object; functools.wraps links the wrapped function
+    marker = _core.with_full_labels()(lambda data: None).__code__
+    while func is not None:
+        if getattr(func, "__code__", None) is marker:
+            return True
+        func = getattr(func, "__wrapped__", None)
+    return False
+
+
+def test_only_the_resolved_functions_resolve_a_first_level_name():
+    # network_map and percent_grid draw the same either way, so only their decorators tell them apart
+    every = {**{n: getattr(vc, n) for n in vc.__all__}, **{n: f for n, f in vars(st).items() if not n.startswith("_")}}
+    assert sorted(n for n in COLUMN_FUNCTIONS if _full_label_wrapped(every[n])) == sorted(RESOLVED)
 
 
 @pytest.mark.parametrize("call", [
