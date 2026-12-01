@@ -1,6 +1,7 @@
 """Shared validation, thresholds, colours, labels and saving (compare, distribution, multivariate, explore, _core)."""
 
 import inspect
+from datetime import date
 from fractions import Fraction
 from io import BytesIO
 
@@ -16,6 +17,7 @@ from viz_calc._core import (
     abbreviate,
     category_order,
     cleanup_on_error,
+    column_list,
     exact_mean,
     install_hint,
     level_label,
@@ -110,7 +112,7 @@ def test_profile_scatters_accepts_nullable_numeric_columns(missing):
 def test_profile_bars_shows_missing_only_when_something_is_missing(values, expected):
     df = pd.DataFrame({"flag": pd.array(values, dtype="boolean")})
     table = vc.profile_bars(df).table
-    assert dict(zip(table["level"], table["count"])) == expected
+    assert dict(zip(table["level"], table["count"], strict=True)) == expected
 
 
 def test_profile_bars_counts_a_dictionary_arrow_column_as_its_categorical():
@@ -310,6 +312,56 @@ def test_order_and_levels_must_not_be_a_string(trial):
         vc.benchmark_bar(trial, x="arm", y="score", order="control")
     with pytest.raises(TypeError, match="levels must be a list"):
         vc.likert(datasets.survey(), items=["remote"], levels="yn")
+
+
+class _CountedText(str):
+    """A level or column name that counts how often it is compared for equality."""
+
+    compared = 0
+
+    def __eq__(self, other):
+        type(self).compared += 1
+        return str.__eq__(self, other)
+
+    __hash__ = str.__hash__
+
+
+@pytest.mark.parametrize("check", [
+    lambda names: category_order(pd.Series(names, dtype=object, name="g"), names[::-1], complete=True),
+    lambda names: column_list("columns", names, distinct=True),
+    lambda names: vc.likert(pd.DataFrame({"q": [names[0]]}), ["q"], levels=[*names, names[0]]),
+])
+def test_repeat_checks_compare_only_entries_that_hash_alike(check):
+    names = [_CountedText(f"level {i}") for i in range(400)]
+    _CountedText.compared = 0
+    try:
+        check(names)
+    except ValueError as exc:  # the likert call lists its first level twice
+        assert "repeats response option(s): ['level 0']" in str(exc)
+    assert _CountedText.compared < 4 * len(names)  # comparing every pair takes about 80,000
+
+
+@pytest.mark.parametrize("entries", [
+    [np.datetime64("2024-01-01"), date(2024, 1, 1)],  # equal in NumPy, hashed apart
+    [[1], [1]],  # unhashable
+    [pd.offsets.Hour(1), pd.Timedelta(hours=1)],  # equal, hashed apart
+    # past the year 9999 pandas hashes a Timestamp by its value in its own unit
+    [pd.Timestamp(np.datetime64("20000-01-01", "s")), pd.Timestamp(np.datetime64("20000-01-01", "ms"))],
+])
+def test_repeat_checks_still_find_entries_that_hash_differently(entries):
+    with pytest.raises(ValueError, match="repeats level"):
+        category_order(pd.Series(["a"], name="g"), entries)
+    if not isinstance(entries[0], list):
+        with pytest.raises(ValueError, match="repeats column"):
+            column_list("columns", entries, distinct=True)
+
+
+def test_repeat_checks_raise_only_where_comparing_the_entries_raises():
+    # pandas cannot hold a NumPy duration this long, but it is still a name that repeats nothing
+    names = [np.timedelta64(2**62, "D"), np.timedelta64(1, "D")]
+    assert column_list("columns", names, distinct=True) == names
+    with pytest.raises(ValueError, match="truth value of an array"):  # NumPy compares 1 with (1, 2) element by element
+        column_list("columns", [(np.int64(1),), ((1, 2),)], distinct=True)
 
 
 # --- datetime levels ------------------------------------------------------------------------------------------------

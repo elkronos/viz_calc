@@ -200,6 +200,18 @@ def test_every_third_party_import_is_a_declared_dependency():
     assert not undeclared, f"imported but not in pyproject.toml dependencies or extras: {undeclared}"
 
 
+def test_every_zip_call_says_whether_its_inputs_must_line_up():
+    # zip() without strict= drops the tail of the longer input silently. ruff's B905 is on, so each call passes
+    # strict=True, or strict=False where it relies on truncation (a grid with spare axes, a page of panels).
+    data = _pyproject()
+    assert "B905" not in data["tool"]["ruff"]["lint"]["ignore"]
+    loose = [f"{path.name}:{node.lineno}" for path in sorted((ROOT / "src" / "viz_calc").rglob("*.py"))
+             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+             if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "zip"
+             and not any(keyword.arg == "strict" for keyword in node.keywords)]
+    assert not loose, f"zip() without strict=: {loose}"
+
+
 def _require_calls() -> set[tuple[str, str]]:
     """(module, extra) for each ``require("module", "extra")`` call in the package source."""
     calls = set()

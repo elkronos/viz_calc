@@ -694,7 +694,7 @@ def test_bullet_bands_start_at_the_axis_start():
 
 def test_quadrant_point_exactly_on_decimal_mean_is_high():
     df = pd.DataFrame({"x": [0.1, 0.2, 0.3], "y": [1.2, 2.2, 3.2]})
-    shares = dict(zip(*vc.quadrant_plot(df, "x", "y").table[["quadrant", "n"]].T.values))
+    shares = dict(zip(*vc.quadrant_plot(df, "x", "y").table[["quadrant", "n"]].T.values, strict=True))
     assert shares["high x, high y"] == 2 and shares["low x, low y"] == 1
 
 

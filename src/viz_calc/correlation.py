@@ -39,7 +39,7 @@ from ._core import (
     get_ax,
     is_number_column,
     level_label,
-    level_mask,
+    level_rows,
     select_columns,
     text_color,
 )
@@ -266,7 +266,7 @@ def compare_correlations(
         dropped = int(data[group].isna().sum())
         note = f" ({dropped} row(s) with a missing {group!r} are left out)" if dropped else ""
         raise ValueError(f"compare_correlations needs at least two groups{note}")
-    per_group = {g: _pairwise(data[level_mask(data[group], g)], cols, method) for g in groups}
+    per_group = {g: _pairwise(data.iloc[r], cols, method) for g, r in zip(groups, level_rows(data[group], groups), strict=True)}
     _check_pairs(pd.concat(per_group.values()), cols)
 
     frames = []
@@ -290,7 +290,7 @@ def compare_correlations(
     finite = finite[np.isfinite(finite)]  # every difference is undefined when, say, each group has a constant column
     vlim = max(float(finite.max()), 0.1) if finite.size else 0.1
     idx = {c: i for i, c in enumerate(cols)}
-    for ax, (ga, gb) in zip(axes.flat, pairs):
+    for ax, (ga, gb) in zip(axes.flat, pairs, strict=False):
         sub = table[(table.group_a == ga) & (table.group_b == gb)]
         mat = np.zeros((k, k))
         text = np.full((k, k), "", dtype=object)
@@ -400,7 +400,7 @@ def quadrant_plot(
         grid = np.linspace(xv.min(), xv.max(), 50)
         ax.plot(grid, (intercept + slope * (grid / sx)) * sy, color=OKABE_ITO[5], lw=1.5)
     if label is not None:
-        for xi, yi, t in zip(xv, yv, d[label]):
+        for xi, yi, t in zip(xv, yv, d[label], strict=True):
             if pd.api.types.is_scalar(t) and pd.isna(t):  # a point without a label is left unannotated
                 continue
             ax.annotate(level_label(t), (xi, yi), xytext=(3, 3), textcoords="offset points", fontsize=7, color=NEUTRAL)

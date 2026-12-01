@@ -95,9 +95,10 @@ def _md_table(text: str, start: int, stop: int) -> list[dict[str, str]]:
     out = []
     for cells in body:
         row = {}
-        for h, c in zip(header, cells):
+        for h, c in zip(header, cells, strict=True):
             if h in SPLIT:
-                for col, part in zip(SPLIT[h], re.split(r" to |–|, | \[|\]", c)):
+                # "0.41 [0.12, 0.70]" splits into three parts and the empty text after "]"
+                for col, part in zip(SPLIT[h], re.split(r" to |–|, | \[|\]", c), strict=False):
                     row[col] = part
             else:
                 row[ALIASES.get(h, h)] = c
@@ -167,7 +168,7 @@ def test_documented_table_matches_code(page, call, source, keys, ordered):
     assert not unknown, f"{page}: table after {call} has column(s) {unknown} that res.{source} does not have"
     index = actual.assign(_key=actual[keys].astype(str).agg("|".join, axis=1)).set_index("_key")
     doc_keys = ["|".join(r[k] for k in keys) for r in doc_rows]
-    for key, row in zip(doc_keys, doc_rows):
+    for key, row in zip(doc_keys, doc_rows, strict=True):
         assert key in index.index, f"{page}: row {key!r} is not in res.{source}"
         _assert_row(row, index.loc[key], f"{page} [{key}]")
     if ordered:
@@ -436,7 +437,7 @@ def test_api_reference_lists_have_one_paragraph_per_entry():
             continue
         section = re.split(r"\n\n\w+\n-+\n", doc.split("References\n----------\n")[1])[0].splitlines()
         assert citation.match(section[0]), f"{name}: References does not start with an entry"
-        joined = [line for before, line in zip(section, section[1:]) if citation.match(line) and before]
+        joined = [line for before, line in zip(section, section[1:], strict=False) if citation.match(line) and before]
         assert not joined, f"{name}: no blank line before the reference {joined[0]!r}"
 
 

@@ -9,9 +9,10 @@ import inspect
 import math
 import numbers
 import warnings
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from fractions import Fraction
 from typing import Any, ParamSpec, TypeVar
@@ -417,7 +418,8 @@ def column_list(name: str, columns: Any, distinct: bool = False, allow_none: boo
         raise TypeError(f"{name} must be a list of column names, got {type(columns).__name__}") from None
     if not allow_none and any(c is None for c in columns):
         raise ValueError(f"{name} contains None, which names no column; give column names only")
-    repeated = [c for i, c in enumerate(columns) if c in columns[:i]] if distinct else []
+    may_repeat = _maybe_repeated(columns) if distinct else None
+    repeated = [c for i, c in enumerate(columns) if may_repeat(c) and c in columns[:i]] if distinct else []
     if repeated:
         raise ValueError(f"{name} repeats column(s): {list(dict.fromkeys(repeated))}")
     return columns
@@ -433,7 +435,7 @@ def plain_index(data: pd.DataFrame) -> pd.DataFrame:
     clash = [n is not None and n in data.columns for n in names]
     if not any(clash):
         return data
-    return data.rename_axis(index=[None if c else n for n, c in zip(names, clash)])
+    return data.rename_axis(index=[None if c else n for n, c in zip(names, clash, strict=True)])
 
 
 def column_items(data: pd.DataFrame) -> Iterator[tuple[Any, pd.Series]]:
@@ -586,7 +588,7 @@ def _set_ticks(axis: Axis, params: tuple[Any, ...], labels: list[Any]) -> None:
     major, minor, _ = params
     axis.set_tick_params(which="major", reset=True, **major)
     axis.set_tick_params(which="minor", reset=True, **minor)
-    for label, style in zip(_tick_labels(axis), labels):
+    for label, style in zip(_tick_labels(axis), labels, strict=True):
         _set_style(label, style, own_transform=True)
 
 
@@ -873,7 +875,7 @@ class _VisibleBar:
 def center_labels(ax: Axes, bars: Any, labels: Sequence[str], **kwargs: Any) -> list[Any]:
     """``ax.bar_label(bars, labels, label_type="center", **kwargs)``, with labels that can be pickled."""
     texts = ax.bar_label(bars, labels=labels, label_type="center", **kwargs)
-    for text, bar in zip(texts, bars):
+    for text, bar in zip(texts, bars, strict=True):
         text.xycoords = _VisibleBar(bar)
     return texts
 
@@ -944,7 +946,8 @@ def category_order(values: pd.Series, order: Sequence[Any] | None = None, comple
     own = {_level_key(p): p for p in present}
     if order is not None:
         order = list(order)
-        duplicated = sorted({str(o) for o in order if order.count(o) > 1})
+        may_repeat = _maybe_repeated(order)
+        duplicated = sorted({str(o) for o in order if may_repeat(o) and order.count(o) > 1})
         if duplicated:
             raise ValueError(f"order for {values.name!r} repeats level(s): {duplicated}")
         unknown = [o for o in order if _level_key(o) not in own]
@@ -1057,6 +1060,42 @@ def group_mask(values: pd.Series, level: Any) -> pd.Series:
     return values.isna() if level is None else level_mask(values, level)
 
 
+def level_rows(values: pd.Series, levels: Sequence[Any], missing: bool = False) -> list[np.ndarray]:
+    """For each of *levels*, the positions of the rows of *values* that :func:`level_mask` selects, in row order.
+
+    With ``missing=True`` the level ``None`` selects the missing values, as
+    :func:`group_mask` does. The column is factorized once and each level is
+    compared with one row of each distinct value, so the cost grows with the
+    rows plus the levels times the distinct values, not with the levels times
+    the rows. Rows that factorize together hold equal values, which compare
+    alike with any level when they are of one type, and a missing value
+    matches no level. Every row is compared with the level when an object
+    column holds values of more than one type, as equality across types need
+    not carry over: ``numpy.datetime64("2024-01-01")`` equals the Timestamp of
+    that day, which equals the ``datetime``, but not the ``datetime`` itself.
+    A list-like level such as a tuple is compared with every row too, as
+    pandas compares it element by element with a column of its length.
+    """
+    codes = pd.factorize(values)[0]
+    order = np.flatnonzero(codes >= 0)
+    kept = codes[order]  # sorted stably, so the rows of each distinct value stay in row order (by radix if narrow)
+    order = order[np.argsort(kept.astype(np.min_scalar_type(kept.max(initial=0))), kind="stable")]
+    starts = np.flatnonzero(np.diff(codes[order], prepend=-1))
+    ends = np.append(starts[1:], len(order))
+    first = values.iloc[order[starts]]  # one row of each distinct value
+    mixed = values.dtype == object and len(set(map(type, values.to_numpy()[order]))) > 1
+    rows = []
+    for level in levels:
+        if mixed or (missing and level is None) or pd.api.types.is_list_like(level):
+            mask = group_mask(values, level) if missing else level_mask(values, level)
+            rows.append(np.flatnonzero(mask.to_numpy(dtype=bool, na_value=False)))
+            continue
+        hits = np.flatnonzero(level_mask(first, level).to_numpy(dtype=bool, na_value=False))
+        parts = [order[starts[h]:ends[h]] for h in hits]
+        rows.append(parts[0] if len(parts) == 1 else np.sort(np.concatenate([order[:0], *parts])))
+    return rows
+
+
 def group_label(level: Any) -> str:
     """:func:`level_label`: the level ``None`` (or any other missing value) reads "(missing)"."""
     return level_label(level)
@@ -1096,6 +1135,41 @@ def _level_key(value: Any) -> Any:
     if isinstance(value, np.timedelta64):
         return pd.Timedelta(value)
     return value
+
+
+def _maybe_repeated(values: Sequence[Any]) -> Callable[[Any], bool]:
+    """A test for the entries of *values* that may equal another entry: those whose ``_level_key`` occurs twice.
+
+    Numbers, text, dates, times and durations, and tuples of these, hash alike when they compare equal (``0``,
+    ``0.0`` and ``False``; a ``numpy.datetime64`` and the equal ``Timestamp`` once both are Timestamps), so the
+    duplicate checks compare only these entries with the others and stay linear for a list without repeats. Every
+    entry may repeat if one is of another type (``pd.NA``, a list, a pandas offset, which equals the matching
+    ``Timedelta`` but hashes apart), or is a ``Timestamp`` or ``Timedelta`` beyond the range of Python's ``datetime``
+    and ``timedelta``, which pandas hashes by its value in its own unit. The same holds if the list mixes NumPy
+    scalars with other values, or NumPy datetimes, timedeltas and other NumPy scalars with each other: NumPy finds
+    ``timedelta64(1, "D")`` equal to ``1`` and ``datetime64("2024-01-01")`` equal to ``date(2024, 1, 1)``, which hash
+    differently, and comparing a NumPy number with a tuple raises.
+    """
+    kinds = {type(v) if isinstance(v, (np.datetime64, np.timedelta64)) else isinstance(v, np.generic) for v in values}
+    try:
+        keys = [_level_key(v) for v in values]
+        if len(kinds) <= 1 and all(map(_hashed_as_compared, keys)):
+            counts = Counter(keys)
+            return lambda value: counts[_level_key(value)] > 1
+    except (TypeError, ValueError, OverflowError):  # Decimal("sNaN") has no hash; a NumPy date beyond pandas' range
+        pass
+    return lambda _value: True
+
+
+def _hashed_as_compared(key: Any) -> bool:
+    """Whether *key* hashes alike with every value equal to it, as :func:`_maybe_repeated` needs."""
+    if isinstance(key, tuple):  # NumPy compares a NumPy scalar in a tuple with a tuple element by element
+        return all(not isinstance(k, np.generic) and _hashed_as_compared(k) for k in key)
+    if isinstance(key, pd.Timestamp):
+        return 1 <= key.year <= 9999
+    if isinstance(key, pd.Timedelta):
+        return abs(key.days) <= 999_999_999
+    return key is None or isinstance(key, (str, bytes, numbers.Number, np.bool_, date, time, timedelta))
 
 
 def _plain(value: Any) -> Any:
@@ -1396,7 +1470,7 @@ class AbbrevFormatter(ScalarFormatter):
         values = (np.abs(ticks) if self.absolute else ticks) / unit
         for decimals in range(4):
             labels = [f"{v:.{decimals}f}" for v in values]
-            exact = all(abs(float(lab) - v) <= 1e-9 * max(1.0, abs(v)) for lab, v in zip(labels, values))
+            exact = all(abs(float(lab) - v) <= 1e-9 * max(1.0, abs(v)) for lab, v in zip(labels, values, strict=True))
             if exact and len(set(labels)) == len(set(np.round(values, 12))):
                 return unit, suffix, decimals
         return None

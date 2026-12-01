@@ -45,6 +45,7 @@ from ._core import (
     legend_label,
     level_codes,
     level_label,
+    level_rows,
     palette,
     plain_index,
     safe_sum,
@@ -688,7 +689,7 @@ def calendar_heatmap(
                          f"{pd.__version__} calendar_heatmap draws only the years 1678 to 2261") from exc
     vmin, vmax = float(np.nanmin(daily)), float(np.nanmax(daily))
     fig, axes = plt.subplots(len(years), 1, figsize=(12, 2.1 * len(years) + 0.4), squeeze=False)
-    for ax, year in zip(axes[:, 0], years):
+    for ax, year in zip(axes[:, 0], years, strict=True):
         days = pd.date_range(f"{year}-01-01", f"{year}-12-31", freq="D")
         vals = daily.reindex(days)
         first_monday = days[0] - pd.Timedelta(days=days[0].weekday())
@@ -841,7 +842,7 @@ def gantt(
     if today is not None:
         ax.axvline(mdates.date2num(_instant(t)), color=OKABE_ITO[5], lw=1.5, ls="--")
     if group is not None:
-        handles = [Patch(color=c, label=legend_label(g)) for g, c in zip(groups, cols)]
+        handles = [Patch(color=c, label=legend_label(g)) for g, c in zip(groups, cols, strict=True)]
         if (codes < 0).any():
             handles.append(Patch(color=NEUTRAL, label="(missing)"))
         ax.legend(handles=handles, title=level_label(group), frameon=False,
@@ -1138,17 +1139,20 @@ def animated_bubble(
     xlim = (data[x].min() - pad_x, data[x].max() + pad_x)
     ylim = (data[y].min() - pad_y, data[y].max() + pad_y)
 
+    frame_rows = level_rows(data[time], frames)
+
     @text_as_written(ax)  # frames after the first are drawn once this call has returned
     def draw(i: int):
         ax.clear()
-        cur = data[data[time] == frames[i]]
-        for c, col in zip(cats, cols):
+        cur = data.iloc[frame_rows[i]]
+        color_rows = level_rows(cur[color], cats, missing=True) if color is not None else [None]
+        for c, col, r in zip(cats, cols, color_rows, strict=True):
             if color is None:
                 sub, name = cur, None
             elif c is None:
-                sub, name = cur[cur[color].isna()], "(missing)"
+                sub, name = cur.iloc[r], "(missing)"
             else:
-                sub, name = cur[cur[color] == c], legend_label(c)
+                sub, name = cur.iloc[r], legend_label(c)
             # A bubble without a position or size is not drawn: a scatter whose sizes are all missing fails when the
             # figure is rendered. An empty scatter still draws, and keeps the group's legend entry in every frame.
             sub = sub.dropna(subset=list(dict.fromkeys([x, y, size])))

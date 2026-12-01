@@ -35,6 +35,7 @@ from ._core import (
     legend_label,
     level_label,
     level_percent,
+    level_rows,
     palette,
     plain_index,
     select_columns,
@@ -94,7 +95,7 @@ def pca(data: pd.DataFrame, features: Sequence[str], scale: bool = True) -> dict
         sd = X.std(ddof=1).to_numpy()
         flat = constant | ~(sd > 0)  # an SD of 0 or nan cannot be divided by either
         if flat.any():
-            raise ValueError(f"constant feature(s) cannot be scaled: {[f for f, c in zip(features, flat) if c]}")
+            raise ValueError(f"constant feature(s) cannot be scaled: {[f for f, c in zip(features, flat, strict=True) if c]}")
         Z = Z / sd
     elif constant.all():  # no variance at all: every explained-variance ratio would be 0/0
         raise ValueError(f"every feature is constant, so there is no variance to analyse: {features}")
@@ -229,8 +230,9 @@ def pca_plot(
 
     fig, ax = get_ax(ax, figsize=(8, 7))
     ellipses = {}
-    for g, c in zip(groups, cols):
-        sub = scores if g is None else scores[scores[group] == g]
+    group_rows = level_rows(scores[group], groups) if group is not None else [None]
+    for g, c, r in zip(groups, cols, group_rows, strict=True):
+        sub = scores if g is None else scores.iloc[r]
         ax.scatter(sub[pc_x], sub[pc_y], s=22, color=c, alpha=0.75, lw=0, label=None if g is None else legend_label(g))
         if ellipse:
             ellipses[g] = _ellipse(ax, sub[[pc_x, pc_y]].to_numpy(float), coverage, ellipse, c)
@@ -244,7 +246,7 @@ def pca_plot(
         top = L.iloc[L.pow(2).sum(axis=1).reset_index(drop=True).sort_values(ascending=False).index[:n]]
         span = np.abs(scores[[pc_x, pc_y]].to_numpy()).max()
         mult = 0.8 * span / np.abs(top.to_numpy()).max()
-        for f, (lx, ly) in zip(top.index, top.to_numpy() * mult):
+        for f, (lx, ly) in zip(top.index, top.to_numpy() * mult, strict=True):
             ax.annotate("", (lx, ly), (0, 0), arrowprops={"arrowstyle": "->", "color": NEUTRAL, "lw": 1.2})
             ax.text(lx * 1.08, ly * 1.08, level_label(f), color=foreground(ax), fontsize=8, ha="center", va="center")
     evr = res["explained_variance_ratio"]
@@ -371,7 +373,7 @@ def radar(
         fig, ax = plt.subplots(figsize=(7, 7), subplot_kw={"polar": True})
     else:
         fig = ax.figure
-    for i, (name, c) in enumerate(zip(names, cols)):
+    for i, (name, c) in enumerate(zip(names, cols, strict=True)):
         vals = scaled.iloc[i].to_numpy(float)  # by position: the "(missing)" row has a missing label
         # Markers keep a group visible even when missing metrics break its outline into isolated points.
         ax.plot(closed, np.r_[vals, vals[0]], color=c, lw=2, marker="o", ms=4, label=name)

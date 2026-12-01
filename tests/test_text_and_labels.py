@@ -61,7 +61,7 @@ def test_interactive_network_map_shows_node_names_as_written(directed):
     escaped = {LINK: '&lt;a href="https://example.com/login"&gt;Click&lt;/a&gt;', "A<br>B": "A&lt;br&gt;B",
                "AT&T": "AT&amp;T", "X": "X", "<18": "&lt;18"}
     assert list(points.text) == [escaped[n] for n in names]
-    for name, hover in zip(names, points.hovertext):
+    for name, hover in zip(names, points.hovertext, strict=True):
         assert hover.startswith(f"<b>{escaped[name]}</b><br>degree ")  # the chart's own markup stays
     assert not any("<a " in t for t in [*points.text, *points.hovertext])
 
@@ -181,7 +181,7 @@ def test_centred_bar_labels_stay_on_the_visible_part_of_their_bar_after_pickling
     renderer = res.figure.canvas.get_renderer()
     pad = 2 * res.figure.dpi / 72 if name == "centered_bar" else 0  # centered_bar nudges labels 2 points outwards
     checked = 0
-    for bar, text in zip(bars, ax.texts):
+    for bar, text in zip(bars, ax.texts, strict=True):
         visible = Bbox.intersection(bar.get_window_extent(renderer), ax.bbox)
         if not text.get_text() or visible is None:
             continue

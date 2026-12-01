@@ -133,7 +133,7 @@ def write_markdown() -> None:
     snippets = {}
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", None) == "EXAMPLES":
-            for key, value in zip(node.value.keys, node.value.values):
+            for key, value in zip(node.value.keys, node.value.values, strict=True):
                 body = ast.get_source_segment(src, value.body)
                 first, *rest = body.splitlines()
                 rest = textwrap.indent(textwrap.dedent("\n".join(rest)), "    ") if rest else ""
