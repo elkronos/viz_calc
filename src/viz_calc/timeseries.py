@@ -101,20 +101,24 @@ def _numpy_dates(s: pd.Series) -> pd.Series:
 
 
 def _yearless(s: pd.Series, parsed: pd.Series) -> np.ndarray:
-    """Mask of the text values of *s* that name no year (``"1/2"``, ``"Jan 5"``) and that *parsed* reads as year 1.
+    """Mask of the text values of *s* that name no year (``"1/2"``, ``"Jan 5"``, ``"12:30"``) and that *parsed* reads as year 1 or today.
 
-    pandas 3 reads such text as year 1; pandas 2 fails on it, as year 1 is
-    outside its range.
+    pandas 3 reads a date without a year as year 1; pandas 2 fails on it, as
+    year 1 is outside its range. A time without a date takes today's date
+    on every pandas version, and on pandas 3 ``"9am"`` year 1.
     """
-    mask = np.array(parsed.dt.year == 1, dtype=bool)
+    wall = parsed.dt.tz_localize(None) if getattr(parsed.dtype, "tz", None) is not None else parsed  # local days
+    day = wall.to_numpy().astype("datetime64[D]")  # NaT compares False below
+    today = np.datetime64(datetime.date.today(), "D")
+    mask = ((day >= np.datetime64("0001-01-01")) & (day < np.datetime64("0002-01-01"))
+            | (day == today) | (day == today - 1))  # yesterday too, for a call that ran past midnight
     if mask.any():
         raw = s.to_numpy(dtype=object)
-        without: dict[str, bool] = {}
-        for i in np.flatnonzero(mask):
-            v = raw[i]
-            if isinstance(v, str) and v not in without:
-                without[v] = _has_year(v) is False
-            mask[i] = isinstance(v, str) and without[v]
+        this, last = str(today.astype(object).year), str((today - 1).astype(object).year)
+        # text that writes this year has one, which dateutil need not confirm
+        without = {v for v in pd.unique(raw[mask]) if isinstance(v, str) and this not in v and last not in v
+                   and _has_year(v) is False}
+        mask &= pd.Series(raw).isin(without).to_numpy()
     return mask
 
 
@@ -198,7 +202,32 @@ def _period_times(s: pd.Series, name: str, end: bool) -> pd.Series | None:
                          f"{pd.Timestamp.max:%Y-%m-%d}") from exc
 
 
-def _dates(s: pd.Series, name: str, keep_tz: bool = False, dayfirst: bool = False,
+def _numeric_texts(values: Any) -> np.ndarray | None:
+    """The distinct values of *values* if each is text holding a numeric date (``"05/01/2021"``), else ``None``."""
+    first = _first(values)
+    if not (isinstance(first, str) and _NUMERIC_DATE.match(first)):
+        return None  # most columns stop at their first value
+    texts = pd.unique(pd.Series(values, dtype=object).dropna().to_numpy())
+    return texts if all(isinstance(v, str) and _NUMERIC_DATE.match(v) for v in texts) else None
+
+
+def _one_reading(month: pd.Series | None, day: pd.Series | None, name: str, remedy: str = "") -> pd.Series | None:
+    """The reading of numeric dates (``"05/01/2021"``): month first, or day first when only that reading fits.
+
+    *month* and *day* are the two readings, ``None`` where one fails. When
+    both fit but put the values in different orders, the column is
+    ambiguous and raises ``ValueError`` (*remedy* is added to the advice).
+    """
+    if month is None:
+        return day
+    if day is not None and not np.array_equal(np.argsort(_instant(month).to_numpy(), kind="stable"),
+                                              np.argsort(_instant(day).to_numpy(), kind="stable")):
+        raise ValueError(f"column {name!r} holds dates that read both month first and day first, in different "
+                         f"orders; use ISO 8601 (YYYY-MM-DD){remedy}")
+    return month
+
+
+def _dates(s: pd.Series, name: str, keep_tz: bool = False, dayfirst: bool | None = None,
            period_end: bool = False) -> pd.Series:
     """Parse *s* to datetimes, strictly.
 
@@ -216,16 +245,20 @@ def _dates(s: pd.Series, name: str, keep_tz: bool = False, dayfirst: bool = Fals
     and without a UTC offset raises on every pandas version (pandas 2.2 and
     2.3 would give the offset-less values the others' offset).
 
-    With ``dayfirst=True`` numeric dates such as ``"05/01/2021"`` are read
-    day first (5 January). It is not meant for ISO 8601 strings, which
-    pandas would then read as year-day-month.
+    Numeric dates such as ``"05/01/2021"`` are read month first, or day
+    first when only that reading fits every value; when both readings fit
+    but put the values in different orders, the column raises instead of
+    being guessed. ``dayfirst=True`` or ``False`` reads them one way round
+    only, as pandas does. It is not meant for ISO 8601 strings, which pandas
+    would read as year-day-month with ``dayfirst=True``.
 
     A column of Periods is read as the start of each period, or with
     ``period_end=True`` as its end (the start of the next period).
 
     A column that does not parse raises a ``ValueError`` naming its first
     value that fails, with its row label, and why it fails. Text dates
-    without a year (``"1/2"``, ``"Jan 5"``) raise on every pandas version.
+    without a year (``"1/2"``, ``"Jan 5"``) and times without a date
+    (``"12:30"``, ``"9am"``) raise on every pandas version.
     """
     errors: list[Exception] = []  # what each failed reading raised; the final error chains the last one
 
@@ -237,6 +270,8 @@ def _dates(s: pd.Series, name: str, keep_tz: bool = False, dayfirst: bool = Fals
                                         "zones", FutureWarning)
                 # pandas falls back to reading each value on its own; text without a year is caught below
                 warnings.filterwarnings("ignore", "Could not infer format", UserWarning)
+                # which way round pandas read numeric dates: the check of both readings below replaces this note
+                warnings.filterwarnings("ignore", "Parsing dates in .* format when dayfirst", UserWarning)
                 out = pd.to_datetime(values, **kwargs)
         except (ValueError, TypeError, OverflowError) as exc:
             errors.append(exc)
@@ -257,9 +292,17 @@ def _dates(s: pd.Series, name: str, keep_tz: bool = False, dayfirst: bool = Fals
     if numeric:
         raise ValueError(f"column {name!r} holds numbers, which are ambiguous as dates (years? epoch seconds?); "
                          "convert it first, e.g. pd.to_datetime(values, unit='s') or format='%Y'")
-    out = s if pd.api.types.is_datetime64_any_dtype(s) else attempt(s, dayfirst=dayfirst)
+    if pd.api.types.is_datetime64_any_dtype(s):
+        out = s
+    elif dayfirst is None and (texts := _numeric_texts(values)) is not None:  # as animated_bubble reads its labels
+        out = attempt(s, dayfirst=False)
+        # A second number above 12 rules out reading day first: pandas would read month first again
+        if out is None or all(_DAY_THEN_MONTH.match(v) for v in texts):
+            out = _one_reading(out, attempt(s, dayfirst=True), name)
+    else:
+        out = attempt(s, dayfirst=bool(dayfirst))
     if out is not None and out is not s:
-        yearless = _yearless(s, out)  # read as year 1 by pandas 3; pandas 2 fails on them below
+        yearless = _yearless(s, out)  # year 1 on pandas 3 (pandas 2 fails on them below), or today for a time
         if yearless.any():
             raise ValueError(_without_year(s, int(np.argmax(yearless)), name))
     if out is None:
@@ -267,7 +310,7 @@ def _dates(s: pd.Series, name: str, keep_tz: bool = False, dayfirst: bool = Fals
     if out is None:
         utc = attempt(s, format="ISO8601", utc=True)  # ISO strings with different UTC offsets
         if utc is None:
-            raise ValueError(_unparsed(s, values, name, dayfirst)) from (errors[-1] if errors else None)
+            raise ValueError(_unparsed(s, values, name, bool(dayfirst))) from (errors[-1] if errors else None)
         if keep_tz:
             out = utc
         else:
@@ -900,6 +943,8 @@ def _has_year(label: str) -> bool | None:
 
 # Numeric dates that read either way round, day or month first: "05/01/2021", "5.1.21", "05-01-2021 10:00"
 _NUMERIC_DATE = re.compile(r"\s*\d{1,2}([/.-])\d{1,2}\1\d{2,4}(\D|$)")
+# One whose second number can be a month, 1 to 12
+_DAY_THEN_MONTH = re.compile(r"\s*\d{1,2}([/.-])(0?[1-9]|1[0-2])\1")
 
 
 def _label_dates(labels: pd.Series, name: str) -> pd.Series | None:
@@ -918,22 +963,13 @@ def _label_dates(labels: pd.Series, name: str) -> pd.Series | None:
 
     def read(dayfirst: bool) -> pd.Series | None:
         try:
-            with warnings.catch_warnings():
-                warnings.filterwarnings("ignore", "Could not infer format", UserWarning)
-                warnings.filterwarnings("ignore", "Parsing dates in .* format when dayfirst", UserWarning)
-                return _instant(_dates(labels, name, keep_tz=True, dayfirst=dayfirst))  # offsets: the true instant
+            return _instant(_dates(labels, name, keep_tz=True, dayfirst=dayfirst))  # offsets: the true instant
         except ValueError:
             return None
 
     when = read(dayfirst=False)
     if all(_NUMERIC_DATE.match(v) for v in labels):
-        day_first = read(dayfirst=True)
-        if when is None:
-            when = day_first
-        elif day_first is not None and not np.array_equal(np.argsort(when.to_numpy(), kind="stable"),
-                                                          np.argsort(day_first.to_numpy(), kind="stable")):
-            raise ValueError(f"column {name!r} holds dates that read both month first and day first, in different "
-                             "orders; use ISO 8601 (YYYY-MM-DD) or make it an ordered Categorical")
+        when = _one_reading(when, read(dayfirst=True), name, " or make it an ordered Categorical")
     if when is None:
         raise ValueError(f"column {name!r} reads as dates but not in one consistent format; use one format, "
                          "ideally ISO 8601 (YYYY-MM-DD), or make it an ordered Categorical")
