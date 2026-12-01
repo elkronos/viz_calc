@@ -1,6 +1,7 @@
 """Input checks shared by the charts: column roles, infinite and missing values, read-only columns, sums."""
 
 import contextlib
+import inspect
 import re
 import warnings
 from decimal import Decimal
@@ -855,6 +856,29 @@ TUPLE_CALLS = {
     "donut_grid": ("small", lambda d, c: vc.donut_grid(d, columns=c("a", "b"))),
     "animated_bubble": ("sales", lambda d, c: vc.animated_bubble(d.head(30), *c("date", "online", "store", "online"))),
 }
+
+
+def _required(func):
+    """The arguments of *func* without a default, past the data."""
+    return [p.name for p in list(inspect.signature(func).parameters.values())[1:] if p.default is p.empty]
+
+
+@pytest.mark.parametrize("name", [n for n in vc.__all__ if n not in ("palette", "pca", "to_pptx", "VizResult")
+                                  and callable(getattr(vc, n)) and _required(getattr(vc, n))])
+def test_none_for_a_required_argument_names_it(name):
+    # e.g. stacked_percentages(group=None) failed inside pandas with "KeyError: None"
+    func, required = getattr(vc, name), _required(getattr(vc, name))
+    for role in required:
+        with pytest.raises(TypeError, match=rf"^{role} is required and cannot be None"):
+            func(SMALL, **{**dict.fromkeys(required, "x"), role: None})
+
+
+def test_none_stays_not_given_for_optional_roles():
+    survey = datasets.survey()
+    with pytest.raises(TypeError, match="^category is required"):
+        vc.stacked_percentages(survey, "team", None)
+    res = vc.stacked_percentages(survey, "team", "remote", group_order=None, category_order=None, colors=None)
+    assert set(res.table["team"]) == set(survey["team"])
 
 
 @pytest.mark.parametrize("name", list(TUPLE_CALLS))
