@@ -65,7 +65,7 @@ def test_tolerant_slack_is_capped_by_the_last_edge_only():
     rows = [("s", "x", 0.1), ("x", "t", 1.0), ("s", "y", 1e9), ("y", "z", 0.1), ("z", "t", 1.0)]
     res = vc.network_map(pd.DataFrame(rows, columns=["a", "b", "w"]), "a", "b", weight="w", communities=False)
     assert res.info["betweenness_arithmetic"] == "tolerant floating-point"
-    bc = dict(zip(res.table["node"], res.table["betweenness"]))
+    bc = dict(zip(res.table["node"], res.table["betweenness"], strict=True))
     # exact lengths give 1/6 everywhere; the tie, counted from one side only, gives s and y 1/24 more
     assert bc["x"] == pytest.approx(1 / 6)
     assert bc["s"] == pytest.approx(1 / 6 + 1 / 24)

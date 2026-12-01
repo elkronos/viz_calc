@@ -59,6 +59,11 @@ def _split(data: pd.DataFrame, max_levels: int) -> tuple[list[str], list[str]]:
 
 
 def _pages(n: int, per_page: int, ncols: int):
+    """Each page of *n* panels as ``(start, figure, axes)``: *axes* are this page's panels only.
+
+    A caller zips them with its items from *start* on, which leaves the
+    items of later pages out (``strict=False``).
+    """
     for start in range(0, n, per_page):
         count = min(per_page, n - start)
         nc = min(ncols, count)
@@ -127,12 +132,12 @@ def profile_bars(
         raise ValueError(f"no columns with at most {max_levels} distinct values")
     figs, rows = [], []
     for start, fig, axes in _pages(len(cols), per_page, ncols):
-        for ax, c in zip(axes, cols[start:]):
+        for ax, c in zip(axes, cols[start:], strict=False):
             s = _categorical(data[c])
             tally = s.value_counts(dropna=False, sort=False)
             gap = [pd.api.types.is_scalar(k) and pd.isna(k) for k in tally.index]
             missing = int(tally[gap].sum())  # one bar, however the values are missing
-            count = {_level_key(k): int(v) for k, v, g in zip(tally.index, tally.to_numpy(), gap) if not g}
+            count = {_level_key(k): int(v) for k, v, g in zip(tally.index, tally.to_numpy(), gap, strict=True) if not g}
             seen = s.drop_duplicates()  # the levels in the column's own dtype, so category_order reads a few values
             levels = category_order(seen) if seen.notna().any() else []  # a Categorical's used categories, or sorted
             counts = [count[_level_key(lv)] for lv in levels]
@@ -148,7 +153,7 @@ def profile_bars(
             ax.set_xticks(range(len(counts)), ticks, rotation=45 if max(map(len, ticks)) > 3 else 0, ha="right" if max(map(len, ticks)) > 3 else "center")
             ax.set_title(f"{short_label(level_label(c))}  (n={sum(counts)})", fontsize="medium", loc="left")
             ax.spines[["top", "right"]].set_visible(False)
-            rows += [{"column": c, "level": n, "count": v} for n, v in zip(names, counts)]
+            rows += [{"column": c, "level": n, "count": v} for n, v in zip(names, counts, strict=True)]
         fig.tight_layout()
         figs.append(fig)
     return VizResult(figs, None, pd.DataFrame(rows))
@@ -214,7 +219,7 @@ def profile_boxes(
     table = pd.DataFrame(rows).sort_values("eta_squared", ascending=False, ignore_index=True, kind="stable")
     figs = []
     for start, fig, axes in _pages(len(table), per_page, ncols):
-        for ax, r in zip(axes, table.iloc[start:].itertuples()):
+        for ax, r in zip(axes, table.iloc[start:].itertuples(), strict=False):
             d = select_columns(data, [r.categorical, r.numeric]).dropna()
             ax.spines[["top", "right"]].set_visible(False)
             pair = f"{short_label(level_label(r.numeric))} by {short_label(level_label(r.categorical))}"
@@ -229,7 +234,7 @@ def profile_boxes(
             ax.boxplot(boxes, showfliers=True,
                        flierprops={"markersize": 2, "markeredgecolor": NEUTRAL}, medianprops={"color": OKABE_ITO[5]})
             ticks = _tick_labels([level_label(lv) for lv in levels])
-            ticks = [t + ("" if b.size else " (n=0)") for t, b in zip(ticks, boxes)]
+            ticks = [t + ("" if b.size else " (n=0)") for t, b in zip(ticks, boxes, strict=True)]
             ax.set_xticks(range(1, len(levels) + 1), ticks, rotation=45, ha="right")
             ax.set_title(f"{pair}  (η²={r.eta_squared:.2f})", fontsize="small", loc="left")
         fig.tight_layout()
@@ -289,7 +294,7 @@ def profile_scatters(
     table = table.reindex(table["r"].abs().sort_values(ascending=False, kind="stable").index).reset_index(drop=True)
     figs = []
     for start, fig, axes in _pages(len(table), per_page, ncols):
-        for ax, r in zip(axes, table.iloc[start:].itertuples()):
+        for ax, r in zip(axes, table.iloc[start:].itertuples(), strict=False):
             d = select_columns(data, [r.x, r.y]).dropna()
             if len(d) > max_points:
                 d = d.sample(max_points, random_state=0)

@@ -202,17 +202,17 @@ def test_quadrant_point_on_a_mean_near_zero_counts_as_high(standardize):
     # a tolerance relative to the (near-zero) mean could not absorb that.
     df = pd.DataFrame({"x": [0.1, 0.2, -0.3, 0.0, 0.5, -0.5], "y": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]})
     table = vc.quadrant_plot(df, "x", "y", standardize=standardize).table
-    assert dict(zip(table["quadrant"], table["n"])) == {"high x, high y": 2, "low x, high y": 1,
+    assert dict(zip(table["quadrant"], table["n"], strict=True)) == {"high x, high y": 2, "low x, high y": 1,
                                                         "low x, low y": 1, "high x, low y": 2}
 
 
 def test_quadrant_median_and_real_differences_are_not_widened():
     df = pd.DataFrame({"x": [-1.0, 0.0, 1e-17, 1.0], "y": [1.0, 2.0, 3.0, 4.0]})
     table = vc.quadrant_plot(df, "x", "y", center="median").table  # median 5e-18: 0.0 is really below it
-    assert dict(zip(table["quadrant"], table["n"]))["low x, low y"] == 2
+    assert dict(zip(table["quadrant"], table["n"], strict=True))["low x, low y"] == 2
     df = pd.DataFrame({"x": [0.1, 0.2, -0.3, -1e-3, 0.5, -0.5], "y": [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]})
     table = vc.quadrant_plot(df, "x", "y").table
-    assert dict(zip(table["quadrant"], table["n"]))["low x, high y"] == 2
+    assert dict(zip(table["quadrant"], table["n"], strict=True))["low x, high y"] == 2
 
 
 def test_compare_correlations_titles_date_groups_as_dates():

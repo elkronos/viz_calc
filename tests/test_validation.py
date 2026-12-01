@@ -111,7 +111,7 @@ def test_profile_scatters_accepts_nullable_numeric_columns(missing):
 def test_profile_bars_shows_missing_only_when_something_is_missing(values, expected):
     df = pd.DataFrame({"flag": pd.array(values, dtype="boolean")})
     table = vc.profile_bars(df).table
-    assert dict(zip(table["level"], table["count"])) == expected
+    assert dict(zip(table["level"], table["count"], strict=True)) == expected
 
 
 def test_profile_bars_counts_a_dictionary_arrow_column_as_its_categorical():

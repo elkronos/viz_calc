@@ -257,7 +257,7 @@ def estimation_plot(
         raise ValueError(f"reference {_plain(reference)!r} is not one of the groups {_plain(groups)}")
     # The matching group itself: on NumPy 1.x a numpy.datetime64 and the equal Timestamp hash differently.
     reference = groups[groups.index(reference)]
-    samples = {g: data[y].iloc[r].dropna().to_numpy(float) for g, r in zip(groups, level_rows(data[x], groups))}
+    samples = {g: data[y].iloc[r].dropna().to_numpy(float) for g, r in zip(groups, level_rows(data[x], groups), strict=True)}
     small = [g for g, s in samples.items() if s.size < 2]
     if small:
         raise ValueError(f"groups need at least two observations: {_plain(small)}")
@@ -417,7 +417,7 @@ def benchmark_bar(
     thr, tol = _threshold(data[y][_drawn_rows(len(data), group_rows)], threshold)
     rows = []
     group_tie = 4 * float_eps(data[y])  # as in _threshold, in the precision of the values
-    for g, r in zip(groups, group_rows):
+    for g, r in zip(groups, group_rows, strict=True):
         s = data[y].iloc[r].dropna().to_numpy(float)
         m, lo, hi = st.mean_ci(s, level)
         sd = st._sd(s)
@@ -452,7 +452,7 @@ def benchmark_bar(
         ax.errorbar(pos, table["mean"], yerr=err, fmt="none", ecolor=foreground(ax), capsize=4, lw=1.2, zorder=3)
     if show_points:
         rng = np.random.default_rng(0)
-        for p, r in zip(pos, level_rows(data[x], list(table[x]))):
+        for p, r in zip(pos, level_rows(data[x], list(table[x])), strict=True):
             s = data[y].iloc[r].dropna().to_numpy(float)
             ax.scatter(p + _jitter(s.size, 0.18, rng), s, s=8, color=foreground(ax), alpha=0.35, lw=0, zorder=4)
     ax.axhline(thr, color=foreground(ax), ls="--", lw=1, zorder=5)
@@ -552,7 +552,7 @@ def lollipop(
     if horizontal:
         pos = pos[::-1]  # first row at the top
     alphas = np.where(table["value"] < threshold, 0.3, 1.0) if threshold is not None else np.ones(len(table))
-    for p, v, a, m in zip(pos, table["value"], alphas, missing):
+    for p, v, a, m in zip(pos, table["value"], alphas, missing, strict=True):
         if np.isnan(v):  # a group without values has no stem; Matplotlib 3.7 warns about a line to NaN
             continue
         if horizontal:
@@ -562,14 +562,14 @@ def lollipop(
     xs, ys = (table["value"], pos) if horizontal else (pos, table["value"])
     ax.scatter(xs, ys, s=90, color=dot, alpha=alphas, zorder=3)
     if labels:
-        for p, v in zip(pos, table["value"]):
+        for p, v in zip(pos, table["value"], strict=True):
             if horizontal:
                 ax.annotate(abbreviate(v), (v, p), xytext=(8 if v >= 0 else -8, 0), textcoords="offset points",
                             va="center", ha="left" if v >= 0 else "right", fontsize=9)
             else:
                 ax.annotate(abbreviate(v), (p, v), xytext=(0, 8 if v >= 0 else -8), textcoords="offset points",
                             ha="center", va="bottom" if v >= 0 else "top", fontsize=9)
-    ticks = ["(missing)" if m else level_label(v) for v, m in zip(table[x], missing)]
+    ticks = ["(missing)" if m else level_label(v) for v, m in zip(table[x], missing, strict=True)]
     label = f"{stat} of {level_label(y)}" if stat != "count" else "count"
     fmt = AbbrevFormatter()
     if horizontal:
@@ -658,7 +658,7 @@ def dumbbell(
     ax.scatter(table[start], pos, s=80, color=colors[0], label=start_label or legend_label(start), zorder=2)
     ax.scatter(table[end], pos, s=80, color=colors[1], label=end_label or legend_label(end), zorder=3)
     if show_values:
-        for p, a, b in zip(pos, table[start], table[end]):
+        for p, a, b in zip(pos, table[start], table[end], strict=True):
             left, right = (a, b) if a <= b else (b, a)
             ax.annotate(abbreviate(left), (left, p), xytext=(-8, 0), textcoords="offset points", ha="right", va="center", fontsize=8)
             ax.annotate(abbreviate(right), (right, p), xytext=(8, 0), textcoords="offset points", ha="left", va="center", fontsize=8)
@@ -735,7 +735,7 @@ def divergent_bar(
     ax.barh(pos, -widths[0], color=left_colors, label=str(left_label) if left_label else legend_label(left))
     ax.barh(pos, widths[1], color=right_colors, label=str(right_label) if right_label else legend_label(right))
     ax.axvline(0, color=foreground(ax), lw=0.8)
-    ax.set_yticks(pos, ["(missing)" if m else level_label(v) for v, m in zip(table[category], missing)])
+    ax.set_yticks(pos, ["(missing)" if m else level_label(v) for v, m in zip(table[category], missing, strict=True)])
     ax.xaxis.set_major_formatter(AbbrevFormatter(absolute=True))
     lim = (max(np.nanmax(w) for w in widths) or 1.0) * 1.1  # all zero: still a usable axis
     ax.set_xlim(-lim, lim)
@@ -821,7 +821,7 @@ def centered_bar(
     drawn = data[y][_drawn_rows(len(data), group_rows)]
     thr, tol = _threshold(drawn, threshold)
     rows = []
-    for g, r in zip(groups, group_rows):
+    for g, r in zip(groups, group_rows, strict=True):
         s = data[y].iloc[r].dropna().to_numpy(float)
         n, k = int(s.size), int((s >= thr - tol).sum())
         lo, hi = st.wilson_ci(k, n, level)
@@ -941,14 +941,14 @@ def likert(
     ypos = np.arange(len(table))
     start = -(select_columns(table, neg).sum(axis=1) + (table[neutral] / 2 if neutral is not None else 0))
     left = start.to_numpy(dtype=float).copy()
-    for lvl, col in zip(levels, cols):
+    for lvl, col in zip(levels, cols, strict=True):
         width = table[lvl].to_numpy(float)
         bars = ax.barh(ypos, width, left=left, color=col, label=legend_label(lvl), edgecolor="white", lw=0.5)
         if labels:
             center_labels(ax, bars, [f"{w:.0f}" if w >= 6 else "" for w in width], fontsize=8, color=text_color(col))
         left += width
     ax.axvline(0, color=foreground(ax), lw=0.8)
-    ax.set_yticks(ypos, [f"{level_label(i)} (n={n})" for i, n in zip(table["item"], table["n"])])
+    ax.set_yticks(ypos, [f"{level_label(i)} (n={n})" for i, n in zip(table["item"], table["n"], strict=True)])
     ax.xaxis.set_major_formatter(FuncFormatter(_abs_percent))
     ax.set_xlim(-max(float((-start).max()), 1) * 1.05, max(float(left.max()), 1) * 1.05)
     ax.set_xlabel("Share of responses")

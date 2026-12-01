@@ -225,7 +225,7 @@ def wilson_ci(successes: int | np.ndarray, n: int | np.ndarray, level: float = 0
         def text(v: float) -> str:  # every digit, so counts such as 1000001 and 1000000 do not print alike
             return str(int(v)) if v.is_integer() and abs(v) < 2**53 else repr(v)
 
-        pairs = zip(pairs_k[bad].tolist()[:5], pairs_n[bad].tolist()[:5])
+        pairs = zip(pairs_k[bad].tolist()[:5], pairs_n[bad].tolist()[:5], strict=True)
         shown = [f"successes={text(a)}, n={text(b)}" for a, b in pairs]
         raise ValueError("successes and n must be finite, non-negative counts with successes <= n, got "
                          f"{'; '.join(shown)}{' ...' if bad.sum() > 5 else ''}")
@@ -588,7 +588,7 @@ def _spearman_null(a: tuple[int, ...], b: tuple[int, ...]) -> tuple[np.ndarray, 
     n, low_a, low_b = len(a), min(a), min(b)
     levels = sorted(set(a))
     # Sums of (a - low_a)·(b - low_b) are non-negative and at most the sorted pairing's (rearrangement inequality).
-    size = sum((x - low_a) * (y - low_b) for x, y in zip(sorted(a), sorted(b))) + 1
+    size = sum((x - low_a) * (y - low_b) for x, y in zip(sorted(a), sorted(b), strict=True)) + 1
     start = np.zeros(size, dtype=np.int64)
     start[0] = 1
     states = {tuple(a.count(v) for v in levels): start}
@@ -902,4 +902,4 @@ def _common_scale(v: np.ndarray) -> list[int]:
     whole = (mantissa * 2.0**53).astype(np.int64)  # exact: a mantissa has 53 bits
     nonzero = exponent[v > 0]
     shift = exponent - (nonzero.min() if nonzero.size else 0)
-    return [m << s if m else 0 for m, s in zip(whole.tolist(), shift.tolist())]
+    return [m << s if m else 0 for m, s in zip(whole.tolist(), shift.tolist(), strict=True)]

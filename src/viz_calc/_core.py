@@ -435,7 +435,7 @@ def plain_index(data: pd.DataFrame) -> pd.DataFrame:
     clash = [n is not None and n in data.columns for n in names]
     if not any(clash):
         return data
-    return data.rename_axis(index=[None if c else n for n, c in zip(names, clash)])
+    return data.rename_axis(index=[None if c else n for n, c in zip(names, clash, strict=True)])
 
 
 def column_items(data: pd.DataFrame) -> Iterator[tuple[Any, pd.Series]]:
@@ -588,7 +588,7 @@ def _set_ticks(axis: Axis, params: tuple[Any, ...], labels: list[Any]) -> None:
     major, minor, _ = params
     axis.set_tick_params(which="major", reset=True, **major)
     axis.set_tick_params(which="minor", reset=True, **minor)
-    for label, style in zip(_tick_labels(axis), labels):
+    for label, style in zip(_tick_labels(axis), labels, strict=True):
         _set_style(label, style, own_transform=True)
 
 
@@ -865,7 +865,7 @@ class _VisibleBar:
 def center_labels(ax: Axes, bars: Any, labels: Sequence[str], **kwargs: Any) -> list[Any]:
     """``ax.bar_label(bars, labels, label_type="center", **kwargs)``, with labels that can be pickled."""
     texts = ax.bar_label(bars, labels=labels, label_type="center", **kwargs)
-    for text, bar in zip(texts, bars):
+    for text, bar in zip(texts, bars, strict=True):
         text.xycoords = _VisibleBar(bar)
     return texts
 
@@ -1439,7 +1439,7 @@ class AbbrevFormatter(ScalarFormatter):
         values = (np.abs(ticks) if self.absolute else ticks) / unit
         for decimals in range(4):
             labels = [f"{v:.{decimals}f}" for v in values]
-            exact = all(abs(float(lab) - v) <= 1e-9 * max(1.0, abs(v)) for lab, v in zip(labels, values))
+            exact = all(abs(float(lab) - v) <= 1e-9 * max(1.0, abs(v)) for lab, v in zip(labels, values, strict=True))
             if exact and len(set(labels)) == len(set(np.round(values, 12))):
                 return unit, suffix, decimals
         return None

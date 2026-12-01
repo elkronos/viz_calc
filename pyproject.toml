@@ -70,4 +70,4 @@ src = ["src"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP"]
-ignore = ["E501", "B905"]
+ignore = ["E501"]

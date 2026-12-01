@@ -173,7 +173,7 @@ def test_benchmark_classifies_by_ci():
     df.loc[0, "v"] = 1.1  # avoid zero variance
     df.loc[60, "v"] = 9.1
     res = vc.benchmark_bar(df, x="g", y="v", threshold=5)
-    status = dict(zip(res.table["g"], res.table["status"]))
+    status = dict(zip(res.table["g"], res.table["status"], strict=True))
     assert status == {"hi": "above", "lo": "below", "mid": "indistinguishable"}
 
 
@@ -181,7 +181,7 @@ def test_lollipop_labels_without_threshold():
     # original lollipop_plot raised KeyError('label_color') when labels=True and threshold=None
     df = pd.DataFrame({"c": list("aabbc"), "v": [1, 3, 2, 2, -4]})
     res = vc.lollipop(df, x="c", y="v", labels=True)
-    assert dict(zip(res.table["c"], res.table["value"])) == {"a": 2, "b": 2, "c": -4}
+    assert dict(zip(res.table["c"], res.table["value"], strict=True)) == {"a": 2, "b": 2, "c": -4}
 
 
 def test_lollipop_rejects_unknown_stat():
@@ -228,7 +228,7 @@ def test_quadrant_percentages_are_placed_correctly():
     # original quadrant_norm printed the (low x, low y) share in the top-left corner
     df = pd.DataFrame({"x": [1, 2, 3, 4, 5, 6, 7, 8], "y": [8, 7, 6, 5, 4, 3, 2, 1]})
     res = vc.quadrant_plot(df, x="x", y="y")
-    shares = dict(zip(res.table["quadrant"], res.table["percent"]))
+    shares = dict(zip(res.table["quadrant"], res.table["percent"], strict=True))
     assert shares["low x, high y"] == 50 and shares["high x, low y"] == 50
     assert shares["high x, high y"] == 0 and shares["low x, low y"] == 0
     assert res.info["correlation"]["r"] == pytest.approx(-1)

@@ -363,7 +363,7 @@ def _alternating(n=40):
 
 def test_tied_values_keep_label_or_row_order_under_sort():
     d = _alternating()
-    fives = [k for k, y in zip(d["k"], d["y"]) if y == 5]
+    fives = [k for k, y in zip(d["k"], d["y"], strict=True) if y == 5]
     assert vc.lollipop(d, x="k", y="y").table["k"].tolist()[:len(fives)] == fives
     shuffled = d.sample(frac=1, random_state=1)
     rows = shuffled.assign(a=0.0, b=shuffled["y"])
@@ -381,7 +381,7 @@ def test_profile_pages_keep_column_order_for_tied_pairs():
     d = pd.DataFrame({c: np.arange(40.0) for c in columns}).assign(g=["a", "b"] * 20)
     assert vc.profile_boxes(d, categorical=["g"]).table["numeric"].tolist() == columns
     table = vc.profile_scatters(d[columns[:8]]).table
-    assert list(zip(table["x"], table["y"])) == [(a, b) for i, a in enumerate(columns[:8]) for b in columns[i + 1:8]]
+    assert list(zip(table["x"], table["y"], strict=True)) == [(a, b) for i, a in enumerate(columns[:8]) for b in columns[i + 1:8]]
 
 
 def test_likert_ties_keep_the_order_of_items():

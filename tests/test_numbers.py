@@ -214,7 +214,7 @@ def test_fitted_lines_do_not_depend_on_the_magnitude_of_the_data(factor):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         got = lines(big)
-    for g, e in zip(got, expected):
+    for g, e in zip(got, expected, strict=True):
         assert g.tolist() == pytest.approx(e.tolist(), rel=1e-9)
 
 

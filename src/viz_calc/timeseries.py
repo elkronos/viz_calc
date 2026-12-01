@@ -571,7 +571,7 @@ def calendar_heatmap(
                          f"{pd.__version__} calendar_heatmap draws only the years 1678 to 2261") from exc
     vmin, vmax = float(np.nanmin(daily)), float(np.nanmax(daily))
     fig, axes = plt.subplots(len(years), 1, figsize=(12, 2.1 * len(years) + 0.4), squeeze=False)
-    for ax, year in zip(axes[:, 0], years):
+    for ax, year in zip(axes[:, 0], years, strict=True):
         days = pd.date_range(f"{year}-01-01", f"{year}-12-31", freq="D")
         vals = daily.reindex(days)
         first_monday = days[0] - pd.Timedelta(days=days[0].weekday())
@@ -717,7 +717,7 @@ def gantt(
     if today is not None:
         ax.axvline(mdates.date2num(_instant(t)), color=OKABE_ITO[5], lw=1.5, ls="--")
     if group is not None:
-        handles = [Patch(color=c, label=legend_label(g)) for g, c in zip(groups, cols)]
+        handles = [Patch(color=c, label=legend_label(g)) for g, c in zip(groups, cols, strict=True)]
         if (codes < 0).any():
             handles.append(Patch(color=NEUTRAL, label="(missing)"))
         ax.legend(handles=handles, title=level_label(group), frameon=False,
@@ -1020,7 +1020,7 @@ def animated_bubble(
         ax.clear()
         cur = data.iloc[frame_rows[i]]
         color_rows = level_rows(cur[color], cats, missing=True) if color is not None else [None]
-        for c, col, r in zip(cats, cols, color_rows):
+        for c, col, r in zip(cats, cols, color_rows, strict=True):
             if color is None:
                 sub, name = cur, None
             elif c is None:

@@ -203,10 +203,10 @@ def histogram(
     width = np.diff(edges)
     rows, bars = [], []
     facet_rows = level_rows(data[facet], facets, missing=True) if facet is not None else [None]
-    for ax, f, r in zip(axes.flat, facets, facet_rows):
+    for ax, f, r in zip(axes.flat, facets, facet_rows, strict=False):
         fdata = data if facet is None else data.iloc[r]
         hue_rows = level_rows(fdata[hue], hues, missing=True) if hue is not None else [None]
-        for h, col, hr in zip(hues, cols, hue_rows):
+        for h, col, hr in zip(hues, cols, hue_rows, strict=True):
             s = fdata[x] if hue is None else fdata[x].iloc[hr]
             s = s.dropna().to_numpy(float)
             counts, _ = np.histogram(s, bins=edges)
@@ -305,7 +305,7 @@ def ridgeplot(
     pad = 0.05 * np.ptp(values) if np.ptp(values) else 1.0
     grid = np.linspace(values.min() - pad, values.max() + pad, 400)
     group_rows = level_rows(data[group], groups, missing=True)
-    dens = {g: _kde(data[x].iloc[r].dropna().to_numpy(float), grid, bw_method) for g, r in zip(groups, group_rows)}
+    dens = {g: _kde(data[x].iloc[r].dropna().to_numpy(float), grid, bw_method) for g, r in zip(groups, group_rows, strict=True)}
     peak = max((d.max() for d in dens.values() if d is not None), default=1.0)
     cols = palette(len(named), colors) + [NEUTRAL] * (len(groups) - len(named))  # grey for the missing group
     fig, ax = get_ax(ax, figsize=(8, 0.7 * len(groups) + 2))
@@ -396,7 +396,7 @@ def raincloud(
                 ax.boxplot(s, vert=False, **box)
             ax.scatter(s, pos - 0.22 + rng.uniform(-0.08, 0.08, s.size), s=10, color=cols[i], alpha=0.6, lw=0)
         rows.append({x: g, **_describe(pd.Series(s))})
-    ax.set_yticks([len(groups) - 1 - i for i in range(len(groups))], [f"{level_label(g)}\n(n={r['n']})" for g, r in zip(groups, rows)])
+    ax.set_yticks([len(groups) - 1 - i for i in range(len(groups))], [f"{level_label(g)}\n(n={r['n']})" for g, r in zip(groups, rows, strict=True)])
     abbreviate_axes(ax.xaxis)
     ax.set_xlabel(level_label(y))
     ax.set_ylabel(level_label(x))
