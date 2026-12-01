@@ -526,6 +526,7 @@ def gantt(
     check_complete(data, start, end)
     d = plain_index(data).copy()
     tz = _timeline_columns(d, [start, end])
+    check_complete(d, start, end)  # text such as "" or "NaT" reads as missing only once parsed
     bad = d[d[end] < d[start]]
     if len(bad):
         raise ValueError(f"end is before start for task(s): {bad[task].tolist()}")
@@ -617,6 +618,7 @@ def duration_plot(
     # dict.fromkeys: the inner window may reuse the outer window's columns, which must be selected once
     columns = list(dict.fromkeys([label, start, end, inner_start, inner_end]))
     tz = _timeline_columns(d, columns[1:])
+    check_complete(d, start, end)
     for s, e in ((start, end), (inner_start, inner_end)):
         bad = d[d[e] < d[s]]  # missing dates compare False, so empty inner windows pass
         if len(bad):

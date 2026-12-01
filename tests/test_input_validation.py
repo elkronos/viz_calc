@@ -697,6 +697,18 @@ def test_a_chart_with_no_complete_row_raises_before_drawing(call, message):
     assert plt.get_fignums() == []
 
 
+@pytest.mark.parametrize("blank", ["", "NaT"])
+@pytest.mark.parametrize("chart", ["gantt", "duration_plot"])
+def test_text_dates_that_read_as_missing_leave_no_row_to_draw(chart, blank):
+    data = pd.DataFrame({"task": ["a", "b"], "start": ["2024-01-01", blank], "end": [blank, "2024-01-04"]})
+    with pytest.raises(ValueError, match=re.escape("no row has a value in each of ['start', 'end']")):
+        if chart == "gantt":
+            vc.gantt(data, "task", "start", "end")
+        else:
+            vc.duration_plot(data, "task", "start", "end", "start", "end")
+    assert plt.get_fignums() == []
+
+
 def test_charts_still_draw_when_some_rows_are_complete():
     d = _apart(datasets.measurements(), "length", "width")
     d.loc[0, "length"] = 5.0
