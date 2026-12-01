@@ -60,6 +60,7 @@ from ._core import (
     plain_index,
     safe_sum,
     select_columns,
+    short_label,
     slot_colors,
     text_color,
     with_missing,
@@ -867,7 +868,9 @@ def bullet(
     Each row of *data* gets its own panel (and its own scale) in a new
     figure; a single row can instead be drawn into *ax*. A missing value,
     target or band limit is left out of its panel, but *label* and *value*
-    each need at least one non-missing value.
+    each need at least one non-missing value. Labels longer than 30
+    characters are cut to 30, an ellipsis in place of their middle, unless
+    two of them would then read the same; the table keeps the full text.
 
     Parameters
     ----------
@@ -940,7 +943,7 @@ def bullet(
         axes = axes[:, 0]
     else:
         fig, axes = get_ax(ax)[0], np.array([ax])  # get_ax checks that ax is Cartesian
-    rows = []
+    rows, names = [], []
     for i, (ax, (_, row)) in enumerate(zip(axes, data.iterrows())):
         limits = [lim for lim in limit_rows[i].tolist() if not math.isnan(lim)]  # a missing limit: no band
         points = limits + [vals[i]] + ([targets[i]] if target is not None else [])
@@ -964,7 +967,7 @@ def bullet(
         ax.set_xlim(bottom - (pad if bottom < 0 else 0), top + pad)
         if bottom < 0:
             ax.axvline(0, color="black" if 0 <= reach else ink, lw=0.8)
-        ax.set_yticks([0], [level_label(row[label])])
+        names.append(level_label(row[label]))
         abbreviate_axes(ax.xaxis)
         ax.set_ylim(-0.5, 0.5)
         ax.spines[["top", "right", "left"]].set_visible(False)
@@ -972,6 +975,10 @@ def bullet(
         if target is not None:
             rec.update(target=None, pct_of_target=vals[i] / targets[i] * 100 if targets[i] else np.nan)
         rows.append(rec)
+    # Long labels would leave tight_layout unable to fit the panels; shortened as profile_bars shortens its ticks
+    ticks = [short_label(name) for name in names]
+    for ax, tick in zip(axes, ticks if len(set(ticks)) == len(set(names)) else names):
+        ax.set_yticks([0], [tick])
     if own_figure:  # leave the layout of the caller's figure alone
         fig.tight_layout()
     table = pd.DataFrame(rows)
