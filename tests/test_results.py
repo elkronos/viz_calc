@@ -316,6 +316,16 @@ def test_to_pptx_returns_a_stream_target_as_given_and_a_path_as_text(tmp_path):
     assert vc.to_pptx(res, tmp_path / "deck.pptx") == str(tmp_path / "deck.pptx")
 
 
+def test_to_pptx_adds_pptx_to_a_path_without_an_extension(tmp_path):
+    pptx = pytest.importorskip("pptx")
+    res = vc.waffle(datasets.survey(), category="team")
+    assert vc.to_pptx(res, str(tmp_path / "deck")) == str(tmp_path / "deck.pptx")
+    assert vc.to_pptx(res, tmp_path / "talk") == str(tmp_path / "talk.pptx")
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["deck.pptx", "talk.pptx"]
+    assert len(pptx.Presentation(str(tmp_path / "deck.pptx")).slides) == 1
+    assert vc.to_pptx(res, str(tmp_path / "deck.potx")) == str(tmp_path / "deck.potx")  # an extension is kept
+
+
 def test_to_pptx_shows_any_title_as_text_and_sets_every_line_in_24_pt():
     pytest.importorskip("pptx")
     res = vc.waffle(datasets.survey(), category="team")
