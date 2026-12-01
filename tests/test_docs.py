@@ -203,6 +203,13 @@ def test_getting_started_statistics_comments():
     assert "[0.03, 0.06, 0.06]" in text
 
 
+def test_time_walkthrough_gives_the_pandas_2_limits_of_period_bars_and_calendar_heatmap():
+    # the page said both charts raise only beyond 1677-09-21 to 2262-04-11; they draw whole periods and years inside it
+    text = " ".join(_read("docs/walkthroughs/time-and-projects.md").split())
+    assert "days 1677-09-22 to 2262-04-10" in text and "months 1677-10 to 2262-03" in text
+    assert "years 1678 to 2261" in text
+
+
 # --- colours and ax= ------------------------------------------------------------------------------------------------
 
 

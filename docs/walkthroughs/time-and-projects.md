@@ -19,9 +19,10 @@ raises a `ValueError` on every pandas version (pandas 3 would read it as
 year 1). A column that does not parse raises one naming its first bad value
 and that value's row, and a `Period` column raises one suggesting
 `.dt.to_timestamp()`. With pandas 2, text dates must fall between
-1677-09-21 and 2262-04-11, and `period_bars` and `calendar_heatmap` raise
-for periods or years beyond that range even in a `datetime64[s]` column;
-pandas 3 draws them.
+1677-09-21 and 2262-04-11; `period_bars` draws only whole periods inside
+that range (days 1677-09-22 to 2262-04-10, months 1677-10 to 2262-03) and
+`calendar_heatmap` only the years 1678 to 2261, and both raise for anything
+else, even in a `datetime64[s]` column. pandas 3 draws them.
 
 ## 1. Calendar periods with a trend
 
