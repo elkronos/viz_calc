@@ -353,6 +353,108 @@ def test_jobs_that_install_the_checkout_cache_pip_downloads():
                 assert re.search(r"^ +cache: pip$", lines, re.M), f"{name}: job {job} does not cache pip downloads"
 
 
+def _ci_workflow() -> str:
+    if not CI.exists():
+        pytest.skip("the CI workflow is not next to the tests")
+    return CI.read_text(encoding="utf-8")
+
+
+def _gallery_job() -> str:
+    jobs = [lines for lines in _jobs(_ci_workflow()).values() if "- name: Compare with the committed gallery" in lines]
+    assert len(jobs) == 1, "no CI job compares the gallery with the committed images"
+    return jobs[0]
+
+
+def test_ci_gallery_check_installs_the_matplotlib_that_drew_the_images():
+    from PIL import Image
+
+    job = _gallery_job()
+    assert re.search(r"^ +run: python examples/gallery\.py$", job, re.M)
+    pins = dict(re.findall(r"\b([\w-]+)==([0-9][0-9.]*)", job))
+    assert {"numpy", "pandas", "matplotlib", "scipy", "networkx"} <= set(pins)
+    images = sorted((ROOT / "docs" / "images").glob("*.png"))
+    assert images
+    for path in images:  # Matplotlib names itself in every PNG it writes
+        with Image.open(path) as image:
+            assert image.info.get("Software") == f"Matplotlib version{pins['matplotlib']}, https://matplotlib.org/", path.name
+
+
+def _write_png(path: Path, pixels) -> None:
+    from PIL import Image
+
+    Image.fromarray(pixels.astype("uint8"), "RGBA").save(path, compress_level=9)
+
+
+@pytest.mark.parametrize(("change", "flagged"), [
+    ("none", []),
+    ("saved again", []),  # the same pixels with other compression and metadata
+    ("rounding", []),  # antialiased edge pixels one or two levels apart
+    ("drawn", ["docs/images/chart.png"]),
+    ("recoloured", ["docs/images/chart.png"]),  # a colour ten levels off
+    ("resized", ["docs/images/chart.png"]),
+    ("page", ["docs/gallery.md"]),
+    ("added", ["docs/images/extra.png"]),
+    ("removed", ["docs/images/chart.png"]),
+])
+def test_ci_gallery_check_finds_drawn_changes_and_ignores_rounding(tmp_path, change, flagged):
+    import numpy as np
+    from PIL import Image
+
+    git = shutil.which("git")
+    if git is None:
+        pytest.skip("git is not installed")
+    script = re.search(r"<<'EOF'\n(.*?)^EOF$", _step_script(_gallery_job(), "Compare with the committed gallery"),
+                       re.S | re.M).group(1)
+    env = {**os.environ, "HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1"}
+
+    def run(*args: str) -> None:
+        subprocess.run([git, "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=tmp_path, env=env,
+                       check=True, capture_output=True)
+
+    images = tmp_path / "docs" / "images"
+    images.mkdir(parents=True)
+    pixels = np.zeros((40, 60, 4), dtype=int)
+    pixels[..., 3] = 255
+    pixels[10:30, 10:50, :3] = 200
+    pixels[10:30, 9, :3] = 90  # an antialiased edge
+    _write_png(images / "chart.png", pixels)
+    (tmp_path / "docs" / "gallery.md").write_text("# Gallery\n", encoding="utf-8")
+    run("init", "-q")
+    run("add", "-A")
+    run("commit", "-q", "-m", "Draw the gallery")
+    if change == "saved again":
+        Image.fromarray(pixels.astype("uint8"), "RGBA").save(images / "chart.png", compress_level=1,
+                                                             pnginfo=_png_text("Software", "another writer"))
+    elif change == "rounding":
+        pixels[10:30, 9, :3] += np.resize([1, -2, 2, -1], (20, 3))
+        _write_png(images / "chart.png", pixels)
+    elif change == "drawn":
+        pixels[15:18, 20:23, :3] = 0
+        _write_png(images / "chart.png", pixels)
+    elif change == "recoloured":
+        pixels[10:30, 10:50, 0] -= 10
+        _write_png(images / "chart.png", pixels)
+    elif change == "resized":
+        _write_png(images / "chart.png", pixels[:, :-1])
+    elif change == "page":
+        (tmp_path / "docs" / "gallery.md").write_text("# Gallery\n\nA new chart.\n", encoding="utf-8")
+    elif change == "added":
+        _write_png(images / "extra.png", pixels)
+    elif change == "removed":
+        (images / "chart.png").unlink()
+    result = subprocess.run([sys.executable, "-c", script], cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert result.returncode == (1 if flagged else 0), result.stdout + result.stderr
+    assert re.findall(r"^::error file=(\S+)::", result.stdout, re.M) == flagged
+
+
+def _png_text(key: str, value: str):
+    from PIL import PngImagePlugin
+
+    info = PngImagePlugin.PngInfo()
+    info.add_text(key, value)
+    return info
+
+
 def _publish_workflow() -> str:
     if not WORKFLOWS.is_dir():
         pytest.skip("the workflows are not next to the tests")
@@ -373,7 +475,7 @@ def _needs(job: str) -> list[str]:
 
 def _step_script(workflow: str, name: str) -> str:
     """The ``run`` script of the workflow step with this name."""
-    step = re.search(rf"^( +)- name: {re.escape(name)}\n((?:\1  .*\n)*)", workflow, re.M)
+    step = re.search(rf"^( +)- name: {re.escape(name)}\n((?:\1  .*\n|\n)*)", workflow, re.M)  # a script may hold blank lines
     assert step, f"no step is named {name!r}"
     run = re.search(r"^( +)run: \|\n((?:\1  .*\n|\n)*)", step.group(2), re.M)
     assert run, f"the step {name!r} has no run script"

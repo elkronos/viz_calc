@@ -10,9 +10,13 @@ import importlib.util
 import inspect
 import os
 import re
+import shutil
+import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
+import matplotlib
 import matplotlib.pyplot as plt
 import pandas as pd
 import pytest
@@ -479,7 +483,8 @@ def _gallery():
         pytest.skip("examples/gallery.py is not next to the tests")
     spec = importlib.util.spec_from_file_location("gallery", path)
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    with matplotlib.rc_context():  # the script resets Matplotlib's settings for its own run, not for later tests
+        spec.loader.exec_module(module)
     return module
 
 
@@ -516,6 +521,26 @@ def test_gallery_shows_every_page_of_its_examples(tmp_path, monkeypatch):
         gallery.main(["paged"])
 
 
+def test_gallery_draws_the_same_images_whatever_matplotlibrc_the_machine_has(tmp_path):
+    # CI compares the committed images with what the runner draws, so a machine's own matplotlibrc, such as one
+    # that sets another font, leaves the gallery unchanged.
+    path = ROOT / "examples" / "gallery.py"
+    if not path.is_file():
+        pytest.skip("examples/gallery.py is not next to the tests")
+    (tmp_path / "examples").mkdir()
+    shutil.copy(path, tmp_path / "examples")  # the script writes next to itself, in ../docs/images
+    package = str(Path(vc.__file__).resolve().parents[1])
+    drawn = {}
+    for name, rc in {"plain": "", "styled": "font.family: serif\naxes.facecolor: 0.9\ntext.hinting: no_hinting\n"}.items():
+        (tmp_path / f"{name}.rc").write_text(rc, encoding="utf-8")
+        env = {**os.environ, "MATPLOTLIBRC": str(tmp_path / f"{name}.rc"),
+               "PYTHONPATH": os.pathsep.join(filter(None, [package, os.environ.get("PYTHONPATH")]))}
+        subprocess.run([sys.executable, str(tmp_path / "examples" / "gallery.py"), "waffle"], env=env, check=True,
+                       capture_output=True)
+        drawn[name] = (tmp_path / "docs" / "images" / "waffle.png").read_bytes()
+    assert drawn["styled"] == drawn["plain"]
+
+
 def test_gallery_reads_and_writes_text_as_utf8():
     import ast
 
@@ -533,7 +558,7 @@ def test_every_matplotlib_chart_has_an_image_in_the_docs():
     pages = [ROOT / "README.md", *sorted((ROOT / "docs").rglob("*.md"))]
     shown = {name for page in pages for name in re.findall(r"images/(\w+)\.png", page.read_text(encoding="utf-8"))}
     assert all((ROOT / "docs" / "images" / f"{name}.png").is_file() for name in shown)
-    # sankey draws only a Plotly figure, and a static Plotly image needs kaleido, which is not a dependency
+    # sankey draws only a Plotly figure, and a static Plotly image needs the image extra and Chrome
     assert [name for name in CHARTS if name not in shown] == ["sankey"]
 
 

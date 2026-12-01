@@ -83,6 +83,70 @@ jobs:
         if: matrix.extras != 'none'
         run: python examples/gallery.py
 
+  # The committed gallery, docs/gallery.md and docs/images, is what examples/gallery.py draws. The pins are the
+  # releases the images were drawn with, so only a change to the code or the examples changes a pixel.
+  gallery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            .github/workflows/ci.yml
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e . numpy==2.4.6 pandas==3.1.1 matplotlib==3.11.2 scipy==1.17.1 networkx==3.6.1 kiwisolver==1.5.1
+      - name: Draw the gallery
+        run: python examples/gallery.py
+      - name: Compare with the committed gallery
+        run: |
+          python - <<'EOF'
+          import subprocess
+          import sys
+          from io import BytesIO
+
+          import numpy as np
+          from PIL import Image
+
+          def pixels(data):
+              return np.asarray(Image.open(BytesIO(data)).convert("RGBA"), dtype=np.int16)
+
+          status = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all", "--",
+                                   "docs/gallery.md", "docs/images"], capture_output=True, text=True, check=True)
+          changed = []
+          for line in status.stdout.splitlines():
+              code, path = line[:2], line[3:]
+              if code == " M" and path.endswith(".png"):
+                  old = pixels(subprocess.run(["git", "show", f"HEAD:{path}"], capture_output=True, check=True).stdout)
+                  with open(path, "rb") as f:
+                      new = pixels(f.read())
+                  # A position that moves in its last bits can round an antialiased edge pixel 1 or 2 levels
+                  # differently; the PNG metadata and compression are not compared.
+                  if old.shape == new.shape and np.abs(old - new).max() <= 2:
+                      continue
+              changed.append(path)
+          for path in changed:
+              print(f"::error file={path}::{path} differs from what examples/gallery.py draws")
+          if changed:
+              print("Commit the files of the gallery artifact of this run, or run examples/gallery.py with the "
+                    "versions this job installs and commit docs/gallery.md and docs/images.")
+          sys.exit(1 if changed else 0)
+          EOF
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: failure()
+        with:
+          name: gallery
+          path: |
+            docs/gallery.md
+            docs/images/
+
   # The sdist and wheel build, pass twine's checks, and import from a clean environment on every change,
   # not only when publish.yml runs at a release.
   build:
