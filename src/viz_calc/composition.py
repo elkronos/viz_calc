@@ -60,6 +60,7 @@ from ._core import (
     plain_index,
     safe_sum,
     select_columns,
+    short_label,
     slot_colors,
     text_color,
     with_missing,
@@ -334,8 +335,8 @@ def stacked_percentages(
     scale. A group with no non-missing answers is drawn empty, with ``n=0``
     and ``nan`` percentages in the table.
 
-    ``category_order_`` is a deprecated alias of *category_order*; passing
-    both raises ``TypeError``.
+    ``category_order_`` is a deprecated alias of *category_order*, to be
+    removed in 2.0; passing both raises ``TypeError``.
     """
     if category_order_ is not None:
         import warnings
@@ -344,7 +345,8 @@ def stacked_percentages(
             raise TypeError("give category_order only; category_order_ is its deprecated alias: pass one or the "
                             "other, not both")
         # stacklevel 3: past cleanup_on_error's wrapper to the caller's line
-        warnings.warn("category_order_ is deprecated; use category_order", FutureWarning, stacklevel=3)
+        warnings.warn("category_order_ is deprecated and will be removed in 2.0; use category_order", FutureWarning,
+                      stacklevel=3)
         category_order = category_order_
     check_dataframe(data, [group, category])
     if group == category:
@@ -866,7 +868,9 @@ def bullet(
     Each row of *data* gets its own panel (and its own scale) in a new
     figure; a single row can instead be drawn into *ax*. A missing value,
     target or band limit is left out of its panel, but *label* and *value*
-    each need at least one non-missing value.
+    each need at least one non-missing value. Labels longer than 30
+    characters are cut to 30, an ellipsis in place of their middle, unless
+    two of them would then read the same; the table keeps the full text.
 
     Parameters
     ----------
@@ -939,7 +943,7 @@ def bullet(
         axes = axes[:, 0]
     else:
         fig, axes = get_ax(ax)[0], np.array([ax])  # get_ax checks that ax is Cartesian
-    rows = []
+    rows, names = [], []
     for i, (ax, (_, row)) in enumerate(zip(axes, data.iterrows())):
         limits = [lim for lim in limit_rows[i].tolist() if not math.isnan(lim)]  # a missing limit: no band
         points = limits + [vals[i]] + ([targets[i]] if target is not None else [])
@@ -963,7 +967,7 @@ def bullet(
         ax.set_xlim(bottom - (pad if bottom < 0 else 0), top + pad)
         if bottom < 0:
             ax.axvline(0, color="black" if 0 <= reach else ink, lw=0.8)
-        ax.set_yticks([0], [level_label(row[label])])
+        names.append(level_label(row[label]))
         abbreviate_axes(ax.xaxis)
         ax.set_ylim(-0.5, 0.5)
         ax.spines[["top", "right", "left"]].set_visible(False)
@@ -971,6 +975,10 @@ def bullet(
         if target is not None:
             rec.update(target=None, pct_of_target=vals[i] / targets[i] * 100 if targets[i] else np.nan)
         rows.append(rec)
+    # Long labels would leave tight_layout unable to fit the panels; shortened as profile_bars shortens its ticks
+    ticks = [short_label(name) for name in names]
+    for ax, tick in zip(axes, ticks if len(set(ticks)) == len(set(names)) else names):
+        ax.set_yticks([0], [tick])
     if own_figure:  # leave the layout of the caller's figure alone
         fig.tight_layout()
     table = pd.DataFrame(rows)
@@ -1011,7 +1019,10 @@ def upset(
         table empty.
     max_intersections
         Show at most this many, keeping the largest (a positive integer;
-        ``None`` shows all).
+        ``None`` shows all). When intersections are left out, by this or by
+        *min_size*, a note above the bars says how many are shown ("15 of
+        26 intersections shown"), and ``info["hidden_intersections"]``
+        counts the ones left out (0 when every one is shown).
     sort_by
         Display order: ``"size"`` (largest first) or ``"degree"`` (number of
         sets involved, then size). Intersections with the same size and
@@ -1123,4 +1134,8 @@ def upset(
     ax_set.set_xlabel("Set size")
     ax_set.spines[["top", "left", "right"]].set_visible(False)
     fig.add_subplot(gs[0, 0]).axis("off")
-    return VizResult(fig, np.array([ax_bar, ax_mat, ax_set]), table, {"set_sizes": set_sizes})
+    hidden = len(counts) - len(table)  # left out by min_size or max_intersections
+    if hidden:
+        ax_bar.set_title(f"{len(table):,} of {len(counts):,} intersections shown", loc="right", fontsize=8)
+    return VizResult(fig, np.array([ax_bar, ax_mat, ax_set]), table,
+                     {"set_sizes": set_sizes, "hidden_intersections": hidden})

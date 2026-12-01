@@ -333,7 +333,9 @@ def to_pptx(figures: Any, path: str | os.PathLike[str] | IO[bytes], titles: Iter
     figures with ``figure.write_image`` or ``VizResult.save``.
 
     *path* is a file path, returned as a string, or a binary file-like
-    object such as ``io.BytesIO``, returned as given. A *dpi* too low for
+    object such as ``io.BytesIO``, returned as given. A path without an
+    extension gets ``.pptx``, as ``VizResult.save`` adds its format's:
+    ``"deck"`` writes and returns ``"deck.pptx"``. A *dpi* too low for
     the figure's text to be drawn raises ``ValueError``, and so does one
     that makes an image of more pixels than Pillow opens (twice
     ``PIL.Image.MAX_IMAGE_PIXELS``); python-pptx reads the image with
@@ -343,6 +345,13 @@ def to_pptx(figures: Any, path: str | os.PathLike[str] | IO[bytes], titles: Iter
     import warnings
 
     dpi = check_range("dpi", dpi, 1, np.inf, include_high=False)
+    if isinstance(path, (str, os.PathLike)):
+        from pathlib import Path
+
+        text = os.fsdecode(os.fspath(path))
+        # a directory is left as given, and saving to it fails as before
+        if text and not Path(text).suffix and not text.endswith(("/", os.sep)) and not os.path.isdir(text):
+            path = f"{text}.pptx"
     pptx = require("pptx", "pptx")
     from PIL import Image
     from pptx.util import Inches, Pt

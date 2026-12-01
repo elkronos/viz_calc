@@ -101,20 +101,25 @@ def _numpy_dates(s: pd.Series) -> pd.Series:
 
 
 def _yearless(s: pd.Series, parsed: pd.Series) -> np.ndarray:
-    """Mask of the text values of *s* that name no year (``"1/2"``, ``"Jan 5"``) and that *parsed* reads as year 1.
+    """Mask of the text values of *s* that name no year (``"1/2"``, ``"Jan 5"``, ``"12:30"``) and that *parsed* reads as year 1 or today.
 
-    pandas 3 reads such text as year 1; pandas 2 fails on it, as year 1 is
-    outside its range.
+    pandas 3 reads a date without a year as year 1; pandas 2 fails on it, as
+    year 1 is outside its range. A time without a date takes today's date
+    on every pandas version, and on pandas 3 ``"9am"`` year 1.
     """
-    mask = np.array(parsed.dt.year == 1, dtype=bool)
+    wall = parsed.dt.tz_localize(None) if getattr(parsed.dtype, "tz", None) is not None else parsed  # local days
+    day = wall.to_numpy().astype("datetime64[D]")  # NaT compares False below
+    today = np.datetime64(datetime.date.today(), "D")
+    yesterday = today - np.timedelta64(1, "D")  # too, for a call that ran past midnight
+    mask = ((day >= np.datetime64("0001-01-01")) & (day < np.datetime64("0002-01-01"))
+            | (day == today) | (day == yesterday))
     if mask.any():
         raw = s.to_numpy(dtype=object)
-        without: dict[str, bool] = {}
-        for i in np.flatnonzero(mask):
-            v = raw[i]
-            if isinstance(v, str) and v not in without:
-                without[v] = _has_year(v) is False
-            mask[i] = isinstance(v, str) and without[v]
+        this, last = str(today.astype(object).year), str(yesterday.astype(object).year)
+        # text that writes this year has one, which dateutil need not confirm
+        without = {v for v in pd.unique(raw[mask]) if isinstance(v, str) and this not in v and last not in v
+                   and _has_year(v) is False}
+        mask &= pd.Series(raw).isin(without).to_numpy()
     return mask
 
 
@@ -129,9 +134,6 @@ def _unparsed(s: pd.Series, values: Any, name: str, dayfirst: bool) -> str:
     *values* is *s*, or its categories for a Categorical.
     """
     kind = pd.api.types.infer_dtype(values, skipna=True)
-    if kind == "period":
-        return (f"column {name!r} holds periods ({values.dtype}), not dates; convert them first, e.g. "
-                f"data[{name!r}].dt.to_timestamp() for the start of each period")
     if kind in ("boolean", "timedelta", "timedelta64", "interval", "time"):
         return f"column {name!r} holds {kind} values ({values.dtype}), which cannot be read as dates"
     present = s.notna().to_numpy()
@@ -172,7 +174,90 @@ def _unparsed(s: pd.Series, values: Any, name: str, dayfirst: bool) -> str:
             "use one consistent format, ideally ISO 8601 (YYYY-MM-DD or YYYY-MM-DD HH:MM[+HH:MM])")
 
 
-def _dates(s: pd.Series, name: str, keep_tz: bool = False, dayfirst: bool = False) -> pd.Series:
+# The warning pandas 2.1 to 2.3 give for a zone name they drop ("EST"), and the error pandas 3 raises for it
+_UNKNOWN_ZONE = re.compile(r'Parsed string "(.*)" included an un-?recognized timezone "(.*?)"')
+
+
+def _unknown_zone(s: pd.Series, exc: Exception, name: str) -> str:
+    """The error for a column with a time zone name pandas does not recognise, naming its first such value."""
+    found = _UNKNOWN_ZONE.search(str(exc))  # pandas 2.0 (dateutil's warning) names only the zone: "tzname EST ..."
+    zone = found[2] if found else str(exc).split()[1]
+    raw = s.to_numpy(dtype=object)
+    row = next((i for i, v in enumerate(raw) if isinstance(v, str) and (v == found[1] if found else zone in v.split())),
+               None)
+    value = "a value" if row is None else f"{_plain(raw[row])!r} (row {_plain(s.index[row])!r})"
+    return (f"column {name!r} could not be parsed as dates: {value} has a time zone name that pandas does not "
+            f"recognise, {zone!r}; write its UTC offset instead, as in 2021-01-01 10:00-05:00")
+
+
+def _first(values: Any) -> Any:
+    """The first non-missing value of *values* (a Series or an Index), or ``None``."""
+    for v in values:  # most columns have one in their first row
+        if not (pd.api.types.is_scalar(v) and pd.isna(v)):
+            return v
+    return None
+
+
+def _holds_periods(s: pd.Series) -> bool:
+    """Whether *s* holds Periods of one frequency: a period dtype, Period objects, or a Categorical of them."""
+    values = s.cat.categories if isinstance(s.dtype, pd.CategoricalDtype) else s
+    return isinstance(values.dtype, pd.PeriodDtype) or (
+        values.dtype == object and isinstance(_first(values), pd.Period)
+        and pd.api.types.infer_dtype(values, skipna=True) == "period")
+
+
+def _period_times(s: pd.Series, name: str, end: bool) -> pd.Series | None:
+    """The start of each period of a column of Periods, or with *end* its end; ``None`` for other columns.
+
+    The end of a period is the instant the next one starts, so the periods
+    2024-01 to 2024-03 span three whole months.
+    """
+    if not _holds_periods(s):
+        return None
+    periods = s if isinstance(s.dtype, pd.PeriodDtype) else pd.Series(pd.PeriodIndex(s.to_numpy(dtype=object)),
+                                                                        index=s.index)
+    try:
+        return (periods + 1 if end else periods).dt.start_time
+    except pd.errors.OutOfBoundsDatetime as exc:  # pandas 2 times periods in nanoseconds
+        raise ValueError(f"column {name!r} holds periods from {periods.min()} to {periods.max()}, but pandas "
+                         f"{pd.__version__} reads only dates from {pd.Timestamp.min:%Y-%m-%d} to "
+                         f"{pd.Timestamp.max:%Y-%m-%d}") from exc
+
+
+def _numeric_texts(values: Any) -> np.ndarray | None:
+    """The distinct values of *values* if each is text holding a numeric date (``"05/01/2021"``), else ``None``."""
+    first = _first(values)
+    if not (isinstance(first, str) and _NUMERIC_DATE.match(first)):
+        return None  # most columns stop at their first value
+    texts = pd.unique(pd.Series(values, dtype=object).dropna().to_numpy())
+    return texts if all(isinstance(v, str) and _NUMERIC_DATE.match(v) for v in texts) else None
+
+
+def _one_reading(read: Any, texts: Iterable[str], name: str, remedy: str = "") -> pd.Series | None:
+    """The reading of numeric dates (``"05/01/2021"``): month first, or day first when only that reading fits.
+
+    ``read(False)`` reads the values month first and ``read(True)`` day
+    first, each ``None`` where it fails. A reading is tried only when every
+    one of *texts* has a month, 1 to 12, in its place: pandas finds no one
+    format for some text (``"13/01/21"``) and reads it value by value,
+    turning round each value that does not fit. When both readings fit but
+    put the values in different orders, the column is ambiguous and raises
+    ``ValueError`` (*remedy* is added to the advice).
+    """
+    texts = list(texts)
+    month = read(False) if all(_MONTH_THEN_DAY.match(v) for v in texts) else None
+    day = read(True) if all(_DAY_THEN_MONTH.match(v) for v in texts) else None
+    if month is None:
+        return day
+    if day is not None and not np.array_equal(np.argsort(_instant(month).to_numpy(), kind="stable"),
+                                              np.argsort(_instant(day).to_numpy(), kind="stable")):
+        raise ValueError(f"column {name!r} holds dates that read both month first and day first, in different "
+                         f"orders; use ISO 8601 (YYYY-MM-DD){remedy}")
+    return month
+
+
+def _dates(s: pd.Series, name: str, keep_tz: bool = False, dayfirst: bool | None = None,
+           period_end: bool = False) -> pd.Series:
     """Parse *s* to datetimes, strictly.
 
     Accepts datetime columns (Arrow-backed ones too), strings pandas can
@@ -189,13 +274,21 @@ def _dates(s: pd.Series, name: str, keep_tz: bool = False, dayfirst: bool = Fals
     and without a UTC offset raises on every pandas version (pandas 2.2 and
     2.3 would give the offset-less values the others' offset).
 
-    With ``dayfirst=True`` numeric dates such as ``"05/01/2021"`` are read
-    day first (5 January). It is not meant for ISO 8601 strings, which
-    pandas would then read as year-day-month.
+    Numeric dates such as ``"05/01/2021"`` are read month first, or day
+    first when only that reading fits every value; when both readings fit
+    but put the values in different orders, the column raises instead of
+    being guessed. ``dayfirst=True`` or ``False`` reads them one way round
+    only, as pandas does. It is not meant for ISO 8601 strings, which pandas
+    would read as year-day-month with ``dayfirst=True``.
+
+    A column of Periods is read as the start of each period, or with
+    ``period_end=True`` as its end (the start of the next period).
 
     A column that does not parse raises a ``ValueError`` naming its first
     value that fails, with its row label, and why it fails. Text dates
-    without a year (``"1/2"``, ``"Jan 5"``) raise on every pandas version.
+    without a year (``"1/2"``, ``"Jan 5"``), times without a date
+    (``"12:30"``, ``"9am"``) and time zone names pandas does not recognise
+    (``"EST"``) raise on every pandas version.
     """
     errors: list[Exception] = []  # what each failed reading raised; the final error chains the last one
 
@@ -207,8 +300,18 @@ def _dates(s: pd.Series, name: str, keep_tz: bool = False, dayfirst: bool = Fals
                                         "zones", FutureWarning)
                 # pandas falls back to reading each value on its own; text without a year is caught below
                 warnings.filterwarnings("ignore", "Could not infer format", UserWarning)
+                # which way round pandas read numeric dates: the check of both readings below replaces this note
+                warnings.filterwarnings("ignore", "Parsing dates in .* format when dayfirst", UserWarning)
+                # a time zone name that pandas 2 drops with a warning fails, as on pandas 3
+                warnings.filterwarnings("error", _UNKNOWN_ZONE.pattern, FutureWarning)
+                warnings.filterwarnings("error", category=dateparser.UnknownTimezoneWarning)
                 out = pd.to_datetime(values, **kwargs)
-        except (ValueError, TypeError, OverflowError) as exc:
+        except (ValueError, TypeError, OverflowError, dateparser.UnknownTimezoneWarning) as exc:
+            errors.append(exc)
+            return None
+        except FutureWarning as exc:
+            if not _UNKNOWN_ZONE.search(str(exc)):  # another warning made an error by the caller's filters
+                raise
             errors.append(exc)
             return None
         return out if pd.api.types.is_datetime64_any_dtype(out) else None
@@ -216,6 +319,9 @@ def _dates(s: pd.Series, name: str, keep_tz: bool = False, dayfirst: bool = Fals
     s = _numpy_dates(s)
     if s.notna().sum() == 0:  # e.g. a blank CSV column read as float NaN: nothing to parse
         return pd.Series(pd.NaT, index=s.index, dtype="datetime64[ns]")
+    periods = _period_times(s, name, end=period_end)
+    if periods is not None:
+        return periods
     values = s.cat.categories if isinstance(s.dtype, pd.CategoricalDtype) else s
     numeric = pd.api.types.is_numeric_dtype(values) and not pd.api.types.is_bool_dtype(values)
     if not numeric and values.dtype == object:  # any number among dates, e.g. an Excel serial in one cell
@@ -224,9 +330,14 @@ def _dates(s: pd.Series, name: str, keep_tz: bool = False, dayfirst: bool = Fals
     if numeric:
         raise ValueError(f"column {name!r} holds numbers, which are ambiguous as dates (years? epoch seconds?); "
                          "convert it first, e.g. pd.to_datetime(values, unit='s') or format='%Y'")
-    out = s if pd.api.types.is_datetime64_any_dtype(s) else attempt(s, dayfirst=dayfirst)
+    if pd.api.types.is_datetime64_any_dtype(s):
+        out = s
+    elif dayfirst is None and (texts := _numeric_texts(values)) is not None:  # as animated_bubble reads its labels
+        out = _one_reading(lambda first: attempt(s, dayfirst=first), texts, name)
+    else:
+        out = attempt(s, dayfirst=bool(dayfirst))
     if out is not None and out is not s:
-        yearless = _yearless(s, out)  # read as year 1 by pandas 3; pandas 2 fails on them below
+        yearless = _yearless(s, out)  # year 1 on pandas 3 (pandas 2 fails on them below), or today for a time
         if yearless.any():
             raise ValueError(_without_year(s, int(np.argmax(yearless)), name))
     if out is None:
@@ -234,7 +345,11 @@ def _dates(s: pd.Series, name: str, keep_tz: bool = False, dayfirst: bool = Fals
     if out is None:
         utc = attempt(s, format="ISO8601", utc=True)  # ISO strings with different UTC offsets
         if utc is None:
-            raise ValueError(_unparsed(s, values, name, dayfirst)) from (errors[-1] if errors else None)
+            zone = next((e for e in errors if isinstance(e, dateparser.UnknownTimezoneWarning)
+                         or _UNKNOWN_ZONE.search(str(e))), None)
+            if zone is not None:
+                raise ValueError(_unknown_zone(s, zone, name)) from zone
+            raise ValueError(_unparsed(s, values, name, bool(dayfirst))) from (errors[-1] if errors else None)
         if keep_tz:
             out = utc
         else:
@@ -330,7 +445,8 @@ def period_bars(
     average of the bars over *trend_window* periods. Periods with no data are
     kept (as zero for sums/counts, a gap otherwise), so every period has a
     slot and the axis spacing follows time. Calendar periods are used (a
-    month is a month, not 30 days).
+    month is a month, not 30 days). A *date* column of ``Period`` values
+    stands for the start of each period.
 
     The table has one row per period: ``value`` (the statistic), ``n`` (the
     number of non-missing values behind it, which is what ``count`` counts),
@@ -412,7 +528,8 @@ def timeseries_fill(
     Shading is interpolated at the crossing points, so the colour switches
     exactly where the lines cross. Duplicate time stamps are averaged, with
     correctly rounded means, so their row order cannot change the leader.
-    The ``info`` reports the number of crossovers.
+    The ``info`` reports the number of crossovers. A *time* column of
+    ``Period`` values stands for the start of each period.
 
     Parameters
     ----------
@@ -528,7 +645,8 @@ def calendar_heatmap(
     Days without data are drawn in *missing_color* so they are not confused
     with zero. One colour scale is shared across years. Years without any
     dated rows get no row, so a stray placeholder date such as
-    ``1900-01-01`` adds one row, not one for every year in between.
+    ``1900-01-01`` adds one row, not one for every year in between. A
+    *date* column of ``Period`` values stands for the start of each period.
 
     Parameters
     ----------
@@ -611,10 +729,13 @@ def _check_distinct(**roles: Any) -> None:
         seen[column] = role
 
 
-def _timeline_columns(d: pd.DataFrame, columns: Sequence[str]) -> Any:
-    """Parse timeline columns keeping time zones; return the zone used to label the axis."""
+def _timeline_columns(d: pd.DataFrame, columns: Sequence[str], ends: Sequence[str]) -> Any:
+    """Parse timeline columns keeping time zones; return the zone used to label the axis.
+
+    Periods in the columns listed in *ends* stand for the end of each period.
+    """
     for c in columns:
-        d[c] = _dates(d[c], c, keep_tz=True)
+        d[c] = _dates(d[c], c, keep_tz=True, period_end=c in ends)
     used = [c for c in columns if d[c].notna().any()]  # an all-empty column has no zone to compare
     zones = [getattr(d[c].dtype, "tz", None) for c in used]
     if any(z is None for z in zones) and any(z is not None for z in zones):
@@ -669,7 +790,9 @@ def gantt(
     *start* or *end* keep their row, with no bar and a missing
     ``duration_days``; ``info["missing_start_or_end"]`` counts them. No
     column may be named ``"duration_days"``, which names the table's own
-    column.
+    column. A ``Period`` in *start* stands for the start of its period, and
+    one in *end* for its end, the start of the next period, so a task from
+    the period 2024-01 to the period 2024-03 lasts 91 days.
     """
     check_dataframe(data, [task, start, end, group])
     check_choice("sort", sort, [True, False])
@@ -679,8 +802,10 @@ def gantt(
     check_has_values(data, task, start, end)
     check_complete(data, start, end)
     d = plain_index(data).copy()
-    tz = _timeline_columns(d, [start, end])
-    bad = d[d[end] < d[start]]
+    # A Period end stands for the end of its period, so an end period just before the start period ends at the start
+    through = _holds_periods(d[end])
+    tz = _timeline_columns(d, [start, end], ends=[end])
+    bad = d[(d[end] <= d[start]) if through else (d[end] < d[start])]
     if len(bad):
         raise ValueError(f"end is before start for task(s): {bad[task].tolist()}")
     if today is not None:  # parsed before drawing, so a bad value fails early with a clear message
@@ -751,13 +876,16 @@ def duration_plot(
     [`gantt`][viz_calc.gantt], it raises if a window ends before it starts;
     it also raises if an inner window starts before its row's window or ends
     after it. Rows whose inner window is missing get no inner bar. Rows with
-    a missing *start* or *end* keep their row, with no overall bar and a
+    a missing *start* or *end* keep their row and their ``inner_days`` but
+    get no bars, since an inner bar needs the window around it, and a
     missing ``outer_days``; ``info["missing_start_or_end"]`` counts them.
     The date columns must differ from *label*, and each window needs two
     different columns; an inner window may reuse *start* and *end* (active
     for the whole period). No column may be named ``"outer_days"``,
     ``"inner_days"`` or ``"inner_share"``, which name the table's own
-    columns.
+    columns. A ``Period`` stands for the start of its period in *start* and
+    *inner_start*, and for its end (the start of the next period) in *end*
+    and *inner_end*.
 
     Parameters
     ----------
@@ -778,9 +906,10 @@ def duration_plot(
     d = plain_index(data).copy()
     # dict.fromkeys: the inner window may reuse the outer window's columns, which must be selected once
     columns = list(dict.fromkeys([label, start, end, inner_start, inner_end]))
-    tz = _timeline_columns(d, columns[1:])
+    through = [c for c in (end, inner_end) if _holds_periods(d[c])]  # Period ends: see gantt
+    tz = _timeline_columns(d, columns[1:], ends=[end, inner_end])
     for s, e in ((start, end), (inner_start, inner_end)):
-        bad = d[d[e] < d[s]]  # missing dates compare False, so empty inner windows pass
+        bad = d[(d[e] <= d[s]) if e in through else (d[e] < d[s])]  # missing dates compare False: empty windows pass
         if len(bad):
             raise ValueError(f"{e!r} is before {s!r} for row(s): {bad[label].tolist()}")
     outside = d[(d[inner_start] < d[start]) | (d[inner_end] > d[end])]  # missing dates compare False here too
@@ -792,7 +921,9 @@ def duration_plot(
     names = [level_label(v) for v in d[label]]
     fig, ax = get_ax(ax, figsize=(10, 0.5 * len(d) + 1.5))
     _timeline(ax, names, d[start], d[end], [colors[0]] * len(d), 0.7, zorder=2)
-    _timeline(ax, names, d[inner_start], d[inner_end], [colors[1]] * len(d), 0.35, zorder=3)
+    framed = d[start].notna() & d[end].notna()  # no inner bar without the window around it
+    _timeline(ax, names, d[inner_start].where(framed), d[inner_end].where(framed), [colors[1]] * len(d), 0.35,
+              zorder=3)
     ax.set_yticks(np.arange(len(d))[::-1], names)
     ax.xaxis_date()
     _date_axis(ax, tz=tz)
@@ -854,6 +985,9 @@ def _has_year(label: str) -> bool | None:
 
 # Numeric dates that read either way round, day or month first: "05/01/2021", "5.1.21", "05-01-2021 10:00"
 _NUMERIC_DATE = re.compile(r"\s*\d{1,2}([/.-])\d{1,2}\1\d{2,4}(\D|$)")
+# One whose first number, or whose second, can be a month, 1 to 12
+_MONTH_THEN_DAY = re.compile(r"\s*(0?[1-9]|1[0-2])[/.-]")
+_DAY_THEN_MONTH = re.compile(r"\s*\d{1,2}([/.-])(0?[1-9]|1[0-2])\1")
 
 
 def _label_dates(labels: pd.Series, name: str) -> pd.Series | None:
@@ -872,22 +1006,14 @@ def _label_dates(labels: pd.Series, name: str) -> pd.Series | None:
 
     def read(dayfirst: bool) -> pd.Series | None:
         try:
-            with warnings.catch_warnings():
-                warnings.filterwarnings("ignore", "Could not infer format", UserWarning)
-                warnings.filterwarnings("ignore", "Parsing dates in .* format when dayfirst", UserWarning)
-                return _instant(_dates(labels, name, keep_tz=True, dayfirst=dayfirst))  # offsets: the true instant
+            return _instant(_dates(labels, name, keep_tz=True, dayfirst=dayfirst))  # offsets: the true instant
         except ValueError:
             return None
 
-    when = read(dayfirst=False)
     if all(_NUMERIC_DATE.match(v) for v in labels):
-        day_first = read(dayfirst=True)
-        if when is None:
-            when = day_first
-        elif day_first is not None and not np.array_equal(np.argsort(when.to_numpy(), kind="stable"),
-                                                          np.argsort(day_first.to_numpy(), kind="stable")):
-            raise ValueError(f"column {name!r} holds dates that read both month first and day first, in different "
-                             "orders; use ISO 8601 (YYYY-MM-DD) or make it an ordered Categorical")
+        when = _one_reading(read, labels, name, " or make it an ordered Categorical")
+    else:
+        when = read(dayfirst=False)
     if when is None:
         raise ValueError(f"column {name!r} reads as dates but not in one consistent format; use one format, "
                          "ideally ISO 8601 (YYYY-MM-DD), or make it an ordered Categorical")

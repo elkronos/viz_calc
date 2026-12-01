@@ -193,6 +193,20 @@ def test_upset_walkthrough_counts_the_intersections_it_leaves_out():
     claim = (f"here {len(shown)} of the {len(every)} intersections, holding {shown['size'].sum()} of the "
              f"{every['size'].sum()} people")
     assert claim in text, claim
+    assert f'res.info["hidden_intersections"]` counts the {len(every) - len(shown)} left out' in text
+
+
+def test_time_walkthrough_zone_example_raises_and_its_offset_reads():
+    # the advice to write "10:00-05:00" was itself a time without a date, which raises
+    text = " ".join(_read("docs/walkthroughs/time-and-projects.md").split())
+    named, offset = re.search(r'does not recognise \(`"([^"]+)"`\).*?write the UTC offset \(`"([^"]+)"`\)', text).groups()
+
+    def frame(value):
+        return pd.DataFrame({"t": ["a"], "s": [value], "e": [value]})
+
+    with pytest.raises(ValueError, match=f"{named!r} \\(row 0\\) has a time zone name that pandas does not recognise"):
+        vc.gantt(frame(named), task="t", start="s", end="e")
+    assert vc.gantt(frame(offset), task="t", start="s", end="e").table["duration_days"].tolist() == [0.0]
 
 
 def test_compare_correlations_every_pair_row():
@@ -605,6 +619,15 @@ def test_docs_and_docstrings_avoid_em_dashes_and_rhetorical_summaries():
         assert not re.search(r"\?|\bnot\b", summary), f"{name}: question or contrast in the summary {summary!r}"
     headings = re.findall(r"^#+ .*$", _read("docs/index.md"), re.M)
     assert not [h for h in headings if h.endswith("?")], headings
+
+
+def test_site_and_package_descriptions_say_what_the_package_does():
+    # the site's meta description and the package index's summary; no em dash and no rating of the package
+    site = re.search(r'^site_description: "(.*)"$', _read("mkdocs.yml"), re.M)
+    package = re.search(r'^description = "(.*)"$', _read("pyproject.toml"), re.M)
+    wording = "Visual calculators: charts for pandas data that return the numbers behind them, computed with cited methods."
+    assert site and site[1] == wording
+    assert package and package[1] == wording
 
 
 def test_only_the_migration_page_and_changelog_tell_the_history():

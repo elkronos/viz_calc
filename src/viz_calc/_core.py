@@ -706,13 +706,23 @@ def cleanup_on_error(func: Callable[P, R]) -> Callable[P, R]:
     legend of *ax* are set back as they were.
 
     An *ax* argument that is not one Matplotlib Axes (a figure, or the whole
-    array from ``plt.subplots``) raises ``TypeError`` before the call starts.
+    array from ``plt.subplots``) raises ``TypeError`` before the call starts,
+    and so does ``None`` given for a required argument (one without a
+    default, such as the columns a chart cannot do without), since ``None``
+    marks an argument as not given.
     """
-    names = list(inspect.signature(func).parameters)
+    params = list(inspect.signature(func).parameters.values())
+    names = [p.name for p in params]
     ax_at = names.index("ax") if "ax" in names else None
+    # The first argument (the data) has its own check, which names the type it got
+    required = [(i, p.name) for i, p in enumerate(params) if i and p.default is p.empty
+                and p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)]
 
     @functools.wraps(func)
     def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        for at, name in required:  # an argument left out (...) gets Python's own error from the call below
+            if (kwargs[name] if name in kwargs else args[at] if len(args) > at else ...) is None:
+                raise TypeError(f"{name} is required and cannot be None, which marks an argument as not given")
         if ax_at is not None:  # before anything is validated or drawn
             ax = kwargs["ax"] if "ax" in kwargs else args[ax_at] if len(args) > ax_at else None
             _check_ax_type(func.__name__, ax)

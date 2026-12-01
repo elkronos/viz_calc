@@ -477,6 +477,21 @@ def test_long_levels_and_column_names_do_not_break_the_profile_pages():
     assert all(len(ax.get_title(loc="left")) < 100 for f in boxes.figure for ax in f.axes)
 
 
+def test_long_bullet_labels_are_shortened_so_the_panels_lay_out():
+    # a 150-character label left tight_layout unable to fit the panels, with a UserWarning
+    long = "Share of customers who renewed their subscription within thirty days of the reminder " * 2
+    d = pd.DataFrame({"kpi": [long.strip(), "Profit"], "value": [70.0, 40.0], "target": [80.0, 50.0]})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = vc.bullet(d, label="kpi", value="value", target="target", bands=[50, 75, 100])
+    ticks = [_ticks(ax, "y")[0] for ax in res.axes]
+    assert ticks[1] == "Profit" and len(ticks[0]) == 30 and "\u2026" in ticks[0]
+    assert res.table["kpi"].tolist() == [long.strip(), "Profit"]  # the table keeps the full text
+    opening = "Share of customers who renewed within "
+    d["kpi"] = [opening + "thirty days", opening + "sixty days"]
+    assert len({_ticks(ax, "y")[0] for ax in vc.bullet(d, label="kpi", value="value").axes}) == 2
+
+
 def test_shortened_levels_and_column_names_still_read_apart():
     opening = "I strongly agree that the product is "
     d = pd.DataFrame({"How satisfied are you with the price": [opening + "good", opening + "bad", "No"] * 20,
