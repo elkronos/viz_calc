@@ -607,6 +607,15 @@ def test_docs_and_docstrings_avoid_em_dashes_and_rhetorical_summaries():
     assert not [h for h in headings if h.endswith("?")], headings
 
 
+def test_site_and_package_descriptions_say_what_the_package_does():
+    # the site's meta description and the package index's summary; no em dash and no rating of the package
+    site = re.search(r'^site_description: "(.*)"$', _read("mkdocs.yml"), re.M)
+    package = re.search(r'^description = "(.*)"$', _read("pyproject.toml"), re.M)
+    wording = "Visual calculators: charts for pandas data that return the numbers behind them, computed with cited methods."
+    assert site and site[1] == wording
+    assert package and package[1] == wording
+
+
 def test_only_the_migration_page_and_changelog_tell_the_history():
     history = re.compile(r"\bno longer\b|\bused to (?:give|be)\b|\boriginal (?:`\w+` )?scripts?\b|\bthe old `")
     for where, text in _prose().items():

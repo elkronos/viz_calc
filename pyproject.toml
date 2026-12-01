@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "viz_calc"
 dynamic = ["version"]  # read from __version__ in src/viz_calc/__init__.py
-description = "Visual calculators: statistically sound, citable charts for pandas data that return the numbers behind the picture."
+description = "Visual calculators: charts for pandas data that return the numbers behind them, computed with cited methods."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
