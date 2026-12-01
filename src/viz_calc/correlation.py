@@ -269,7 +269,8 @@ def compare_correlations(
     for ga, gb in combinations(groups, 2):
         a, b = per_group[ga], per_group[gb]
         z, p = st.compare_correlations_test(b["r"], b["n"], a["r"], a["n"], method)
-        f = pd.DataFrame({"group_a": ga, "group_b": gb, "var1": a["var1"], "var2": a["var2"],
+        # One group per row: pandas would read a tuple group such as ("a", 1) as a column of values
+        f = pd.DataFrame({"group_a": [ga] * len(a), "group_b": [gb] * len(a), "var1": a["var1"], "var2": a["var2"],
                           "r_a": a["r"], "n_a": a["n"], "r_b": b["r"], "n_b": b["n"],
                           "difference": b["r"] - a["r"], "z": z, "p": p})
         f["p_adjusted"] = st.adjust_pvalues(f["p"], p_adjust)

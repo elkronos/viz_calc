@@ -539,6 +539,12 @@
   DataFrame, got DataFrame" (or "got Table"). The message now gives the full
   type name and, for an object with a `to_pandas` method, says to convert it
   with `.to_pandas()` first.
+- `stacked_percentages` and `compare_correlations` take groups whose values are
+  tuples, such as `("a", 1)` from `zip(region, year)`, as the other group charts
+  do, and `stacked_percentages` takes tuples as categories too. pandas read each
+  tuple as a list of values, so they failed with "Lengths of operands do not
+  match", "Cannot broadcast np.ndarray with operand of type list" or "All arrays
+  must be of the same length".
 - `circular_bar(inner_radius=)`, the `min_label=` of `donut_grid` and
   `stacked_percentages`, and `timeseries_fill(alpha=)` accept a `Fraction` or a
   `Decimal` and use it as a float: `inner_radius=Fraction(1, 2)` failed with

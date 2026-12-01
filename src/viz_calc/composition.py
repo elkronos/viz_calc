@@ -312,9 +312,13 @@ def stacked_percentages(
     min_label = _check_real("min_label", min_label)
     groups = with_missing(_levels(data[group], group_order), data[group])
     cats = _levels(data[category], category_order, complete=True, allow_absent=True)
+    # Cross-tabulated on level positions: pandas reads a tuple level such as ("a", 1) as a list of values, and
     # crosstab aligns its inputs on the index, which fails on repeated labels (pd.concat) in pandas 3
-    counts = pd.crosstab(data[group].reset_index(drop=True), data[category].reset_index(drop=True))
-    counts = counts.reindex(index=groups, columns=cats, fill_value=0)
+    gc, cc = level_codes([g for g in groups if g is not None], data[group]), level_codes(cats, data[category])
+    both = (gc >= 0) & (cc >= 0)
+    counts = pd.crosstab(gc[both], cc[both]).reindex(index=range(len(groups)), columns=range(len(cats)), fill_value=0)
+    counts.index = pd.Index(groups, tupleize_cols=False, name=group)
+    counts.columns = pd.Index(cats, tupleize_cols=False, name=category)
     unknown = data[group].isna()
     if unknown.any():  # crosstab leaves out the rows without a group; they make the last bar
         counts.iloc[-1] = data[category][unknown].value_counts().reindex(cats, fill_value=0).to_numpy()

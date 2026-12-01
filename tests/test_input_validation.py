@@ -1049,6 +1049,22 @@ def test_integers_far_from_zero_are_compared_with_their_mean_exactly(dtype):
                                                         "low x, low y": 4, "high x, low y": 2}
 
 
+# --- tuples as group values ---------------------------------------------------------------------------------------
+
+
+def test_group_charts_take_tuples_as_group_values():
+    # pandas read a tuple group as a list of values: "Lengths of operands do not match", "Cannot broadcast" or
+    # "All arrays must be of the same length"
+    rng = np.random.default_rng(1)
+    d = pd.DataFrame({"G": [("a", 1), ("b", 1), ("c", 1)] * 10, "c": list("pqrpq") * 6,
+                      **{k: rng.normal(size=30) for k in "vab"}})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        t = vc.stacked_percentages(d, group="G", category="c").table
+        assert t["G"].unique().tolist() == [("a", 1), ("b", 1), ("c", 1)] and t["n"].sum() == 30
+        assert len(vc.compare_correlations(d, group="G", columns=["v", "a", "b"]).table) == 9
+
+
 # --- upset input forms ----------------------------------------------------------------------------------------------
 
 
