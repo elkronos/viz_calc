@@ -159,6 +159,22 @@ def test_ci_builds_checks_and_imports_the_distributions():
     assert re.search(r"pip\" install dist/\*\.whl", text)
 
 
+def test_ci_import_of_the_wheel_loads_every_module():
+    # `import viz_calc` leaves each module until one of its names is first used, so the check of the installed
+    # wheel imports the public names, which loads every module and the packages it imports.
+    import viz_calc
+
+    script = _step_script(_ci_workflow(), "Install the wheel and import it")
+    code = re.search(r'/bin/python" -c "([^"]+)"', script).group(1)
+    package = Path(viz_calc.__file__).resolve().parent
+    env = {**os.environ, "MPLBACKEND": "Agg",
+           "PYTHONPATH": os.pathsep.join(filter(None, [str(package.parent), os.environ.get("PYTHONPATH")]))}
+    out = subprocess.run([sys.executable, "-c", f"{code}\nimport sys\nprint(sorted(m for m in sys.modules "
+                          "if m.split('.')[0] == 'viz_calc'))"], env=env, capture_output=True, text=True, check=True)
+    modules = ["viz_calc", *(f"viz_calc.{path.stem}" for path in package.glob("*.py") if path.stem != "__init__")]
+    assert out.stdout.splitlines()[-1] == str(sorted(modules))
+
+
 def test_build_backend_floor_writes_the_license_fields():
     # hatchling before 1.26 rejects the list form of project.license-files, and 1.26 writes the legacy
     # License field. 1.27 is the first release that writes License-Expression and License-File.

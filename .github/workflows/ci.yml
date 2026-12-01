@@ -224,4 +224,5 @@ jobs:
           python -m venv "$RUNNER_TEMP/wheel"
           "$RUNNER_TEMP/wheel/bin/pip" install dist/*.whl
           cd "$RUNNER_TEMP"
-          "$RUNNER_TEMP/wheel/bin/python" -c "import viz_calc, viz_calc.stats, viz_calc.datasets; print(viz_calc.__version__)"
+          # import viz_calc loads each module on first use; the star import loads them all.
+          "$RUNNER_TEMP/wheel/bin/python" -c "import viz_calc; from viz_calc import *; print(viz_calc.__version__)"
