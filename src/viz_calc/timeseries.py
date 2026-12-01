@@ -301,7 +301,8 @@ def _dates(s: pd.Series, name: str, keep_tz: bool = False, dayfirst: bool | None
     would read as year-day-month with ``dayfirst=True``.
 
     A column of Periods is read as the start of each period, or with
-    ``period_end=True`` as its end (the instant its last unit ends).
+    ``period_end=True`` as its end (the instant its last unit ends), as is
+    each Period in an object column that holds other values too.
 
     A column that does not parse raises a ``ValueError`` naming its first
     value that fails, with its row label, and why it fails. Text dates
@@ -341,6 +342,12 @@ def _dates(s: pd.Series, name: str, keep_tz: bool = False, dayfirst: bool | None
     periods = _period_times(s, name, end=period_end)
     if periods is not None:
         return periods
+    if period_end and s.dtype == object and pd.api.types.infer_dtype(s, skipna=True) == "mixed":
+        # Periods among other values: each stands for its end, as in a column of them
+        found = s.map(lambda v: isinstance(v, pd.Period)).to_numpy(dtype=bool)
+        if found.any():
+            s = s.copy()
+            s[found] = [_period_times(pd.Series([p], dtype=object), name, end=True).iloc[0] for p in s[found]]
     values = s.cat.categories if isinstance(s.dtype, pd.CategoricalDtype) else s
     numeric = pd.api.types.is_numeric_dtype(values) and not pd.api.types.is_bool_dtype(values)
     if not numeric and values.dtype == object:  # any number among dates, e.g. an Excel serial in one cell

@@ -321,6 +321,14 @@ def test_an_end_period_before_its_start_period_raises(form):
     assert one.table["duration_days"].tolist() == [31.0, 29.0]
 
 
+def test_an_end_period_stands_for_its_end_next_to_other_values():
+    m = pd.Period("2024-01", "M")
+    d = pd.DataFrame({"t": ["a", "b"], "s": pd.Series([m, m], dtype=object),
+                      "e": pd.Series([m + 1, pd.Timestamp("2024-02-15")], dtype=object)})
+    t = vc.gantt(d, task="t", start="s", end="e", sort=False).table
+    assert t["duration_days"].tolist() == [60.0, 45.0]
+
+
 def test_days_as_periods_count_both_ends():
     d = pd.DataFrame({"t": ["a"], "s": pd.Series(pd.PeriodIndex(["2024-01-01"], freq="D")),
                       "e": pd.Series(pd.PeriodIndex(["2024-01-03"], freq="D"))})
