@@ -138,7 +138,8 @@
   `circular_bar(gap=)` and `upset(max_intersections=)` raise the same message as
   the other count options, which for a whole float such as `2.0` names the `int`
   to use ("must be a whole number of at least 1 given as an int, got the float
-  2.0; use 2"), instead of "must be an integer >= 1".
+  2.0; use 2"; at least 0 for `gap`), instead of "must be an integer >= 1"
+  (">= 0" for `gap`).
 - A chart raises a `ValueError` before drawing when its columns each have values
   but no row holds all the values it needs: `gantt` and `duration_plot` (a start
   and an end; a missing inner window still only drops the inner bar) drew every
