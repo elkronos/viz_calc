@@ -91,7 +91,10 @@ def _numpy_dates(s: pd.Series) -> pd.Series:
     # Timestamp and datetime are subclasses of date, so timestamps are tested first.
     t = s.dtype.pyarrow_dtype
     if issubclass(s.dtype.type, datetime.datetime):
-        return s.astype(pd.DatetimeTZDtype(t.unit, t.tz) if t.tz else f"datetime64[{t.unit}]")
+        try:
+            return s.astype(pd.DatetimeTZDtype(t.unit, t.tz) if t.tz else f"datetime64[{t.unit}]")
+        except (ValueError, OverflowError):  # past 2262 on pandas 2.0 (2.1 with a zone): _dates names the value
+            return s.astype(object)
     if s.dtype.type is datetime.date:
         try:
             return pd.to_datetime(s)  # NumPy datetime64[ns] on pandas 2, datetime64[s] on pandas 3
