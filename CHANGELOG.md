@@ -206,6 +206,86 @@
   and a title of `0` gave no title), sets every line of a multi-line title in 24
   pt (the second line had the default size), and returns a file-like target as
   given, as `VizResult.save` does, instead of its repr.
+- Two levels that would be labelled alike raise a `ValueError` naming them
+  instead of drawing two identical ticks, bars or legend entries: `1` next to
+  `"1"` in an object column (the error suggests `data[col].astype(str)`), and a
+  real `"(missing)"` level in a column whose missing values are drawn as
+  "(missing)" (`waffle`, `nested_pie`, `circular_bar`, `lollipop`,
+  `divergent_bar`, `stacked_percentages`, `percent_grid`, `histogram`,
+  `ridgeplot`, `radar`, `gantt`, `pca_plot`, `animated_bubble`, `profile_bars`).
+  The error for two levels of one type, such as strings that differ only in a
+  control character, asks to rename one of them. `waterfall` raises when
+  `total_label` or `start_label` is also the label of a step drawn (by default a
+  step named "Total" drew two "Total" bars) or when the two are the same
+  (`start_label="Total"` drew two "Total" bars as well), and `timeseries_fill`
+  when its two `labels`, or without `labels` its two column names, are missing
+  or read the same (`labels=["x", "x"]` made every row of the table's `leader`
+  column "x").
+- `pca_plot(order=...)` must list every group. An order that left one out hid
+  its points (100 of 150 drawn for `order=["alpha", "beta"]` on
+  `datasets.measurements()`) while the PCA and the table kept them.
+- `palette(n, name)` with a qualitative colormap (a listed map of fewer than 256
+  colours, such as `"tab10"`, `"Set2"` or `"Paired"`) gives the map's first *n*
+  colours in order and raises when *n* is larger than the map. Sampling evenly
+  gave `palette(3, "tab10")` the first, sixth and tenth colours and `palette(12,
+  "tab10")` two repeated colours, so `waffle` with 11 categories and
+  `colors="tab10"` drew two of them in the same cyan. Charts that take `colors=`
+  follow; `"viridis"` and other continuous maps are sampled as before.
+- Linear value axes in `histogram`, `ridgeplot`, `raincloud`, `estimation_plot`,
+  `benchmark_bar`, `quadrant_plot`, `pca_plot`, `bullet`, `upset`, `radar`
+  (`normalize="none"`) and `profile_bars` use the K/M/B/T tick labels of the
+  other charts instead of Matplotlib's "1e6" offset; an axis a caller set to a
+  log scale keeps its own labels. `profile_bars` and `upset` label bars with
+  exact counts and thousands separators (`1,234,567`, which "%g" printed as
+  `1.23457e+06`), and `network_map`'s hover text abbreviates strength (`18K`,
+  was `1.8e+04`).
+- `profile_bars` and `profile_boxes` cut tick labels, and the column names in
+  titles, to 30 characters with an ellipsis in place of the middle, so texts
+  that share a long opening or a long ending still read apart; a chart whose cut
+  ticks would read alike shows them in full, and the table keeps the full text.
+  A 60-character level made `tight_layout` give up with a `UserWarning` and left
+  labels overlapping the panels around them.
+- `histogram` adds `info["bins"]`, the bars that were drawn: one row per bin of
+  each facet and hue group with `bin_left`, `bin_right`, `count` and `height`
+  (in units of `stat`), and `facet` and `hue` columns as in the table.
+- `stats.largest_remainder` works in exact integer arithmetic instead of one
+  `Fraction` per value: a million values take 0.5 s and about 130 MB instead of
+  22 to 24 s and 475 MB, with the same result for every input. Values held in an
+  integer type (an integer array, Series or list of ints) are apportioned as
+  they are, so counts above 2**53 are no longer rounded to floats first:
+  `largest_remainder([10**16 + 1, 10**16 + 3], 2 * 10**16 + 4)` gives back the
+  two counts instead of `[10**16, 10**16 + 4]`.
+- `waterfall` keeps an integer column exact: `change`, `start` and `end` are
+  int64 (float only when a running total could leave the int64 range, as in
+  `dumbbell`), where steps of 1 past 2**53 vanished (`[2**53, 1, 1, 1]` ended at
+  2**53 five times). `funnel`'s `drop_off` is int64 for an integer column, so a
+  drop of 1 from 2**53 + 1 no longer reads 0. For ordinary integer data the
+  numbers are unchanged; only the dtype of these columns changes from float64 to
+  int64. `waffle`'s `value` column stays int64 when `order=` lists an unused
+  category, where it turned float64 and rounded counts above 2**53.
+- Group means that a chart compares or scales are correctly rounded
+  (`exact_mean` per group) in `lollipop`, `radar`, `period_bars` and
+  `calendar_heatmap` with `stat="mean"`, the averaged repeated time stamps of
+  `timeseries_fill` and the `animated_bubble` table. Float means depended on the
+  row order and, for a groupby, on the pandas version: on pandas 3
+  `lollipop(threshold=8.4)` reported 8.399999999999999 for values whose mean is
+  8.4 and faded the dot, `radar(normalize="groups")` put two groups with equal
+  means at 0 and 1, and `timeseries_fill` found a leader and a crossover between
+  two equal series. On the bundled datasets the `lollipop` and `radar` means
+  move by one ulp (at most 7.1e-15) on pandas 3 and in a few cells on pandas
+  2.0, and `radar`'s scaled values by at most 1.1e-15; every other table is
+  unchanged.
+- A sum of finite values beyond the largest float raises a `ValueError` naming
+  the column (`the 'v' values of 'x' add up to more than the largest float`) in
+  `waffle`, `divergent_bar`, `lollipop(stat="sum")`, `sankey`, `nested_pie`,
+  `period_bars` and `calendar_heatmap`, and `donut_grid` names the row.
+  `sankey`, `lollipop`, `period_bars` and `calendar_heatmap` reported `inf`,
+  `donut_grid` gave every share of the row as 0 % (or failed on Matplotlib 3.7),
+  `divergent_bar` failed with "Axis limits cannot be NaN or Inf" and `waffle`
+  with "values must be finite".
+- `stats.compare_correlations_test` raises a `ValueError` for a correlation
+  outside [-1, 1] (beyond rounding) or infinite, which it clipped to 0.999999
+  (`r1=1.5` gave z = 48 and p = 0). A missing correlation still gives NaN.
 
 ### Fixed
 - `datasets.sales()` and `calendar_heatmap` read `DatetimeIndex.day_of_week`
@@ -588,6 +668,127 @@
   EST"`, was dropped without the deprecation warning pandas gives for it; that
   warning now reaches the caller, as dateutil's `UnknownTimezoneWarning` does on
   pandas 2.0.
+- A missing label reads "(missing)" in `dumbbell`, `circular_bar`, `waterfall`,
+  `funnel`, `bullet`, `gantt`, `duration_plot` and `donut_grid` titles. It was
+  drawn as "nan", "None", "<NA>" or "NaT" depending on the dtype and the pandas
+  version (the same frame read "None" on pandas 2.0 and "nan" on 3.x), so a real
+  level "nan" could not be told from a missing one. `waterfall`'s table keeps
+  such a label missing (pandas 2.0 held the strings "None" and "nan").
+- Dates read `2024-01-01` in `network_map` (static labels, interactive text and
+  hover), `sankey` node labels (a NumPy repr that differed between NumPy
+  versions), `upset` set names and time-zone-aware `waterfall` and `funnel`
+  ticks, which printed `2024-01-01 00:00:00` or `2024-01-01 00:00:00+00:00`.
+- A control character (U+0000 to U+001F other than tab and newline, and U+007F)
+  in a column name or a value is drawn as U+FFFD. Matplotlib wrote it into SVG
+  files as is, which made the file invalid XML, and warned about a missing
+  glyph. Labels and titles passed as arguments are drawn as given.
+- A level that is empty or starts with `_` keeps its legend entry in
+  `stacked_percentages`, `likert`, `histogram`, `radar`, `pca_plot`,
+  `animated_bubble`, `waffle`, `donut_grid` and `gantt`, and so does a column
+  named that way in `dumbbell`, `divergent_bar` and `timeseries_fill`.
+  Matplotlib leaves such labels out of a legend (on Matplotlib 3.7 even with
+  explicit handles), so the level was drawn without an entry.
+- An `order=` entry that matches a level by value comes back as the data's own
+  level: `benchmark_bar(order=[True, 2])` put `True` in the table where the data
+  holds `1`, `order=[1.0, 2]` turned an integer column into floats, and
+  `radar(order=[True, 2, 3])` put `True` in its table.
+- A column whose levels cannot all be compared, such as `2019` next to `"2020"`
+  from a spreadsheet, is sorted one type at a time (numbers first, then the
+  other types by name) wherever levels are sorted, `profile_bars` included. Such
+  levels were left in order of first appearance, so the order, and
+  `estimation_plot`'s default `reference`, changed with the order of the rows.
+- float32 and float16 levels, nullable `Float32` and Arrow float32 ones
+  included, read with their own digits (`0.1`, was `0.10000000149011612`) in
+  `profile_bars`, `profile_boxes`, `waffle`, `compare_correlations` and the
+  other charts that order levels.
+- `profile_bars` counts `None`, `NaN` and `pd.NA` in one "(missing)" bar (an
+  object column holding both `None` and `NaN` drew two "(missing)" bars), and
+  leaves out unused categories of a Categorical or of a dictionary-encoded Arrow
+  column (a column with 30 categories and 3 used drew 30 bars).
+- `profile_boxes` shows every level of a categorical column in each of its
+  panels; a level with no values of the panel's numeric column has an empty slot
+  labelled "(n=0)". It was left out of that panel only.
+- Tied values keep their order under `sort=`: category order in `lollipop` and
+  `benchmark_bar`, row order in `dumbbell` and `circular_bar`, the order of
+  `items` in `likert`; pairs with the same eta-squared in `profile_boxes`, or
+  the same absolute correlation in `profile_scatters`, keep the order of the
+  columns. The sort was not stable, so ties came out in an order that differed
+  between NumPy versions (24 identical columns in `profile_boxes` gave n00, n01,
+  n22, n21, ... on NumPy 1.24).
+- `upset` breaks ties in size and degree by the order of the sets, so
+  `max_intersections` keeps the same intersections whatever the row order or
+  pandas version (on `datasets.memberships()` two row orders kept a different
+  size-2 intersection).
+- On NumPy 1.x, `likert` accepts `numpy.datetime64` and `numpy.timedelta64`
+  levels for a datetime or duration column (it failed with a `KeyError`), and
+  `upset` counts a `numpy.datetime64` and the equal `Timestamp` as one member.
+- `network_map` numbers communities of the same size in the sorted order of
+  their nodes, so their ids and colours no longer change with the order of the
+  edge rows when the partition is the same.
+- Error messages show NumPy scalars as plain values on NumPy 2 (`got 'avg'`,
+  `got 95.0`, `[2.0, nan, 9.0]`, `['red', 'blue', 'green']`), as on NumPy 1,
+  instead of `np.str_('avg')` and `np.float64(95.0)`; the new colour, colormap,
+  seed, threshold, `bw_method` and overflowing-sum messages do too.
+  `stats.mean_ci` returns its interval limits, and
+  `stats.compare_correlations_test` its z and p for single numbers, as Python
+  floats, as `stats.wilson_ci` does; they were `numpy.float64`.
+- Integer, float16, bool, nullable and Arrow columns are aggregated in a dtype
+  that cannot wrap around or overflow. float16 sums overflowed to `inf` on
+  pandas 3 past 65,504 (`lollipop(stat="sum")` and `divergent_bar` failed,
+  `sankey`, `period_bars`, `calendar_heatmap` and `waffle` reported `inf` or
+  rejected the data), and on pandas 2.0 the `ridgeplot` mean of float16 values
+  was `inf`; its median was rounded to float16 on every version (64,512 for
+  64,496). `sankey` sums int64 flows without wrapping (three flows of 2**62 gave
+  an inflow of -2**63). `ridgeplot` quartiles of an int8 column no longer wrap
+  (q1 read 32 for -32), `profile_boxes` draws them the same way, and both accept
+  bool columns, which failed with NumPy's "boolean subtract" error.
+  `divergent_bar` draws unsigned columns correctly (uint8 200 drew as 56) and
+  sums a repeated uint8 category on pandas 3, where it raised OverflowError.
+- On pandas 2.0, a `divergent_bar` category whose values are all missing in an
+  Arrow-backed column (`convert_dtypes(dtype_backend="pyarrow")`) read 0 instead
+  of missing, because pandas 2.0 ignores `min_count` for Arrow values.
+- Nullable and Arrow columns no longer leak `pd.NA` or object dtype into tables:
+  `lollipop` with `stat="mean"` or `"median"` failed with `float() argument must
+  be ... not 'NAType'` when a group had no values, and its `stat="count"` column
+  was Int64 on pandas 3; `bullet`'s `value` column was object for a nullable or
+  Arrow column (its `value` and `target` columns now take the data column's own
+  NumPy dtype, float64 with NaN where values are missing); `ridgeplot`'s summary
+  of a group with no values had object columns.
+- `waffle` gives the extra tile among categories with equal totals by level
+  order (sorted, or the category order of a Categorical) instead of row order:
+  categories `a, b, c` and `c, b, a` both give `a` 34 tiles of 100. Levels that
+  cannot be compared, such as numbers next to text, are sorted one type at a
+  time, as in the other charts.
+- Values near the float limits no longer overflow or underflow: `pca`
+  explained-variance ratios were NaN at 1e300 and every feature read as constant
+  at 1e-200; Pearson's r in `correlation_test`, `correlogram`,
+  `compare_correlations` and `quadrant_plot` was NaN (SciPy 1.17) or failed with
+  "array must not contain infs or NaNs" (SciPy 1.11) at 1e306; `bootstrap_ci`'s
+  BCa limits were NaN from 1e154; the summary means of `histogram`, `ridgeplot`
+  and `raincloud` were `inf` when the sum overflowed; and the fitted line of
+  `quadrant_plot(standardize=False)` and `profile_scatters` was flat near 1e300
+  and failed with "SVD did not converge in Linear Least Squares" near 1e-200.
+  The data are divided by a power of two first, which is exact, so ordinary
+  results are unchanged.
+- On Matplotlib 3.7, `donut_grid` and `nested_pie` failed with "cannot convert
+  float NaN to integer" for values below about 1e-45 or above 3e38, because
+  Matplotlib 3.7 draws wedge sizes as float32.
+- Correlation labels never read "-0.00": `correlogram` cells, the signed
+  differences of `compare_correlations` (one cell of the measurements dataset),
+  the `quadrant_plot` title and the `profile_scatters` panel titles print a
+  value that rounds to zero as "0.00".
+- `quadrant_plot` titles an undefined interval "[95% CI n/a: |r| = 1]" or "[95%
+  CI n/a: needs n > 3]" instead of "[95% CI nan, nan]"; `info["correlation"]`
+  keeps the NaN limits.
+- `stacked_percentages` and `donut_grid` label a share equal to `min_label`, as
+  their docstrings say: 57 of 100 is 56.99999999999999 percent in floating point
+  and went unlabelled at `min_label=57`.
+- Degenerate but valid input no longer shows Matplotlib warnings: an all-zero
+  `divergent_bar` and an `animated_bubble` whose x or y is a constant such as
+  1e17 warned about identical axis limits, and on Matplotlib 3.7 `benchmark_bar`
+  with one value per group warned twice about an all-NaN axis and `lollipop`
+  warned "converting a masked element to nan" for a group whose values are all
+  missing.
 
 ### Documentation
 - The `to_pptx` docstring and the walkthroughs point to the install section
@@ -661,6 +862,19 @@
   more pages stay on disk, and the `to_pptx` docstring lists the accepted
   targets and titles and the dpi limits. *Getting started* says what `ax=`
   accepts and that an Axes in a subfigure works.
+- The Conventions in Getting started say how tied values and levels of mixed
+  types are ordered, how missing labels, look-alike levels, empty or underscore
+  levels and control characters are labelled, and that a qualitative colormap
+  needs one colour per group.
+- `network_map`'s docstring says how communities are numbered and that the
+  partition and layout can change with the row order for the same seed.
+- `largest_remainder`, `waffle`, docs/getting-started.md and docs/methodology.md
+  state the tie rule: exactly equal remainders are served in input order, and
+  `waffle` lists equal totals in level order.
+- `compare_correlations_test` and docs/methodology.md describe the clip as it
+  works: every |r| above 0.999999, not only ±1, is treated as 0.999999.
+- docs/methodology.md lists the charts whose group means are correctly rounded
+  and the statistics that rescale by a power of two.
 
 ### Development
 - CI also runs every Monday against the newest dependency releases, and can be
@@ -714,6 +928,10 @@
 - A CI job builds the sdist and wheel, runs `twine check --strict` and imports
   the installed wheel from a clean environment on every pull request and push
   to `main`.
+- New tests/test_numbers.py covers aggregation dtypes, overflow, correctly
+  rounded group means, extreme magnitudes, printed numbers and warnings. The
+  `radar` test that pinned pandas' own float mean now pins the exact mean, and
+  the pd.NA test of `compare_correlations_test` passes valid correlations.
 
 ## 1.1.0
 
