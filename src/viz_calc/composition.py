@@ -334,8 +334,8 @@ def stacked_percentages(
     scale. A group with no non-missing answers is drawn empty, with ``n=0``
     and ``nan`` percentages in the table.
 
-    ``category_order_`` is a deprecated alias of *category_order*; passing
-    both raises ``TypeError``.
+    ``category_order_`` is a deprecated alias of *category_order*, to be
+    removed in 2.0; passing both raises ``TypeError``.
     """
     if category_order_ is not None:
         import warnings
@@ -344,7 +344,8 @@ def stacked_percentages(
             raise TypeError("give category_order only; category_order_ is its deprecated alias: pass one or the "
                             "other, not both")
         # stacklevel 3: past cleanup_on_error's wrapper to the caller's line
-        warnings.warn("category_order_ is deprecated; use category_order", FutureWarning, stacklevel=3)
+        warnings.warn("category_order_ is deprecated and will be removed in 2.0; use category_order", FutureWarning,
+                      stacklevel=3)
         category_order = category_order_
     check_dataframe(data, [group, category])
     if group == category:

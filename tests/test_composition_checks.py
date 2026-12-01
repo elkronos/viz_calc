@@ -290,3 +290,10 @@ def test_deprecated_category_order_alias_warns_at_the_callers_line():
         vc.stacked_percentages(datasets.trial(), group="site", category="arm",
                                category_order_=["control", "low dose", "high dose"])
     assert record[0].filename == __file__
+
+
+def test_deprecated_category_order_alias_names_the_release_that_removes_it():
+    with pytest.warns(FutureWarning) as record:
+        vc.stacked_percentages(datasets.trial(), group="site", category="arm",
+                               category_order_=["control", "low dose", "high dose"])
+    assert str(record[0].message) == "category_order_ is deprecated and will be removed in 2.0; use category_order"
