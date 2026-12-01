@@ -3,6 +3,7 @@
 import contextlib
 import re
 import warnings
+from datetime import datetime
 from decimal import Decimal
 from fractions import Fraction
 from io import BytesIO
@@ -250,23 +251,31 @@ def test_level_mask_matches_rows_as_equality_does():
     pd.Series([1, None, 2, 1], dtype="Int64"),
     pd.Series(pd.to_datetime(["2024-01-01", None, "2024-01-02"])).dt.tz_localize("UTC"),
     pd.Series([(1, 2), (3, 4)], dtype=object),  # pandas compares a tuple element by element with two rows
+    # equal across types, but not all with each other: the datetime64 differs from the datetime of that day
+    pd.Series([np.datetime64("2024-01-01"), pd.Timestamp("2024-01-01"), datetime(2024, 1, 1), None], dtype=object),
+    pd.Series([datetime(2024, 1, 1), pd.Timestamp("2024-01-01"), np.datetime64("2024-01-01"), None], dtype=object),
+    pd.Series([np.float32(0.5), 0.5, 0.50000001], dtype=object),  # NumPy 2 compares 0.50000001 in float32
 ])
 def test_level_rows_selects_the_rows_group_mask_selects(values):
     levels = [*values.dropna().drop_duplicates(), 1, "b", 0.1, np.float32(0.1), pd.Timestamp("2024-01-02"), (1, 2),
               None]
 
     def rows(select):
-        try:
-            return [select(level).tolist() for level in levels]
-        except ValueError as exc:  # a tuple of another length than the column, or NumPy comparing a tuple
-            return str(exc)
+        out = []
+        for level in levels:  # level by level, so that one level that raises leaves the others compared
+            try:
+                out.append(select(level).tolist())
+            except ValueError as exc:  # a tuple of another length than the column, or NumPy comparing a tuple
+                out.append(str(exc))
+        return out
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", DeprecationWarning)  # NumPy 1.x: "elementwise comparison failed"
         expected = rows(lambda level: np.flatnonzero(group_mask(values, level).to_numpy(dtype=bool, na_value=False)))
         assert rows(lambda level: level_rows(values, [level], missing=True)[0]) == expected
-        if not isinstance(expected, str):
-            assert [r.tolist() for r in level_rows(values, levels, missing=True)] == expected
+        selected = [(level, r) for level, r in zip(levels, expected, strict=True) if not isinstance(r, str)]
+        assert [r.tolist() for r in level_rows(values, [level for level, _ in selected], missing=True)] == [
+            r for _, r in selected]
 
 
 class _CountedLevel(str):

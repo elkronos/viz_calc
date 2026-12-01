@@ -1058,9 +1058,13 @@ def level_rows(values: pd.Series, levels: Sequence[Any], missing: bool = False) 
     compared with one row of each distinct value, so the cost grows with the
     rows plus the levels times the distinct values, not with the levels times
     the rows. Rows that factorize together hold equal values, which compare
-    alike with any level, and a missing value matches no level. A list-like
-    level such as a tuple is compared with every row, as pandas compares it
-    element by element with a column of its length.
+    alike with any level when they are of one type, and a missing value
+    matches no level. Every row is compared with the level when an object
+    column holds values of more than one type, as equality across types need
+    not carry over: ``numpy.datetime64("2024-01-01")`` equals the Timestamp of
+    that day, which equals the ``datetime``, but not the ``datetime`` itself.
+    A list-like level such as a tuple is compared with every row too, as
+    pandas compares it element by element with a column of its length.
     """
     codes = pd.factorize(values)[0]
     order = np.flatnonzero(codes >= 0)
@@ -1069,10 +1073,12 @@ def level_rows(values: pd.Series, levels: Sequence[Any], missing: bool = False) 
     starts = np.flatnonzero(np.diff(codes[order], prepend=-1))
     ends = np.append(starts[1:], len(order))
     first = values.iloc[order[starts]]  # one row of each distinct value
+    mixed = values.dtype == object and len(set(map(type, values.to_numpy()[order]))) > 1
     rows = []
     for level in levels:
-        if (missing and level is None) or pd.api.types.is_list_like(level):
-            rows.append(np.flatnonzero(group_mask(values, level).to_numpy(dtype=bool, na_value=False)))
+        if mixed or (missing and level is None) or pd.api.types.is_list_like(level):
+            mask = group_mask(values, level) if missing else level_mask(values, level)
+            rows.append(np.flatnonzero(mask.to_numpy(dtype=bool, na_value=False)))
             continue
         hits = np.flatnonzero(level_mask(first, level).to_numpy(dtype=bool, na_value=False))
         parts = [order[starts[h]:ends[h]] for h in hits]
