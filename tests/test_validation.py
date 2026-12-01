@@ -343,6 +343,9 @@ def test_repeat_checks_compare_only_entries_that_hash_alike(check):
 @pytest.mark.parametrize("entries", [
     [np.datetime64("2024-01-01"), __import__("datetime").date(2024, 1, 1)],  # equal in NumPy, hashed apart
     [[1], [1]],  # unhashable
+    [pd.offsets.Hour(1), pd.Timedelta(hours=1)],  # equal, hashed apart
+    # past the year 9999 pandas hashes a Timestamp by its value in its own unit
+    [pd.Timestamp(np.datetime64("20000-01-01", "s")), pd.Timestamp(np.datetime64("20000-01-01", "ms"))],
 ])
 def test_repeat_checks_still_find_entries_that_hash_differently(entries):
     with pytest.raises(ValueError, match="repeats level"):
@@ -350,6 +353,14 @@ def test_repeat_checks_still_find_entries_that_hash_differently(entries):
     if not isinstance(entries[0], list):
         with pytest.raises(ValueError, match="repeats column"):
             column_list("columns", entries, distinct=True)
+
+
+def test_repeat_checks_raise_only_where_comparing_the_entries_raises():
+    # pandas cannot hold a NumPy duration this long, but it is still a name that repeats nothing
+    names = [np.timedelta64(2**62, "D"), np.timedelta64(1, "D")]
+    assert column_list("columns", names, distinct=True) == names
+    with pytest.raises(ValueError, match="truth value of an array"):  # NumPy compares 1 with (1, 2) element by element
+        column_list("columns", [(np.int64(1),), ((1, 2),)], distinct=True)
 
 
 # --- datetime levels ------------------------------------------------------------------------------------------------

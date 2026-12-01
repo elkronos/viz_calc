@@ -12,7 +12,7 @@ import warnings
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from fractions import Fraction
 from typing import Any, ParamSpec, TypeVar
@@ -1124,21 +1124,36 @@ def _level_key(value: Any) -> Any:
 def _maybe_repeated(values: Sequence[Any]) -> Callable[[Any], bool]:
     """A test for the entries of *values* that may equal another entry: those whose ``_level_key`` occurs twice.
 
-    Values that compare equal also hash alike (``0``, ``0.0`` and ``False``; a ``numpy.datetime64`` and the equal
-    ``Timestamp`` once both are Timestamps), so the duplicate checks compare only these entries with the others and
-    stay linear for a list without repeats. Every entry may repeat if one cannot be hashed, if one is ``pd.NA``, or
-    if the list mixes NumPy scalars with other values, or NumPy datetimes and timedeltas with other NumPy scalars:
-    NumPy finds ``timedelta64(1, "D")`` equal to ``1`` and ``datetime64("2024-01-01")`` equal to
-    ``date(2024, 1, 1)``, which hash differently, and comparing ``pd.NA``, or a NumPy number with a tuple, raises.
+    Numbers, text, dates, times and durations, and tuples of these, hash alike when they compare equal (``0``,
+    ``0.0`` and ``False``; a ``numpy.datetime64`` and the equal ``Timestamp`` once both are Timestamps), so the
+    duplicate checks compare only these entries with the others and stay linear for a list without repeats. Every
+    entry may repeat if one is of another type (``pd.NA``, a list, a pandas offset, which equals the matching
+    ``Timedelta`` but hashes apart), or is a ``Timestamp`` or ``Timedelta`` beyond the range of Python's ``datetime``
+    and ``timedelta``, which pandas hashes by its value in its own unit. The same holds if the list mixes NumPy
+    scalars with other values, or NumPy datetimes, timedeltas and other NumPy scalars with each other: NumPy finds
+    ``timedelta64(1, "D")`` equal to ``1`` and ``datetime64("2024-01-01")`` equal to ``date(2024, 1, 1)``, which hash
+    differently, and comparing a NumPy number with a tuple raises.
     """
-    kinds = {isinstance(v, np.generic) + isinstance(v, (np.datetime64, np.timedelta64)) for v in values}
-    if len(kinds) > 1 or any(v is pd.NA for v in values):
-        return lambda _value: True
+    kinds = {type(v) if isinstance(v, (np.datetime64, np.timedelta64)) else isinstance(v, np.generic) for v in values}
     try:
-        counts = Counter(map(_level_key, values))
-    except TypeError:  # an unhashable entry, such as a list
-        return lambda _value: True
-    return lambda value: counts[_level_key(value)] > 1
+        keys = [_level_key(v) for v in values]
+        if len(kinds) <= 1 and all(map(_hashed_as_compared, keys)):
+            counts = Counter(keys)
+            return lambda value: counts[_level_key(value)] > 1
+    except (TypeError, ValueError, OverflowError):  # Decimal("sNaN") has no hash; a NumPy date beyond pandas' range
+        pass
+    return lambda _value: True
+
+
+def _hashed_as_compared(key: Any) -> bool:
+    """Whether *key* hashes alike with every value equal to it, as :func:`_maybe_repeated` needs."""
+    if isinstance(key, tuple):  # NumPy compares a NumPy scalar in a tuple with a tuple element by element
+        return all(not isinstance(k, np.generic) and _hashed_as_compared(k) for k in key)
+    if isinstance(key, pd.Timestamp):
+        return 1 <= key.year <= 9999
+    if isinstance(key, pd.Timedelta):
+        return abs(key.days) <= 999_999_999
+    return key is None or isinstance(key, (str, bytes, numbers.Number, np.bool_, date, time, timedelta))
 
 
 def _plain(value: Any) -> Any:
