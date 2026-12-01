@@ -285,7 +285,8 @@
   with "values must be finite".
 - `stats.compare_correlations_test` raises a `ValueError` for a correlation
   outside [-1, 1] (beyond rounding) or infinite, which it clipped to 0.999999
-  (`r1=1.5` gave z = 48 and p = 0). A missing correlation still gives NaN.
+  (`compare_correlations_test(1.5, 100, 0.3, 100)` gave z = 48 and p = 0). A
+  missing correlation still gives NaN.
 
 ### Fixed
 - `datasets.sales()` and `calendar_heatmap` read `DatetimeIndex.day_of_week`
@@ -730,7 +731,9 @@
 - Error messages show NumPy scalars as plain values on NumPy 2 (`got 'avg'`,
   `got 95.0`, `[2.0, nan, 9.0]`, `['red', 'blue', 'green']`), as on NumPy 1,
   instead of `np.str_('avg')` and `np.float64(95.0)`; the new colour, colormap,
-  seed, threshold, `bw_method` and overflowing-sum messages do too.
+  seed, threshold, `bw_method` and overflowing-sum messages do too. Messages
+  about a column named by a NumPy scalar still write the name as NumPy does
+  (`column np.str_('v') has no non-missing values`).
   `stats.mean_ci` returns its interval limits, and
   `stats.compare_correlations_test` its z and p for single numbers, as Python
   floats, as `stats.wilson_ci` does; they were `numpy.float64`.
@@ -866,9 +869,9 @@
   targets and titles and the dpi limits. *Getting started* says what `ax=`
   accepts and that an Axes in a subfigure works.
 - The Conventions in Getting started say how tied values and levels of mixed
-  types are ordered, how missing labels, look-alike levels, empty or underscore
-  levels and control characters are labelled, and that a qualitative colormap
-  needs one colour per group.
+  types are ordered, and how missing labels, look-alike levels, empty or
+  underscore levels and control characters are labelled. The Colours table says
+  that a qualitative colormap needs at least one colour per group.
 - `network_map`'s docstring says how communities are numbered and that the
   partition and layout can change with the row order for the same seed.
 - `largest_remainder`, `waffle`, docs/getting-started.md and docs/methodology.md
