@@ -46,6 +46,7 @@ from ._core import (
     group_key,
     group_mean,
     legend_label,
+    level_codes,
     level_label,
     level_mask,
     level_percent,
@@ -531,6 +532,9 @@ def lollipop(
     else:
         agg = data.groupby(key, observed=True, dropna=False).size()
     table = agg.rename("value").reset_index()
+    # category_order sorts levels of mixed types one type at a time; pandas' groupby puts non-strings first
+    codes = level_codes(category_order(data[x]), table[x])
+    table = table.iloc[np.argsort(np.where(codes < 0, len(table), codes), kind="stable")].reset_index(drop=True)
     if sort is not None:
         table = table.sort_values("value", ascending=(sort == "ascending"), ignore_index=True, kind="stable")
     missing = table[x].isna().to_numpy()

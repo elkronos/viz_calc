@@ -145,6 +145,19 @@ def test_levels_that_cannot_be_compared_are_sorted_by_type_whatever_the_row_orde
     assert res.info["reference"] == 2018
 
 
+@pytest.mark.parametrize("stat", ["mean", "median", "sum", "count"])
+def test_lollipop_orders_levels_of_mixed_types_as_category_order(stat):
+    levels = [pd.Timestamp("2024-01-02"), "a", pd.Timestamp("2024-01-01"), "b"]
+    d = pd.DataFrame({"g": pd.Series(levels * 2, dtype=object), "y": np.ones(8)})
+    expected = ["a", "b", pd.Timestamp("2024-01-01"), pd.Timestamp("2024-01-02")]
+    for frame in (d, d[::-1]):
+        assert vc.lollipop(frame, x="g", y="y", stat=stat, sort=None).table["g"].tolist() == expected
+        assert vc.lollipop(frame, x="g", y="y", stat=stat).table["g"].tolist() == expected  # all tied
+    with_missing = pd.DataFrame({"g": pd.Series([None, *levels], dtype=object), "y": np.ones(5)})
+    table = vc.lollipop(with_missing, x="g", y="y", stat=stat, sort=None).table
+    assert table["g"].tolist()[:4] == expected and len(table) == 5 and pd.isna(table["g"].iloc[4])
+
+
 def test_float32_levels_read_with_their_own_digits():
     d = pd.DataFrame({"b": np.array([0.1, 0.2, 0.1, 0.3] * 15, dtype=np.float32), "y": np.arange(60.0)})
     assert category_order(d["b"]) == [np.float32(0.1), np.float32(0.2), np.float32(0.3)]
