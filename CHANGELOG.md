@@ -761,13 +761,14 @@
   categories `a, b, c` and `c, b, a` both give `a` 34 tiles of 100. Levels that
   cannot be compared, such as numbers next to text, are sorted one type at a
   time, as in the other charts.
-- Values near the float limits no longer overflow or underflow: `pca`
-  explained-variance ratios were NaN at 1e300 and every feature read as constant
-  at 1e-200; Pearson's r in `correlation_test`, `correlogram`,
+- These results overflowed or underflowed for values near the float limits:
+  `pca` explained-variance ratios were NaN at 1e300 and every feature read as
+  constant at 1e-200; Pearson's r in `correlation_test`, `correlogram`,
   `compare_correlations` and `quadrant_plot` was NaN (SciPy 1.17) or failed with
   "array must not contain infs or NaNs" (SciPy 1.11) at 1e306; `bootstrap_ci`'s
   BCa limits were NaN from 1e154; the summary means of `histogram`, `ridgeplot`
-  and `raincloud` were `inf` when the sum overflowed; and the fitted line of
+  and `raincloud`, and the mean line of `histogram(ref_line="mean")`, were `inf`
+  when the sum overflowed; and the fitted line of
   `quadrant_plot(standardize=False)` and `profile_scatters` was flat near 1e300
   and failed with "SVD did not converge in Linear Least Squares" near 1e-200.
   The data are divided by a power of two first, which is exact, so ordinary
