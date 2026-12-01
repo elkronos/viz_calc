@@ -709,6 +709,9 @@
   more pages stay on disk, and the `to_pptx` docstring lists the accepted
   targets and titles and the dpi limits. *Getting started* says what `ax=`
   accepts and that an Axes in a subfigure works.
+- The API page shows the powers of two in the `network_map` docstring as
+  written (`2**32 - 1`, `2**256`, `2**-256`). Markdown read their asterisks as
+  bold, so the page printed "2256" and set the text between two powers in bold.
 
 ### Development
 - CI also runs every Monday against the newest dependency releases, and can be

@@ -293,6 +293,17 @@ def test_conventions_note_matches_signatures():
         assert "ncols" in _params(f), f
 
 
+def test_api_docstrings_write_powers_as_code():
+    # mkdocstrings reads docstrings as Markdown, where 2**32 and a later 2**256 in one paragraph make a bold run
+    objs = {n: getattr(vc, n) for n in vc.__all__ if n not in ("stats", "datasets")}
+    for module in (stats, datasets):
+        objs.update({n: f for n, f in vars(module).items()
+                     if not n.startswith("_") and inspect.isfunction(f) and f.__module__ == module.__name__})
+    for name, obj in objs.items():
+        text = re.sub(r"``[^`]*``", "", inspect.getdoc(obj) or "")
+        assert not re.search(r"\d\*\*-?\d", text), name
+
+
 def test_conventions_note_the_pandas2_multiindex_limit():
     section = " ".join(_section(_read("docs/getting-started.md"), "## Conventions").split())
     assert "pandas 2" in section and "repeat a tuple" in section
