@@ -61,7 +61,7 @@
   rejected `license-files`, and 1.26 wrote the legacy `License` field instead of
   `License-Expression`. Only builds that use the declared floor, such as
   `--no-isolation` builds, are affected.
-- The package metadata lists Python 3.10 to 3.13, the versions CI tests, and
+- The package metadata lists Python 3.10 to 3.14, the versions CI tests, and
   links to the changelog and the issue tracker.
 - `benchmark_bar` and `centered_bar` take `threshold="mean"` and `"median"` from
   the observations they draw, the rows in the groups on the axis, instead of
@@ -315,7 +315,6 @@
   are imported the first time a chart or a `viz_calc.stats` function needs them,
   and importing one module such as `viz_calc.datasets` no longer loads them
   either. Results are unchanged.
-- The package metadata also lists Python 3.14, which CI now tests.
 
 ### Fixed
 - `datasets.sales()` and `calendar_heatmap` read `DatetimeIndex.day_of_week`
