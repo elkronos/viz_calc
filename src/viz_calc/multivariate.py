@@ -331,6 +331,9 @@ def radar(
     rest = select_columns(data, metrics)[missing]  # rows without a group, drawn in grey as "(missing)"
     if missing.any():
         label = pd.Index(data[group][missing].iloc[:1])  # a missing value of the group column's own type
+        if isinstance(raw.index, pd.IntervalIndex) and raw.index.dtype.subtype.kind in "iu":
+            # pd.cut with integer breaks gives interval[int64], which cannot hold a missing value
+            raw = raw.set_axis(raw.index.astype(pd.IntervalDtype("float64", raw.index.closed)))
         raw = pd.concat([raw, _group_stat(rest.groupby(np.zeros(len(rest), dtype=int)), stat).set_axis(label)])
     scaled = raw.copy()
     if normalize != "none":

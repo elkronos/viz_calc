@@ -487,6 +487,9 @@
   the rows drawn, so groups left out of `order=` no longer stretch it: in
   `datasets.measurements()` with `order=["alpha", "beta"]`, the scaled lengths
   are 0.38 and 0.68 instead of 0.31 and 0.54.
+- `radar` raised pandas' `IntCastingNaNError` for a group made by `pd.cut` with
+  integer breaks when some values fell outside the bins or were missing. Those
+  rows are now drawn as "(missing)", as for any other group column.
 - A column label that selects more than one column raises a `ValueError` naming
   it, before anything is drawn, in every chart. A label repeated in the frame
   (as `pd.concat(..., axis=1)` gives) failed with "The truth value of a Series
