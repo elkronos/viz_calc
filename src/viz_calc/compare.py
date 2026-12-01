@@ -45,6 +45,7 @@ from ._core import (
     get_ax,
     group_key,
     group_mean,
+    integer_mean_ceiling,
     legend_label,
     level_codes,
     level_label,
@@ -99,9 +100,9 @@ def _threshold(values: pd.Series, threshold: Any) -> tuple[float, float]:
     if threshold == "median":
         return float(np.median(v)), 0.0
     thr, scale = exact_mean(v), st._mean_abs(v)
-    # A rounding difference relative to the data's scale, in the values' own precision: float32 or float16 values
-    # carry more rounding than float64 ones.
-    tie = 4 * float_eps(values)
+    # Rounding in the float64 arithmetic plus one machine epsilon of the values' own precision: a float32 or float16
+    # value sits up to half a spacing from its decimal value.
+    tie = 4 * np.finfo(float).eps + float_eps(values)
     return thr, (tie * scale if np.isfinite(thr) and np.isfinite(scale) else 0.0)
 
 
@@ -204,7 +205,8 @@ def estimation_plot(
         is cycled). Defaults to the Okabe–Ito palette.
     seed
         Seed for jitter and bootstrap, so the figure is reproducible:
-        ``None``, an ``int`` of at least 0 or a NumPy ``Generator``.
+        ``None``, an ``int`` of at least 0 or a NumPy ``Generator``,
+        ``BitGenerator`` or ``SeedSequence``.
     ci
         Interval for the mean difference: ``"bca"`` (bias-corrected and
         accelerated bootstrap, the default), ``"percentile"`` (bootstrap
@@ -411,7 +413,7 @@ def benchmark_bar(
     groups = category_order(data[x], order)
     thr, tol = _threshold(data[y][_drawn_rows(data[x], groups)], threshold)
     rows = []
-    group_tie = 4 * float_eps(data[y])  # as in _threshold, in the precision of the values
+    group_tie = 4 * np.finfo(float).eps + float_eps(data[y])  # as in _threshold, in the precision of the values
     for g in groups:
         s = data[y][level_mask(data[x], g)].dropna().to_numpy(float)
         m, lo, hi = st.mean_ci(s, level)
@@ -487,10 +489,12 @@ def lollipop(
     ``"ascending"`` or ``None`` (keep the order of the categories).
 
     ``stat="mean"`` is correctly rounded, so a mean equal to *threshold* is
-    not faded and the order of the rows does not matter. ``stat="count"``
-    counts the non-missing values of *y* in each category, or the rows when
-    *y* is not given. The aggregated values are in the
-    table's ``value`` column, so *x* cannot be named ``"value"``.
+    not faded and the order of the rows does not matter. float32 and float16
+    means and medians are compared with *threshold* in their own precision,
+    as in benchmark_bar. ``stat="count"`` counts the non-missing values of
+    *y* in each category, or the rows when *y* is not given. The aggregated
+    values are in the table's ``value`` column, so *x* cannot be named
+    ``"value"``.
 
     Rows with a missing *x* are not dropped: they form a "(missing)"
     category, drawn last (after the sorted ones) and in grey. Its row in the
@@ -548,7 +552,8 @@ def lollipop(
     pos = np.arange(len(table))
     if horizontal:
         pos = pos[::-1]  # first row at the top
-    alphas = np.where(table["value"] < threshold, 0.3, 1.0) if threshold is not None else np.ones(len(table))
+    cut = stored_threshold(threshold, data[y]) if threshold is not None and stat in ("mean", "median") else threshold
+    alphas = np.where(table["value"] < cut, 0.3, 1.0) if threshold is not None else np.ones(len(table))
     for p, v, a, m in zip(pos, table["value"], alphas, missing):
         if np.isnan(v):  # a group without values has no stem; Matplotlib 3.7 warns about a line to NaN
             continue
@@ -796,7 +801,7 @@ def centered_bar(
         values that differ from it only by floating-point rounding count as
         on it (so at-or-above). For float32 or float16 values that includes
         the rounding of their storage, so they are counted as the same values
-        in float64 are.
+        in float64 are. Integer values are compared with the mean exactly.
     level
         Confidence level of the Wilson intervals, strictly between 0 and 1
         (``0.95``, not ``95``).
@@ -816,10 +821,14 @@ def centered_bar(
     groups = category_order(data[x], order)
     drawn = data[y][_drawn_rows(data[x], groups)]
     thr, tol = _threshold(drawn, threshold)
+    # Integers are compared with their mean exactly: from about 2**50 the rounding tolerance spans whole units
+    ceiling = integer_mean_ceiling(drawn) if threshold == "mean" else None
     rows = []
     for g in groups:
-        s = data[y][level_mask(data[x], g)].dropna().to_numpy(float)
-        n, k = int(s.size), int((s >= thr - tol).sum())
+        values = data[y][level_mask(data[x], g)].dropna()
+        s = values.to_numpy(float)
+        n = int(s.size)
+        k = int((s >= thr - tol).sum()) if ceiling is None else sum(t >= ceiling for t in values.tolist())
         lo, hi = st.wilson_ci(k, n, level)
         rows.append({x: g, "n": n, "n_above": k, "p_above": k / n if n else np.nan,
                      "ci_low": float(lo), "ci_high": float(hi), "p_below": (n - k) / n if n else np.nan})

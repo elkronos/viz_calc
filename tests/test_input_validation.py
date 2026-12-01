@@ -2,6 +2,7 @@
 
 import contextlib
 import re
+import types
 import warnings
 from decimal import Decimal
 from fractions import Fraction
@@ -13,7 +14,7 @@ import pandas as pd
 import pytest
 
 import viz_calc as vc
-from viz_calc import datasets
+from viz_calc import _core, datasets
 from viz_calc import stats as st
 from viz_calc._core import check_finite, level_mask, safe_sum
 
@@ -388,6 +389,14 @@ def test_a_role_label_with_a_zero_false_twin_raises_naming_both(trial):
         trial.groupby("arm", observed=True)["score"].mean().tolist())
 
 
+def test_plain_column_labels_are_checked_without_changing_the_warning_filters(monkeypatch):
+    def catch_warnings(*args, **kwargs):
+        raise AssertionError("the label checks changed the warning filters, which every thread shares")
+
+    monkeypatch.setattr(_core, "warnings", types.SimpleNamespace(catch_warnings=catch_warnings))
+    _core.check_dataframe(pd.DataFrame({"x": [1.0], "y": [2.0]}), ["x", "y"])
+
+
 @pytest.mark.filterwarnings("error::pandas.errors.PerformanceWarning")  # pandas 2: lexsort depth of the repeat
 def test_a_repeated_tuple_label_is_reported_as_repeated(trial):
     d = _repeat(trial, "score")
@@ -405,6 +414,20 @@ def test_a_repeated_tuple_label_is_reported_as_repeated(trial):
         with pytest.raises(ValueError, match=r"column \('m', 'baseline'\) cannot be used while data repeats the "
                                              r"column label\(s\) \[\('m', 'score'\)\]"):
             vc.histogram(d, x=("m", "baseline"))
+
+
+def test_a_partial_label_that_matches_one_column_is_named_with_that_column():
+    d = SMALL[["a"]].copy()
+    d.columns = pd.MultiIndex.from_tuples([("m", "a")])
+    with pytest.raises(ValueError, match=r"column 'm' is only part of the label \('m', 'a'\); name the column by "
+                                         "its full label"):
+        vc.histogram(d, x="m")
+
+
+def test_a_reset_index_column_is_found_by_its_first_level():
+    d = pd.DataFrame({"g": list("aabbc"), "v": [1.0, 2, 3, 4, 5]})
+    agg = d.groupby("g").agg({"v": ["mean", "count"]}).reset_index()
+    assert vc.waffle(agg, category="g", value=("v", "count")).table["g"].tolist() == ["a", "b", "c"]
 
 
 @pytest.mark.parametrize("call, name", [
@@ -674,6 +697,18 @@ def test_a_chart_with_no_complete_row_raises_before_drawing(call, message):
     assert plt.get_fignums() == []
 
 
+@pytest.mark.parametrize("blank", ["", "NaT"])
+@pytest.mark.parametrize("chart", ["gantt", "duration_plot"])
+def test_text_dates_that_read_as_missing_leave_no_row_to_draw(chart, blank):
+    data = pd.DataFrame({"task": ["a", "b"], "start": ["2024-01-01", blank], "end": [blank, "2024-01-04"]})
+    with pytest.raises(ValueError, match=re.escape("no row has a value in each of ['start', 'end']")):
+        if chart == "gantt":
+            vc.gantt(data, "task", "start", "end")
+        else:
+            vc.duration_plot(data, "task", "start", "end", "start", "end")
+    assert plt.get_fignums() == []
+
+
 def test_charts_still_draw_when_some_rows_are_complete():
     d = _apart(datasets.measurements(), "length", "width")
     d.loc[0, "length"] = 5.0
@@ -910,6 +945,24 @@ def test_lower_precision_values_just_below_a_threshold_stay_below():
     assert (pd.Series(d["y"]) >= 0.7).sum() == 2  # as pandas counts them
 
 
+@pytest.mark.parametrize("dtype, low", [("float16", 10.7421875), ("float32", 10.762496948242188)])
+def test_lower_precision_values_a_few_spacings_below_the_mean_stay_below(dtype, low):
+    y = np.array([low, 9.0, 12.5, 10.0, 11.0, 11.3125], dtype=dtype)
+    d = pd.DataFrame({"g": ["a"] * 3 + ["b"] * 3, "y": y})
+    expected = vc.centered_bar(d.astype({"y": "float64"}), x="g", y="y").table["n_above"].tolist()
+    assert vc.centered_bar(d, x="g", y="y").table["n_above"].tolist() == expected == [1, 2]
+    p = pd.DataFrame({"x": y, "y": [1.0, 2, 3, 4, 5, 7]})
+    assert vc.quadrant_plot(p, x="x", y="y").table["n"].tolist() == [2, 1, 2, 1]
+
+
+@pytest.mark.parametrize("stat", ["mean", "median"])
+@pytest.mark.parametrize("dtype", ["float32", "Float32", "float16"])
+def test_lollipop_compares_float32_values_with_threshold_in_their_precision(stat, dtype):
+    d = pd.DataFrame({"g": ["a"] * 4 + ["b"] * 4, "v": pd.array([0.7] * 4 + [0.5] * 4, dtype=dtype)})
+    res = vc.lollipop(d, x="g", y="v", stat=stat, threshold=0.7)
+    assert dict(zip(res.table["g"], res.axes.collections[-1].get_alpha())) == {"a": 1.0, "b": 0.3}
+
+
 # --- seeds and dataset sizes ----------------------------------------------------------------------------------------
 
 
@@ -978,6 +1031,39 @@ def test_unscaled_pca_of_constant_features_raises(call, value):
     assert plt.get_fignums() == []
     one_varies = d.assign(length=datasets.measurements()["length"])
     assert vc.pca(one_varies, MEASURES, scale=False)["explained_variance_ratio"].iloc[0] == 1.0
+
+
+# --- integers far from zero against their mean ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("dtype", ["int64", "Int64", "uint64"])
+def test_integers_far_from_zero_are_compared_with_their_mean_exactly(dtype):
+    # From 2**50 the float64 rounding tolerance around a mean spans whole units, and above 2**53 float64 cannot hold
+    # every integer, so every value counted as at or above the mean.
+    d = pd.DataFrame({"g": ["a"] * 3, "y": pd.array(np.array([0, 1, 2]) + 2**50, dtype=dtype)})
+    assert vc.centered_bar(d, x="g", y="y").table["n_above"].tolist() == [2]
+    offsets = np.array([0, 1, 2, 3, 4, 5, 6, 7, 8, 30])  # mean 6.6 above 2**53: 7, 8 and 30 are at or above it
+    d = pd.DataFrame({"g": list("ab") * 5, "v": pd.array(offsets + 2**53, dtype=dtype), "a": np.arange(10.0) % 4})
+    assert vc.centered_bar(d, x="g", y="v").table["n_above"].tolist() == [1, 2]
+    table = vc.quadrant_plot(d, x="v", y="a").table  # raised "every point of 'v' is on one side of its mean"
+    assert dict(zip(table["quadrant"], table["n"])) == {"high x, high y": 1, "low x, high y": 3,
+                                                        "low x, low y": 4, "high x, low y": 2}
+
+
+# --- tuples as group values ---------------------------------------------------------------------------------------
+
+
+def test_group_charts_take_tuples_as_group_values():
+    # pandas read a tuple group as a list of values: "Lengths of operands do not match", "Cannot broadcast" or
+    # "All arrays must be of the same length"
+    rng = np.random.default_rng(1)
+    d = pd.DataFrame({"G": [("a", 1), ("b", 1), ("c", 1)] * 10, "c": list("pqrpq") * 6,
+                      **{k: rng.normal(size=30) for k in "vab"}})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        t = vc.stacked_percentages(d, group="G", category="c").table
+        assert t["G"].unique().tolist() == [("a", 1), ("b", 1), ("c", 1)] and t["n"].sum() == 30
+        assert len(vc.compare_correlations(d, group="G", columns=["v", "a", "b"]).table) == 9
 
 
 # --- upset input forms ----------------------------------------------------------------------------------------------
