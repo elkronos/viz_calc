@@ -499,7 +499,9 @@
   depth" `PerformanceWarning` pandas 2 gave first when the columns were
   unsorted. A label that names only the first level of a MultiIndex column
   gets an error that gives the column's full label: `histogram(x="z")` on a
-  column `("z", "score")` reported "column(s) must be numeric: ['z']".
+  column `("z", "score")` reported "column(s) must be numeric: ['z']". A column
+  whose other levels are empty, such as `("g", "")` from `reset_index`, is
+  still selected by its first level, as pandas selects it.
 - `None` in a list of columns (`profile_boxes(categorical=[None])`,
   `correlogram(columns=[...])`, `pca(features=[...])`, ...) raises a
   `ValueError` that says it names no column, instead of a pandas `KeyError`

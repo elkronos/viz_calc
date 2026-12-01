@@ -424,6 +424,12 @@ def test_a_partial_label_that_matches_one_column_is_named_with_that_column():
         vc.histogram(d, x="m")
 
 
+def test_a_reset_index_column_is_found_by_its_first_level():
+    d = pd.DataFrame({"g": list("aabbc"), "v": [1.0, 2, 3, 4, 5]})
+    agg = d.groupby("g").agg({"v": ["mean", "count"]}).reset_index()
+    assert vc.waffle(agg, category="g", value=("v", "count")).table["g"].tolist() == ["a", "b", "c"]
+
+
 @pytest.mark.parametrize("call, name", [
     (lambda d: vc.profile_boxes(d, categorical=[None], numeric=["width"]), "categorical"),
     (lambda d: vc.correlogram(d, columns=["length", None]), "columns"),
