@@ -1,0 +1,267 @@
+"""Time charts: reading date columns, the range of dates they can draw, date windows and date axes."""
+
+import io
+import re
+import warnings
+
+import matplotlib.dates as mdates
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import pytest
+
+import viz_calc as vc
+from viz_calc import datasets, timeseries
+
+# Every chart that reads a date column, called with the dates in column "d" (and a copy in "e" for the windows)
+_DATE_CALLS = {
+    "period_bars": lambda d: vc.period_bars(d, date="d", value="v"),
+    "timeseries_fill": lambda d: vc.timeseries_fill(d.assign(w=d["v"].to_numpy()[::-1]), time="d", series=["v", "w"]),
+    "calendar_heatmap": lambda d: vc.calendar_heatmap(d, date="d", value="v"),
+    "gantt": lambda d: vc.gantt(d.assign(t=range(len(d)), e=d["d"]), task="t", start="d", end="e"),
+    "duration_plot": lambda d: vc.duration_plot(d.assign(t=range(len(d)), e=d["d"]), label="t", start="d", end="e",
+                                                inner_start="d", inner_end="e"),
+}
+
+
+PANDAS_2 = int(pd.__version__.split(".")[0]) < 3  # dates in nanoseconds: 1677-09-21 to 2262-04-11 only
+
+
+def _frame(dates, index=None):
+    return pd.DataFrame({"d": dates, "v": [float(i) for i in range(len(dates))]}, index=index)
+
+
+# --- columns that do not parse --------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("call", list(_DATE_CALLS.values()), ids=list(_DATE_CALLS))
+@pytest.mark.parametrize("dates,index,message", [
+    # an impossible date in an ISO 8601 column: no advice to use ISO 8601
+    (["2024-01-01", "2024-01-05", "2024-13-01", "2024-01-09"], None, "'2024-13-01' (row 2) does not read as a date"),
+    (["2024-01-01", "TBD", None], ["a", "b", "c"], "'TBD' (row 'b') does not read as a date"),
+    (["2024-01-01", "01/05/2024", "2024-01-07"], None,
+     "'01/05/2024' (row 1) is not in the format of the other values; use one consistent format, ideally ISO 8601"),
+])
+def test_a_column_that_does_not_parse_names_its_first_bad_value(call, dates, index, message):
+    with pytest.raises(ValueError, match=re.escape(f"column 'd' could not be parsed as dates: {message}")) as info:
+        call(_frame(dates, index))
+    assert info.value.__cause__ is not None  # pandas' own error stays in the traceback
+    if "format" not in message:
+        assert "ISO 8601" not in str(info.value)
+
+
+@pytest.mark.parametrize("call", list(_DATE_CALLS.values()), ids=list(_DATE_CALLS))
+def test_dates_beyond_the_range_of_pandas_2_are_named(call):
+    if pd.to_datetime(pd.Series(["9999-12-31"]), errors="coerce").notna().all():
+        pytest.skip("pandas 3 holds 9999-12-31")
+    with pytest.raises(ValueError, match=re.escape(f"'9999-12-31' (row 1) is outside the dates pandas {pd.__version__} "
+                                                   "can read, 1677-09-21 to 2262-04-11")):
+        call(_frame(["2024-01-01", "9999-12-31"]))
+
+
+@pytest.mark.parametrize("call", list(_DATE_CALLS.values()), ids=list(_DATE_CALLS))
+def test_text_with_different_utc_offsets_outside_iso_8601_is_named(call):
+    # the message called the first value "not in the format of the other values"
+    with pytest.raises(ValueError, match=re.escape("column 'd' could not be parsed as dates: its values do not all have "
+                                                   "the same UTC offset, and different offsets are read only from ISO "
+                                                   "8601 text")) as info:
+        call(_frame(["01/03/2024 10:00 +01:00", "01/04/2024 10:00 +02:00", None]))
+    assert info.value.__cause__ is not None
+
+
+_NOT_TEXT = [("bool", [True, False], "boolean values (bool)"),
+             ("timedelta", pd.to_timedelta([1, 2], unit="D"), "timedelta64 values (timedelta64[")]
+
+
+@pytest.mark.parametrize("name,dates,kind", [
+    pytest.param(name, dates, kind, id=f"{name}-{what}") for name in _DATE_CALLS for what, dates, kind in _NOT_TEXT
+    if not (name == "timeseries_fill" and what == "bool")  # timeseries_fill draws a bool time column as numbers
+])
+def test_a_column_that_is_not_text_is_named_by_its_type(name, dates, kind):
+    with pytest.raises(ValueError, match=re.escape(f"column 'd' holds {kind}")) as info:
+        _DATE_CALLS[name](_frame(dates))
+    assert "ISO 8601" not in str(info.value)
+
+
+# --- text without a year --------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("call", list(_DATE_CALLS.values()), ids=list(_DATE_CALLS))
+@pytest.mark.parametrize("dates,first", [
+    (["1/2", "1/10", "2/1"], "'1/2' (row 0)"),
+    (["Jan 5", "Jan 6", "Feb 1"], "'Jan 5' (row 0)"),
+    (["9am", "10am", "11am"], "'9am' (row 0)"),
+    (["2024-01-05", "5 Jan", "2024-01-07"], "'5 Jan' (row 1)"),
+])
+def test_dates_without_a_year_raise_the_same_error_on_every_pandas(call, dates, first):
+    # pandas 3 read them as year 1: calendar_heatmap, gantt and duration_plot drew year 0001, the others crashed
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with pytest.raises(ValueError, match=re.escape(f"column 'd' holds dates without a year, such as {first}; "
+                                                       "write the year")):
+            call(_frame(dates))
+    assert not [w for w in caught if issubclass(w.category, UserWarning)]
+
+
+def test_text_dates_that_pandas_reads_one_by_one_give_no_warning():
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        res = vc.period_bars(_frame(["Jan 2024", "Feb 2024", "Mar 2024"]), date="d", value="v")
+    assert [str(p) for p in res.table["period"]] == ["2024-01", "2024-02", "2024-03"]
+    assert not [str(w.message) for w in caught if "Could not infer format" in str(w.message)]
+
+
+def test_iso_dates_in_year_1_name_their_year():
+    s = pd.Series(["0001-01-05", "0001-02-05"])
+    try:
+        out = timeseries._dates(s, "d")
+    except ValueError as exc:  # pandas 2 reads no dates before 1677
+        assert "is outside the dates pandas" in str(exc)
+    else:
+        assert out.dt.strftime("%Y-%m-%d").tolist() == ["0001-01-05", "0001-02-05"]
+
+
+# --- periods and dates outside 1677-2262 ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("call", list(_DATE_CALLS.values()), ids=list(_DATE_CALLS))
+def test_a_period_column_is_named_with_the_way_to_convert_it(call):
+    # the message asked for "one consistent format, ideally ISO 8601"
+    with pytest.raises(ValueError, match=re.escape("column 'd' holds periods (period[M]), not dates; convert them "
+                                                   "first, e.g. data['d'].dt.to_timestamp()")):
+        call(_frame(pd.period_range("2024-01", periods=3, freq="M")))
+
+
+@pytest.mark.parametrize("dates,periods,years", [
+    (["1500-01-05", "1500-02-10", "1500-03-15"], ["1500-01", "1500-02", "1500-03"], "1500 to 1500"),
+    (["2262-03-05", "2262-04-10"], ["2262-03", "2262-04"], "2262 to 2262"),  # April 2262 ends past the limit
+])
+def test_dates_outside_1677_to_2262_draw_on_pandas_3_and_raise_a_clear_error_on_pandas_2(dates, periods, years):
+    # period_bars raised OutOfBoundsDatetime or OverflowError on every pandas, calendar_heatmap on pandas 2
+    d = _frame(np.array(dates, dtype="datetime64[s]"))
+    if PANDAS_2:
+        with pytest.raises(ValueError, match=re.escape(
+                f"column 'd' has months from {periods[0]} to {periods[-1]}, but with pandas {pd.__version__} "
+                "period_bars draws only months from 1677-10 to 2262-03")):
+            vc.period_bars(d, date="d", value="v")
+        with pytest.raises(ValueError, match=re.escape(
+                f"column 'd' has dates in the years {years}, but with pandas {pd.__version__} calendar_heatmap "
+                "draws only the years 1678 to 2261")):
+            vc.calendar_heatmap(d, date="d", value="v")
+        return
+    res = vc.period_bars(d, date="d", value="v")
+    res.figure.savefig(io.BytesIO())
+    assert [str(p) for p in res.table["period"]] == periods
+    assert res.table["period_start"].dt.strftime("%Y-%m-%d").tolist() == [f"{p}-01" for p in periods]
+    res = vc.calendar_heatmap(d, date="d", value="v")
+    assert res.table["date"].dt.strftime("%Y-%m-%d").tolist() == dates
+
+
+@pytest.mark.parametrize("freq,limits", [
+    ("day", "1677-09-22 to 2262-04-10"),
+    ("week", "1677-09-27/1677-10-03 to 2262-03-31/2262-04-06"),
+    ("quarter", "1677Q4 to 2262Q1"),
+    ("year", "1678 to 2261"),
+])
+def test_period_bars_names_the_whole_periods_it_draws_on_pandas_2(freq, limits):
+    # the limits read "1677-09-21 to 2262-04-11", which the day 1677-09-21 seemed to lie within
+    d = _frame(np.array(["1677-09-21T06:00", "1677-10-10"], dtype="datetime64[s]"))
+    if not PANDAS_2:
+        assert vc.period_bars(d, date="d", value="v", freq=freq).table["n"].sum() == 2
+        return
+    with pytest.raises(ValueError, match=re.escape(f"but with pandas {pd.__version__} period_bars draws only {freq}s "
+                                                   f"from {limits}")):
+        vc.period_bars(d, date="d", value="v", freq=freq)
+
+
+# --- date windows ---------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("today,shown", [(2024, "2024"), (np.int64(2024), "2024"), (2024.5, "2024.5"),
+                                         (np.float64(1.7e18), "1.7e+18")])
+def test_gantt_rejects_a_number_for_today(today, shown):
+    # 2024 was read as 2024 nanoseconds after 1970: a line at 1970-01-01 and an axis from 1967 to 2027
+    with pytest.raises(ValueError, match=re.escape(f"today must be a date or 'now', got {shown}")):
+        vc.gantt(datasets.projects(), task="task", start="start", end="end", today=today)
+    assert plt.get_fignums() == []
+
+
+@pytest.mark.parametrize("work_start,work_end", [
+    ("2023-06-01", "2023-12-01"),  # wholly before the window: inner_share was 7.32
+    ("2024-01-01", "2024-01-20"),  # starts before it
+    ("2024-01-20", "2024-02-10"),  # ends after it
+])
+def test_duration_plot_rejects_an_inner_window_outside_its_row(work_start, work_end):
+    proj = datasets.projects()  # Discovery runs from 2024-01-08 to 2024-02-02
+    proj.loc[0, ["work_start", "work_end"]] = [pd.Timestamp(work_start), pd.Timestamp(work_end)]
+    with pytest.raises(ValueError, match=re.escape("the inner window ('work_start' to 'work_end') is not inside the "
+                                                   "window ('start' to 'end') for row(s): ['Discovery']")):
+        vc.duration_plot(proj, label="task", start="start", end="end", inner_start="work_start",
+                         inner_end="work_end")
+    assert plt.get_fignums() == []
+
+
+def test_duration_plot_accepts_an_inner_window_as_long_as_its_row():
+    proj = datasets.projects()
+    proj.loc[0, ["work_start", "work_end"]] = proj.loc[0, ["start", "end"]].to_numpy()
+    proj.loc[1, ["work_start", "work_end"]] = [pd.NaT, pd.NaT]
+    res = vc.duration_plot(proj, label="task", start="start", end="end", inner_start="work_start",
+                           inner_end="work_end")
+    share = res.table.set_index("task")["inner_share"]
+    assert share["Discovery"] == 1 and np.isnan(share["Design"]) and (share.dropna() <= 1).all()
+
+
+def test_rows_missing_a_start_or_an_end_are_kept_and_counted():
+    # they were kept as empty rows with nothing in info to say so
+    proj = datasets.projects()
+    assert vc.gantt(proj, task="task", start="start", end="end").info == {"missing_start_or_end": 0}
+    proj.loc[0, "start"] = pd.NaT
+    proj.loc[2, "end"] = pd.NaT
+    res = vc.gantt(proj, task="task", start="start", end="end", group="team")
+    assert res.info["missing_start_or_end"] == 2
+    assert len(res.table) == 6 and res.table["duration_days"].isna().sum() == 2
+    assert sorted(t.get_text() for t in res.axes.get_yticklabels()) == sorted(proj["task"])
+    res = vc.duration_plot(proj, label="task", start="start", end="end", inner_start="work_start",
+                           inner_end="work_end")
+    assert res.info["missing_start_or_end"] == 2
+    assert len(res.table) == 6 and res.table["outer_days"].isna().sum() == 2
+
+
+# --- date axes ------------------------------------------------------------------------------------------------------
+
+
+def _ticks(res):
+    res.figure.canvas.draw()
+    formatter = res.axes.xaxis.get_major_formatter()
+    return [t.get_text() for t in res.axes.get_xticklabels()], formatter.get_offset()
+
+
+@pytest.mark.parametrize("call", [
+    lambda p: vc.gantt(p, task="task", start="start", end="end"),
+    lambda p: vc.duration_plot(p, label="task", start="start", end="end", inner_start="work_start",
+                               inner_end="work_end"),
+], ids=["gantt", "duration_plot"])
+def test_day_ticks_across_months_name_the_first_month_and_only_the_year(call):
+    # the projects run from January to May: the offset read "2024-May" and the first tick "15" named no month
+    labels, offset = _ticks(call(datasets.projects()))
+    assert labels == ["Jan 15", "Feb", "15", "Mar", "15", "Apr", "15", "May", "15"]
+    assert offset == "2024"
+
+
+@pytest.mark.parametrize("starts,ends,offset", [
+    (["2024-03-02", "2024-03-10"], ["2024-03-12", "2024-03-20"], "2024-Mar"),  # one month
+    (["2024-03-02 02:00", "2024-03-02 09:00"], ["2024-03-02 08:00", "2024-03-02 20:00"], "2024-Mar-02"),  # one day
+    (["2022-03-10", "2023-01-05"], ["2023-01-02", "2024-08-20"], ""),  # years: the ticks name them
+])
+def test_date_axes_that_need_no_change_keep_matplotlibs_labels(starts, ends, offset):
+    res = vc.gantt(pd.DataFrame({"t": ["a", "b"], "s": starts, "e": ends}), "t", "s", "e")
+    labels, got = _ticks(res)
+    plain = mdates.ConciseDateFormatter(res.axes.xaxis.get_major_locator())
+    assert labels == plain.format_ticks(res.axes.get_xticks()) and got == plain.get_offset() == offset
+
+
+def test_day_ticks_across_new_year_name_both_years():
+    res = vc.gantt(pd.DataFrame({"t": ["a", "b"], "s": ["2023-12-10", "2024-01-05"], "e": ["2024-01-02", "2024-02-20"]}),
+                   "t", "s", "e")
+    labels, offset = _ticks(res)
+    assert labels[:3] == ["Dec 15", "Jan", "15"] and offset == "2023\u20132024"

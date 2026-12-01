@@ -188,6 +188,11 @@ def test_float32_steps_and_stages_read_with_their_own_digits(dtype):
     (lambda: vc.ridgeplot(datasets.trial(), x="score", group="arm", bw_method=np.float64(-1.0)), "got -1.0"),
     (lambda: vc.lollipop(pd.DataFrame({"g": [1, 1, 2], "y": [1e308, 1e308, 1.0]}), x="g", y="y", stat="sum"),
      "the 'y' values of 1 add up"),
+    (lambda: vc.period_bars(pd.DataFrame({"d": ["2024-01-01", "2024-01-02", "2024-13-01"], "v": [1.0, 2, 3]},
+                                         index=pd.Index([10, 11, 12])), date="d", value="v"), "'2024-13-01' (row 12)"),
+    (lambda: vc.period_bars(pd.DataFrame({"d": ["2024-01-01", "1/2", "2024-01-03"], "v": [1.0, 2, 3]},
+                                         index=pd.Index([0.5, 1.5, 2.5])), date="d", value="v"), "'1/2' (row 1.5)"),
+    (lambda: vc.gantt(datasets.projects(), task="task", start="start", end="end", today=np.int64(2024)), "got 2024"),
 ])
 def test_messages_show_numpy_scalars_as_python_values(draw, text):
     with pytest.raises(ValueError) as error:

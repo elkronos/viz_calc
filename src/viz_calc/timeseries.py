@@ -100,6 +100,78 @@ def _numpy_dates(s: pd.Series) -> pd.Series:
     return s
 
 
+def _yearless(s: pd.Series, parsed: pd.Series) -> np.ndarray:
+    """Mask of the text values of *s* that name no year (``"1/2"``, ``"Jan 5"``) and that *parsed* reads as year 1.
+
+    pandas 3 reads such text as year 1; pandas 2 fails on it, as year 1 is
+    outside its range.
+    """
+    mask = np.array(parsed.dt.year == 1, dtype=bool)
+    if mask.any():
+        raw = s.to_numpy(dtype=object)
+        without: dict[str, bool] = {}
+        for i in np.flatnonzero(mask):
+            v = raw[i]
+            if isinstance(v, str) and v not in without:
+                without[v] = _has_year(v) is False
+            mask[i] = isinstance(v, str) and without[v]
+    return mask
+
+
+def _without_year(s: pd.Series, i: int, name: str) -> str:
+    return (f"column {name!r} holds dates without a year, such as {_plain(s.iloc[i])!r} (row {_plain(s.index[i])!r}); "
+            "write the year, ideally as ISO 8601 (YYYY-MM-DD)")
+
+
+def _unparsed(s: pd.Series, values: Any, name: str, dayfirst: bool) -> str:
+    """Why no one reading parses *s*: what the column holds, or the first value that fails and why.
+
+    *values* is *s*, or its categories for a Categorical.
+    """
+    kind = pd.api.types.infer_dtype(values, skipna=True)
+    if kind == "period":
+        return (f"column {name!r} holds periods ({values.dtype}), not dates; convert them first, e.g. "
+                f"data[{name!r}].dt.to_timestamp() for the start of each period")
+    if kind in ("boolean", "timedelta", "timedelta64", "interval", "time"):
+        return f"column {name!r} holds {kind} values ({values.dtype}), which cannot be read as dates"
+    present = s.notna().to_numpy()
+    bad = best = None
+    # The readings _dates tries, then one in UTC that also reads other text with different UTC offsets
+    readings = ({"dayfirst": dayfirst}, {"format": "ISO8601", "utc": True}, {"dayfirst": dayfirst, "utc": True})
+    for kwargs in readings:
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")  # the failed readings have warned already
+                parsed = pd.to_datetime(s, errors="coerce", **kwargs)
+        except (ValueError, TypeError, OverflowError):
+            continue
+        if pd.api.types.is_datetime64_any_dtype(parsed):
+            missed = present & (parsed.isna().to_numpy() | _yearless(s, parsed))
+            if bad is None or missed.sum() < bad.sum():
+                bad, best = missed, kwargs
+    if bad is None or (not bad.any() and best is not readings[-1]):
+        return (f"column {name!r} could not be parsed as dates; use one consistent format, "
+                "ideally ISO 8601 (YYYY-MM-DD or YYYY-MM-DD HH:MM[+HH:MM])")
+    if not bad.any():  # only the reading in UTC parses every value
+        return (f"column {name!r} could not be parsed as dates: its values do not all have the same UTC offset, "
+                "and different offsets are read only from ISO 8601 text (YYYY-MM-DD HH:MM+HH:MM)")
+    i = int(np.argmax(bad))  # the first value that the reading which parses the most values leaves out
+    if isinstance(s.iloc[i], str) and _has_year(s.iloc[i]) is False:
+        return _without_year(s, i, name)
+    value = f"{_plain(s.iloc[i])!r} (row {_plain(s.index[i])!r})"
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            pd.to_datetime(pd.Series([s.iloc[i]], dtype=object), dayfirst=dayfirst)
+    except pd.errors.OutOfBoundsDatetime:
+        return (f"column {name!r} could not be parsed as dates: {value} is outside the dates pandas "
+                f"{pd.__version__} can read, {pd.Timestamp.min:%Y-%m-%d} to {pd.Timestamp.max:%Y-%m-%d}")
+    except (ValueError, TypeError, OverflowError):
+        return f"column {name!r} could not be parsed as dates: {value} does not read as a date"
+    return (f"column {name!r} could not be parsed as dates: {value} is not in the format of the other values; "
+            "use one consistent format, ideally ISO 8601 (YYYY-MM-DD or YYYY-MM-DD HH:MM[+HH:MM])")
+
+
 def _dates(s: pd.Series, name: str, keep_tz: bool = False, dayfirst: bool = False) -> pd.Series:
     """Parse *s* to datetimes, strictly.
 
@@ -120,7 +192,12 @@ def _dates(s: pd.Series, name: str, keep_tz: bool = False, dayfirst: bool = Fals
     With ``dayfirst=True`` numeric dates such as ``"05/01/2021"`` are read
     day first (5 January). It is not meant for ISO 8601 strings, which
     pandas would then read as year-day-month.
+
+    A column that does not parse raises a ``ValueError`` naming its first
+    value that fails, with its row label, and why it fails. Text dates
+    without a year (``"1/2"``, ``"Jan 5"``) raise on every pandas version.
     """
+    errors: list[Exception] = []  # what each failed reading raised; the final error chains the last one
 
     def attempt(values, **kwargs):
         try:
@@ -128,8 +205,11 @@ def _dates(s: pd.Series, name: str, keep_tz: bool = False, dayfirst: bool = Fals
                 # pandas 2.x warns about mixed UTC offsets, which the utc=True attempt below handles
                 warnings.filterwarnings("ignore", "In a future version of pandas, parsing datetimes with mixed time "
                                         "zones", FutureWarning)
+                # pandas falls back to reading each value on its own; text without a year is caught below
+                warnings.filterwarnings("ignore", "Could not infer format", UserWarning)
                 out = pd.to_datetime(values, **kwargs)
-        except (ValueError, TypeError, OverflowError):
+        except (ValueError, TypeError, OverflowError) as exc:
+            errors.append(exc)
             return None
         return out if pd.api.types.is_datetime64_any_dtype(out) else None
 
@@ -145,13 +225,16 @@ def _dates(s: pd.Series, name: str, keep_tz: bool = False, dayfirst: bool = Fals
         raise ValueError(f"column {name!r} holds numbers, which are ambiguous as dates (years? epoch seconds?); "
                          "convert it first, e.g. pd.to_datetime(values, unit='s') or format='%Y'")
     out = s if pd.api.types.is_datetime64_any_dtype(s) else attempt(s, dayfirst=dayfirst)
+    if out is not None and out is not s:
+        yearless = _yearless(s, out)  # read as year 1 by pandas 3; pandas 2 fails on them below
+        if yearless.any():
+            raise ValueError(_without_year(s, int(np.argmax(yearless)), name))
     if out is None:
         out = attempt(s, format="ISO8601")  # date-only and date-time ISO strings together
     if out is None:
         utc = attempt(s, format="ISO8601", utc=True)  # ISO strings with different UTC offsets
         if utc is None:
-            raise ValueError(f"column {name!r} could not be parsed as dates; use one consistent format, "
-                             "ideally ISO 8601 (YYYY-MM-DD or YYYY-MM-DD HH:MM[+HH:MM])")
+            raise ValueError(_unparsed(s, values, name, dayfirst)) from (errors[-1] if errors else None)
         if keep_tz:
             out = utc
         else:
@@ -172,11 +255,44 @@ def _dates(s: pd.Series, name: str, keep_tz: bool = False, dayfirst: bool = Fals
     return out
 
 
+class _ConciseDates(mdates.ConciseDateFormatter):
+    """Matplotlib's concise date labels, with day ticks that span months naming each month.
+
+    Matplotlib labels such ticks "15", "Feb", "15", ... with the last
+    tick's month as the offset ("2024-May"), so the first month is never
+    named and the offset reads as if every date were in May. Here the
+    offset names only the year (or the first and last years) and the first
+    tick its month ("Jan 15"). Other ticks keep Matplotlib's labels.
+    """
+
+    def __init__(self, locator: Any, tz: Any = None) -> None:
+        super().__init__(locator, tz=tz)
+        self._zone = tz
+        self._years: str | None = None  # the offset for day ticks that span months
+
+    def format_ticks(self, values: Any) -> list[str]:
+        labels = super().format_ticks(values)
+        self._years = None
+        when = [mdates.num2date(v, tz=self._zone) for v in values]
+        fields = np.array([w.timetuple()[:6] for w in when]).reshape(-1, 6)
+        day_ticks = len(np.unique(fields[:, 2])) > 1 and all(len(np.unique(f)) == 1 for f in fields[:, 3:].T)
+        if day_ticks and len({(w.year, w.month) for w in when}) > 1:
+            first, last = when[0], when[-1]
+            if super().get_offset():
+                self._years = f"{first:%Y}" if first.year == last.year else f"{first:%Y}–{last:%Y}"
+            if first.day != 1:  # the first of a month is already labelled with its month
+                labels[0] = f"{first:%b} {labels[0]}"
+        return labels
+
+    def get_offset(self) -> str:
+        return super().get_offset() if self._years is None else self._years
+
+
 def _date_axis(ax: Axes, axis: str = "x", tz: Any = None) -> None:
     locator = mdates.AutoDateLocator(tz=tz)  # label ticks in the data's own time zone
     target = ax.xaxis if axis == "x" else ax.yaxis
     target.set_major_locator(locator)
-    target.set_major_formatter(mdates.ConciseDateFormatter(locator, tz=tz))
+    target.set_major_formatter(_ConciseDates(locator, tz=tz))
 
 
 def _numpy_numbers(s: pd.Series) -> pd.Series:
@@ -240,6 +356,13 @@ def period_bars(
                       "v": _numpy_numbers(data[value])}).dropna(subset=["period"])  # empty periods: NaN, not pd.NA
     if not d["v"].notna().any():
         raise ValueError(f"no row has both a date in {date!r} and a value in {value!r}")
+    first, last = d["period"].min(), d["period"].max()
+    try:  # pandas 2 times periods in nanoseconds, so the first start and the last end must lie in its range
+        _ = first.start_time, last.end_time
+    except pd.errors.OutOfBoundsDatetime as exc:
+        lo, hi = pd.Period(pd.Timestamp.min, _PERIOD[freq]) + 1, pd.Period(pd.Timestamp.max, _PERIOD[freq]) - 1
+        raise ValueError(f"column {date!r} has {freq}s from {first} to {last}, but with pandas {pd.__version__} "
+                         f"period_bars draws only {freq}s from {lo} to {hi}") from exc
     grouped = d.groupby("period")["v"]
     if stat == "sum":
         bars = _sum_by(d["v"].rename(value), d["period"])  # an overflow error names the user's column
@@ -261,7 +384,7 @@ def period_bars(
     fig, ax = get_ax(ax, figsize=(10, 4.5))
     ax.bar(starts, agg["value"], width=widths, align="edge", color=color, alpha=0.85, label=f"{stat} per {freq}")
     if trend_window:
-        mids = starts + pd.to_timedelta(widths / 2, unit="D")
+        mids = starts + pd.to_timedelta(widths / 2, unit="D").as_unit(starts.unit)  # pandas 3 periods reach past 2262
         ax.plot(mids, agg["trend"], color=OKABE_ITO[5], lw=2, label=f"{trend_window}-{freq} moving average")
     _date_axis(ax)
     ax.yaxis.set_major_formatter(AbbrevFormatter())
@@ -439,6 +562,11 @@ def calendar_heatmap(
     if daily.empty or daily.isna().all():
         raise ValueError("no dated rows with data")
     years = sorted(daily.index.year.unique())
+    try:  # pandas 2 builds each year's days in nanoseconds
+        pd.date_range(f"{years[0]}-01-01", periods=1), pd.date_range(f"{years[-1]}-12-31", periods=1)
+    except pd.errors.OutOfBoundsDatetime as exc:
+        raise ValueError(f"column {date!r} has dates in the years {years[0]} to {years[-1]}, but with pandas "
+                         f"{pd.__version__} calendar_heatmap draws only the years 1678 to 2261") from exc
     vmin, vmax = float(np.nanmin(daily)), float(np.nanmax(daily))
     fig, axes = plt.subplots(len(years), 1, figsize=(12, 2.1 * len(years) + 0.4), squeeze=False)
     for ax, year in zip(axes[:, 0], years):
@@ -532,12 +660,15 @@ def gantt(
 
     Tasks are sorted by start date (set ``sort=False`` to keep row order).
     The date axis adapts its tick spacing to the range. Pass ``today`` (a date
-    or ``"now"``) to draw a reference line. *start* and *end* must be two
-    different columns, each different from *task* and *group* (which may be
-    the same column, to colour each task by its own name). Tasks with a
-    missing *group* are drawn in grey as "(missing)" (all of them, if the
-    *group* column has no values). No column may be named
-    ``"duration_days"``, which names the table's own column.
+    or ``"now"``, not a number) to draw a reference line. *start* and *end*
+    must be two different columns, each different from *task* and *group*
+    (which may be the same column, to colour each task by its own name).
+    Tasks with a missing *group* are drawn in grey as "(missing)" (all of
+    them, if the *group* column has no values). Tasks with a missing
+    *start* or *end* keep their row, with no bar and a missing
+    ``duration_days``; ``info["missing_start_or_end"]`` counts them. No
+    column may be named ``"duration_days"``, which names the table's own
+    column.
     """
     check_dataframe(data, [task, start, end, group])
     check_choice("sort", sort, [True, False])
@@ -552,6 +683,8 @@ def gantt(
     if len(bad):
         raise ValueError(f"end is before start for task(s): {bad[task].tolist()}")
     if today is not None:  # parsed before drawing, so a bad value fails early with a clear message
+        if isinstance(today, numbers.Number):  # pd.Timestamp reads 2024 as nanoseconds since 1970
+            raise ValueError(f"today must be a date or 'now', got {_plain(today)!r}")
         try:
             t = pd.Timestamp.now(tz=tz) if isinstance(today, str) and today == "now" else pd.Timestamp(today)
         except (ValueError, TypeError) as exc:
@@ -593,7 +726,7 @@ def gantt(
     table = d[list(dict.fromkeys([task, start, end, group] if group is not None else [task, start, end]))]
     table = _flat(table.reset_index(drop=True))
     table["duration_days"] = (table[end] - table[start]).dt.total_seconds() / 86400
-    return VizResult(fig, ax, table)
+    return VizResult(fig, ax, table, {"missing_start_or_end": int(table["duration_days"].isna().sum())})
 
 
 @cleanup_on_error
@@ -614,12 +747,16 @@ def duration_plot(
 
     Example: a contract period with the time actually worked. The table
     reports both lengths in days and the inner share of the window. Like
-    :func:`gantt`, it raises if a window ends before it starts. Rows whose
-    inner window is missing get no inner bar. The date columns must differ
-    from *label*, and each window needs two different columns; an inner
-    window may reuse *start* and *end* (active for the whole period). No
-    column may be named ``"outer_days"``, ``"inner_days"`` or
-    ``"inner_share"``, which name the table's own columns.
+    :func:`gantt`, it raises if a window ends before it starts; it also
+    raises if an inner window starts before its row's window or ends after
+    it. Rows whose inner window is missing get no inner bar. Rows with a
+    missing *start* or *end* keep their row, with no overall bar and a
+    missing ``outer_days``; ``info["missing_start_or_end"]`` counts them.
+    The date columns must differ from *label*, and each window needs two
+    different columns; an inner window may reuse *start* and *end* (active
+    for the whole period). No column may be named ``"outer_days"``,
+    ``"inner_days"`` or ``"inner_share"``, which name the table's own
+    columns.
 
     Parameters
     ----------
@@ -645,6 +782,10 @@ def duration_plot(
         bad = d[d[e] < d[s]]  # missing dates compare False, so empty inner windows pass
         if len(bad):
             raise ValueError(f"{e!r} is before {s!r} for row(s): {bad[label].tolist()}")
+    outside = d[(d[inner_start] < d[start]) | (d[inner_end] > d[end])]  # missing dates compare False here too
+    if len(outside):
+        raise ValueError(f"the inner window ({inner_start!r} to {inner_end!r}) is not inside the window ({start!r} "
+                         f"to {end!r}) for row(s): {outside[label].tolist()}")
     if sort:
         d = d.sort_values(start, kind="stable")
     names = [level_label(v) for v in d[label]]
@@ -663,7 +804,7 @@ def duration_plot(
     table["outer_days"] = (table[end] - table[start]).dt.total_seconds() / 86400
     table["inner_days"] = (table[inner_end] - table[inner_start]).dt.total_seconds() / 86400
     table["inner_share"] = table["inner_days"] / table["outer_days"].replace(0, np.nan)
-    return VizResult(fig, ax, table)
+    return VizResult(fig, ax, table, {"missing_start_or_end": int(table["outer_days"].isna().sum())})
 
 
 def _frames(s: pd.Series, name: str) -> list[Any]:

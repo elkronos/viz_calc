@@ -14,7 +14,14 @@ return with `dtype_backend="pyarrow"`, or text in one consistent format,
 ideally ISO 8601 (`2024-03-15`, `2024-03-15 09:30+01:00`). `timeseries_fill`,
 `gantt` and `duration_plot` keep time zones, so text that mixes values with
 and without a UTC offset raises a `ValueError` instead of guessing the
-missing offsets.
+missing offsets. Text dates must name their year: `"1/2"` or `"Jan 5"`
+raises a `ValueError` on every pandas version (pandas 3 would read it as
+year 1). A column that does not parse raises one naming its first bad value
+and that value's row, and a `Period` column raises one suggesting
+`.dt.to_timestamp()`. With pandas 2, text dates must fall between
+1677-09-21 and 2262-04-11, and `period_bars` and `calendar_heatmap` raise
+for periods or years beyond that range even in a `datetime64[s]` column;
+pandas 3 draws them.
 
 ## 1. Calendar periods with a trend
 
@@ -86,10 +93,18 @@ res.table[["task", "outer_days", "inner_days", "inner_share"]]
 ![Duration plot](../images/duration_plot.png)
 
 Date ticks adapt to the range (days, months or years) through Matplotlib's
-concise date formatter. `gantt` and `duration_plot` raise a clear error if
-any task (or inner window) ends before it starts, or if one of your columns
-is named like a table column they add (`duration_days`, `outer_days`,
-`inner_days`, `inner_share`), which would otherwise be overwritten.
+concise date formatter. When day ticks span several months, as here, the
+first tick names its month (`Jan 15`) and the corner names only the year,
+not the month of the last tick. `gantt` and `duration_plot` raise a clear
+error if any task (or inner window) ends before it starts, if an inner
+window starts before its row's window or ends after it, or if one of your
+columns is named like a table column they add (`duration_days`,
+`outer_days`, `inner_days`, `inner_share`), which would otherwise be
+overwritten. `today` takes a date or `"now"`; a number such as `2024`
+raises instead of being read as nanoseconds since 1970. A task with a
+missing start or end keeps its row without its bar (in `duration_plot`,
+without the overall bar), and `res.info["missing_start_or_end"]` counts
+such rows.
 
 ## 5. Animated bubbles
 
