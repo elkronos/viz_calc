@@ -167,6 +167,18 @@ def test_animated_bubble_accepts_float_area_and_delay():
     assert res.info["area_scale"] == pytest.approx(100)
 
 
+def test_animated_bubble_finds_the_rows_of_a_frame_when_it_draws_it(monkeypatch):
+    from viz_calc import _core
+    seen = []
+    real = _core.level_mask
+    monkeypatch.setattr(_core, "level_mask", lambda v, lv: seen.append(lv) or real(v, lv))
+    d = pd.DataFrame({"t": [f"f{i % 50:02d}" for i in range(200)], "x": 1.0, "y": 1.0, "s": 1.0})
+    res = vc.animated_bubble(d, time="t", x="x", y="y", size="s")
+    assert seen == ["f00"]
+    res.info["animation"]._func(7)
+    assert seen == ["f00", "f07"]
+
+
 # --- all-missing columns --------------------------------------------------------------------------------------------
 
 

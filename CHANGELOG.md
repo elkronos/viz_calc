@@ -1055,10 +1055,9 @@
   tables, `info` and figures are unchanged. An object column holding values of
   more than one type, such as `numpy.datetime64` values next to `datetime`
   objects, is still compared row by row, as equality across those types is not
-  transitive. `animated_bubble` finds the rows of every frame in one pass when
-  it is called, and the colour groups of a frame in one pass over that frame;
-  with 10,000 frames the call takes 1.3 s instead of 0.3 s, and the frames are
-  drawn as fast as before.
+  transitive. `animated_bubble` finds the rows of each frame the first time it
+  draws it, and the colour groups of a frame in one pass over that frame; the
+  call and the frames take as long as before.
 - `category_order(order=...)`, the repeated-column check of column lists such as
   `columns=` and `features=`, and `likert`'s `levels=` check compared each entry
   with every other one: 20,000 entries took 2 to 7 s, and 12 to 27 s for an

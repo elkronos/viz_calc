@@ -45,6 +45,7 @@ from ._core import (
     group_mean,
     legend_label,
     level_codes,
+    level_finder,
     level_label,
     level_rows,
     palette,
@@ -1170,11 +1171,13 @@ def animated_bubble(
     xlim = (data[x].min() - pad_x, data[x].max() + pad_x)
     ylim = (data[y].min() - pad_y, data[y].max() + pad_y)
 
-    frame_rows = level_rows(data[time], frames)
+    frame_of, frame_rows = level_finder(data[time]), {}  # each frame's rows found when it is first drawn
 
     @text_as_written(ax)  # frames after the first are drawn once this call has returned
     def draw(i: int):
         ax.clear()
+        if i not in frame_rows:
+            frame_rows[i] = frame_of(frames[i])
         cur = data.iloc[frame_rows[i]]
         color_rows = level_rows(cur[color], cats, missing=True) if color is not None else [None]
         for c, col, r in zip(cats, cols, color_rows, strict=True):

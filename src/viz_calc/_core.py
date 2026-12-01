@@ -1089,20 +1089,21 @@ def group_mask(values: pd.Series, level: Any) -> pd.Series:
     return values.isna() if level is None else level_mask(values, level)
 
 
-def level_rows(values: pd.Series, levels: Sequence[Any], missing: bool = False) -> list[np.ndarray]:
-    """For each of *levels*, the positions of the rows of *values* that :func:`level_mask` selects, in row order.
+def level_finder(values: pd.Series, missing: bool = False) -> Callable[[Any], np.ndarray]:
+    """A function giving, for a level, the positions of the rows of *values* that :func:`level_mask` selects.
 
-    With ``missing=True`` the level ``None`` selects the missing values, as
-    :func:`group_mask` does. The column is factorized once and each level is
-    compared with one row of each distinct value, so the cost grows with the
-    rows plus the levels times the distinct values, not with the levels times
-    the rows. Rows that factorize together hold equal values, which compare
-    alike with any level when they are of one type, and a missing value
-    matches no level. Every row is compared with the level when an object
-    column holds values of more than one type, as equality across types need
-    not carry over: ``numpy.datetime64("2024-01-01")`` equals the Timestamp of
-    that day, which equals the ``datetime``, but not the ``datetime`` itself.
-    A list-like level such as a tuple is compared with every row too, as
+    The positions are in row order. With ``missing=True`` the level ``None``
+    selects the missing values, as :func:`group_mask` does. The column is
+    factorized once and each level is compared with one row of each distinct
+    value, so the cost grows with the rows plus the levels times the distinct
+    values, not with the levels times the rows. Rows that factorize together
+    hold equal values, which compare alike with any level when they are of
+    one type, and a missing value matches no level. Every row is compared
+    with the level when an object column holds values of more than one
+    type, as equality across types need not carry over:
+    ``numpy.datetime64("2024-01-01")`` equals the Timestamp of that day,
+    which equals the ``datetime``, but not the ``datetime`` itself. A
+    list-like level such as a tuple is compared with every row too, as
     pandas compares it element by element with a column of its length.
     """
     codes = pd.factorize(values)[0]
@@ -1113,16 +1114,25 @@ def level_rows(values: pd.Series, levels: Sequence[Any], missing: bool = False) 
     ends = np.append(starts[1:], len(order))
     first = values.iloc[order[starts]]  # one row of each distinct value
     mixed = values.dtype == object and len(set(map(type, values.to_numpy()[order]))) > 1
-    rows = []
-    for level in levels:
+
+    def rows_of(level: Any) -> np.ndarray:
         if mixed or (missing and level is None) or pd.api.types.is_list_like(level):
             mask = group_mask(values, level) if missing else level_mask(values, level)
-            rows.append(np.flatnonzero(mask.to_numpy(dtype=bool, na_value=False)))
-            continue
+            return np.flatnonzero(mask.to_numpy(dtype=bool, na_value=False))
         hits = np.flatnonzero(level_mask(first, level).to_numpy(dtype=bool, na_value=False))
         parts = [order[starts[h]:ends[h]] for h in hits]
-        rows.append(parts[0] if len(parts) == 1 else np.sort(np.concatenate([order[:0], *parts])))
-    return rows
+        return parts[0] if len(parts) == 1 else np.sort(np.concatenate([order[:0], *parts]))
+
+    return rows_of
+
+
+def level_rows(values: pd.Series, levels: Sequence[Any], missing: bool = False) -> list[np.ndarray]:
+    """For each of *levels*, the positions of the rows of *values* that :func:`level_mask` selects, in row order.
+
+    The rows are found as :func:`level_finder` finds them.
+    """
+    rows_of = level_finder(values, missing)
+    return [rows_of(level) for level in levels]
 
 
 def group_label(level: Any) -> str:
