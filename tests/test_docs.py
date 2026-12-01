@@ -193,6 +193,7 @@ def test_upset_walkthrough_counts_the_intersections_it_leaves_out():
     claim = (f"here {len(shown)} of the {len(every)} intersections, holding {shown['size'].sum()} of the "
              f"{every['size'].sum()} people")
     assert claim in text, claim
+    assert f'res.info["hidden_intersections"]` counts the {len(every) - len(shown)} left out' in text
 
 
 def test_compare_correlations_every_pair_row():

@@ -314,3 +314,17 @@ def test_percent_grid_titles_an_empty_group_as_no_data():
 def test_col_wrap_is_validated(call):
     with pytest.raises(ValueError, match="col_wrap must be a whole number of at least 1"):
         call()
+
+
+def test_upset_says_how_many_intersections_it_leaves_out():
+    # the bars were a subset of the intersections with nothing on the figure or in info to say so
+    sets = datasets.memberships()
+    res = vc.upset(sets, max_intersections=15)
+    assert res.info["hidden_intersections"] == 11
+    assert res.axes[0].get_title(loc="right") == "15 of 26 intersections shown"
+    every = vc.upset(sets, max_intersections=None)
+    assert every.info["hidden_intersections"] == 0 and len(every.table) == 26
+    assert not any(ax.get_title(loc=loc) for ax in every.axes for loc in ("left", "center", "right"))
+    by_size = vc.upset(sets, min_size=20, max_intersections=None)  # min_size leaves intersections out too
+    assert by_size.info["hidden_intersections"] == 26 - len(by_size.table) > 0
+    assert by_size.axes[0].get_title(loc="right") == f"{len(by_size.table)} of 26 intersections shown"

@@ -1019,7 +1019,10 @@ def upset(
         table empty.
     max_intersections
         Show at most this many, keeping the largest (a positive integer;
-        ``None`` shows all).
+        ``None`` shows all). When intersections are left out, by this or by
+        *min_size*, a note above the bars says how many are shown ("15 of
+        26 intersections shown"), and ``info["hidden_intersections"]``
+        counts the ones left out (0 when every one is shown).
     sort_by
         Display order: ``"size"`` (largest first) or ``"degree"`` (number of
         sets involved, then size). Intersections with the same size and
@@ -1131,4 +1134,8 @@ def upset(
     ax_set.set_xlabel("Set size")
     ax_set.spines[["top", "left", "right"]].set_visible(False)
     fig.add_subplot(gs[0, 0]).axis("off")
-    return VizResult(fig, np.array([ax_bar, ax_mat, ax_set]), table, {"set_sizes": set_sizes})
+    hidden = len(counts) - len(table)  # left out by min_size or max_intersections
+    if hidden:
+        ax_bar.set_title(f"{len(table):,} of {len(counts):,} intersections shown", loc="right", fontsize=8)
+    return VizResult(fig, np.array([ax_bar, ax_mat, ax_set]), table,
+                     {"set_sizes": set_sizes, "hidden_intersections": hidden})
