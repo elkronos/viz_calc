@@ -181,7 +181,7 @@ def check_dataframe(data: Any, columns: Iterable[str | None] = ()) -> pd.DataFra
         hint = "; convert it first with .to_pandas()" if hasattr(data, "to_pandas") else ""
         raise TypeError(f"data must be a pandas DataFrame, got {name}{hint}")
     columns = [c for c in columns if c is not None]
-    with _no_lexsort_warning():
+    with _no_lexsort_warning(data.columns):
         missing = [c for c in columns if c not in data.columns]
     if missing:
         raise KeyError(f"column(s) not found in data: {missing}. Available: {list(data.columns)}")
@@ -192,13 +192,17 @@ def check_dataframe(data: Any, columns: Iterable[str | None] = ()) -> pd.DataFra
 
 
 @contextlib.contextmanager
-def _no_lexsort_warning() -> Iterator[None]:
-    """Hide pandas 2's lexsort PerformanceWarning while a label is looked up in MultiIndex columns.
+def _no_lexsort_warning(columns: pd.Index) -> Iterator[None]:
+    """Hide pandas 2's lexsort PerformanceWarning while a label is looked up in MultiIndex *columns*.
 
     pandas 2 warns when unsorted columns repeat a label or the label is
     partial; the lookup then ends in an error naming the label, so the
-    warning adds nothing to it.
+    warning adds nothing to it. Other columns never warn, so the warning
+    filters, which all threads share, are left alone for them.
     """
+    if not isinstance(columns, pd.MultiIndex):
+        yield
+        return
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", pd.errors.PerformanceWarning)
         yield
@@ -209,7 +213,7 @@ def check_unique_labels(data: pd.DataFrame, columns: Iterable[Any], name: str = 
     for c in columns:
         if c is None or data.columns.is_unique and not isinstance(data.columns, pd.MultiIndex):
             continue
-        with _no_lexsort_warning():
+        with _no_lexsort_warning(data.columns):
             loc = data.columns.get_loc(c)
         if isinstance(loc, (int, np.integer)):
             continue

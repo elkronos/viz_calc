@@ -2,6 +2,7 @@
 
 import contextlib
 import re
+import types
 import warnings
 from decimal import Decimal
 from fractions import Fraction
@@ -13,7 +14,7 @@ import pandas as pd
 import pytest
 
 import viz_calc as vc
-from viz_calc import datasets
+from viz_calc import _core, datasets
 from viz_calc import stats as st
 from viz_calc._core import check_finite, level_mask, safe_sum
 
@@ -386,6 +387,14 @@ def test_a_role_label_with_a_zero_false_twin_raises_naming_both(trial):
             vc.estimation_plot(d, x="arm", y=y)  # reported "must be numeric" for a numeric column
     assert vc.estimation_plot(d.iloc[:, :2], x="arm", y=0).table["mean"].tolist() == pytest.approx(
         trial.groupby("arm", observed=True)["score"].mean().tolist())
+
+
+def test_plain_column_labels_are_checked_without_changing_the_warning_filters(monkeypatch):
+    def catch_warnings(*args, **kwargs):
+        raise AssertionError("the label checks changed the warning filters, which every thread shares")
+
+    monkeypatch.setattr(_core, "warnings", types.SimpleNamespace(catch_warnings=catch_warnings))
+    _core.check_dataframe(pd.DataFrame({"x": [1.0], "y": [2.0]}), ["x", "y"])
 
 
 @pytest.mark.filterwarnings("error::pandas.errors.PerformanceWarning")  # pandas 2: lexsort depth of the repeat
