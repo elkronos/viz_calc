@@ -273,6 +273,44 @@ def test_a_failed_call_removes_its_colour_bar_and_gives_the_room_back(where, mon
     assert np.array_equal(_pixels(fig), before)
 
 
+def test_a_chart_on_an_axes_full_of_text_makes_no_text_per_existing_one(monkeypatch):
+    import matplotlib.text
+
+    fig, ax = plt.subplots()
+    for i in range(300):
+        ax.text(i / 300, 0.5, f"t{i}")
+    made = []
+    init = matplotlib.text.Text.__init__
+
+    def counting(self, *args, **kwargs):
+        made.append(self)
+        init(self, *args, **kwargs)
+
+    monkeypatch.setattr(matplotlib.text.Text, "__init__", counting)
+    vc.funnel(pd.DataFrame({"stage": ["Visited", "Paid"], "users": [100, 40]}), stage="stage", value="users", ax=ax)
+    assert len(made) < 300, len(made)
+
+
+def test_a_text_snapshot_keeps_its_look_when_the_text_changes_afterwards():
+    from viz_calc._core import _set_style, _style
+
+    fig, ax = plt.subplots()
+    t = ax.text(0.1, 0.2, "a", fontsize=11, color="blue", ha="right", rotation=30, family="serif")
+    look = (t.get_fontsize(), t.get_color(), t.get_ha(), t.get_rotation(), t.get_family(), t.get_weight())
+    snapshot = _style(t)
+    t.set_fontsize(30)  # changes the FontProperties object in place
+    t.set_color("red")
+    t.set_ha("left")
+    t.set_rotation(0)
+    t.set_family("monospace")
+    t.set_weight("bold")
+    t.set_text("b")
+    t.set_position((0.5, 0.5))
+    _set_style(t, snapshot)
+    assert (t.get_fontsize(), t.get_color(), t.get_ha(), t.get_rotation(), t.get_family(), t.get_weight()) == look
+    assert t.get_text() == "a" and t.get_position() == (0.1, 0.2)
+
+
 # --- VizResult.save paths -------------------------------------------------------------------------------------------
 
 

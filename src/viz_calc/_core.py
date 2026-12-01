@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import copy
 import functools
 import inspect
 import math
@@ -556,8 +557,8 @@ def _note_figure(figure: Any) -> None:
 
 def _style(text: Text) -> tuple[Text, str, Any, bool]:
     """A copy of *text*'s look (font, colour, alignment, rotation), its text, position and ``parse_math``."""
-    look = Text()
-    look.update_from(text)
+    look = copy.copy(text)  # cheaper than a new Text, which sets up its font from rcParams
+    look.set_fontproperties(text.get_fontproperties())  # a copy, since set_fontsize changes the font in place
     return look, text.get_text(), text.get_position(), text.get_parse_math()
 
 
