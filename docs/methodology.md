@@ -49,8 +49,9 @@ behaves like `[1.0] * 3` even though its floating-point mean is off by an ulp:
 its mean is taken to be its common value, so `[0.1] * 3` and `[0.1] * 10`
 are identical groups and the mean CI of `[0.1] * 3` is exactly 0.1.
 The mean CI, Welch's test, *g*, Pearson's *r*, PCA, the default bootstrap
-statistics, the summary means of `histogram`, `ridgeplot` and `raincloud` and
-the fitted lines of `quadrant_plot` and `profile_scatters` rescale the data by
+statistics, the summary means of `histogram`, `ridgeplot` and `raincloud`,
+the mean line of `histogram` and the fitted lines of `quadrant_plot` and
+`profile_scatters` rescale the data by
 a power of two before squaring deviations or summing; the rescaling is exact,
 so ordinary results are unchanged and magnitudes beyond about $10^{\pm 154}$
 do not overflow or underflow. When all values sit far from zero

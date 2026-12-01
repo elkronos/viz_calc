@@ -145,6 +145,19 @@ def test_levels_that_cannot_be_compared_are_sorted_by_type_whatever_the_row_orde
     assert res.info["reference"] == 2018
 
 
+@pytest.mark.parametrize("stat", ["mean", "median", "sum", "count"])
+def test_lollipop_orders_levels_of_mixed_types_as_category_order(stat):
+    levels = [pd.Timestamp("2024-01-02"), "a", pd.Timestamp("2024-01-01"), "b"]
+    d = pd.DataFrame({"g": pd.Series(levels * 2, dtype=object), "y": np.ones(8)})
+    expected = ["a", "b", pd.Timestamp("2024-01-01"), pd.Timestamp("2024-01-02")]
+    for frame in (d, d[::-1]):
+        assert vc.lollipop(frame, x="g", y="y", stat=stat, sort=None).table["g"].tolist() == expected
+        assert vc.lollipop(frame, x="g", y="y", stat=stat).table["g"].tolist() == expected  # all tied
+    with_missing = pd.DataFrame({"g": pd.Series([None, *levels], dtype=object), "y": np.ones(5)})
+    table = vc.lollipop(with_missing, x="g", y="y", stat=stat, sort=None).table
+    assert table["g"].tolist()[:4] == expected and len(table) == 5 and pd.isna(table["g"].iloc[4])
+
+
 def test_float32_levels_read_with_their_own_digits():
     d = pd.DataFrame({"b": np.array([0.1, 0.2, 0.1, 0.3] * 15, dtype=np.float32), "y": np.arange(60.0)})
     assert category_order(d["b"]) == [np.float32(0.1), np.float32(0.2), np.float32(0.3)]
@@ -164,6 +177,16 @@ def test_float32_steps_and_stages_read_with_their_own_digits(dtype):
 
 
 # --- NumPy scalars in messages ----------------------------------------------------------------------------------------
+
+LATE = {"s": ["2024-01-31", "2024-02-28"], "e": ["2024-01-01", "2024-02-01"]}  # every end before its start
+
+
+def _inner_windows_outside(labels):
+    # the inner window of the first row starts before its window, that of the second ends after it
+    frame = pd.DataFrame({"t": labels, "s": ["2024-01-01", "2024-02-01"], "e": ["2024-01-31", "2024-02-28"],
+                          "is": ["2023-12-25", "2024-02-02"], "ie": ["2024-01-10", "2024-03-05"]})
+    return vc.duration_plot(frame, "t", "s", "e", "is", "ie")
+
 
 @pytest.mark.parametrize(("draw", "text"), [
     (lambda: vc.lollipop(pd.DataFrame({"g": [1, 2, 3] * 4, "y": np.arange(12.0)}), x="g", y="y",
@@ -193,6 +216,15 @@ def test_float32_steps_and_stages_read_with_their_own_digits(dtype):
     (lambda: vc.period_bars(pd.DataFrame({"d": ["2024-01-01", "1/2", "2024-01-03"], "v": [1.0, 2, 3]},
                                          index=pd.Index([0.5, 1.5, 2.5])), date="d", value="v"), "'1/2' (row 1.5)"),
     (lambda: vc.gantt(datasets.projects(), task="task", start="start", end="end", today=np.int64(2024)), "got 2024"),
+    (lambda: _inner_windows_outside(pd.Series([np.str_("a"), np.str_("b")], dtype=object)), "for row(s): ['a', 'b']"),
+    (lambda: _inner_windows_outside(np.array([0.1, 0.2], dtype=np.float32)), "for row(s): [0.1, 0.2]"),
+    (lambda: _inner_windows_outside(pd.array([1, None], dtype="Int64")), "for row(s): [1, <NA>]"),
+    (lambda: vc.gantt(pd.DataFrame({"t": pd.Series([np.str_("a"), np.str_("b")], dtype=object), **LATE}), task="t",
+                      start="s", end="e"), "for task(s): ['a', 'b']"),
+    (lambda: vc.duration_plot(pd.DataFrame({"t": np.array([0.1, 0.2], dtype=np.float32), **LATE}), "t", "s", "e",
+                              "s", "e"), "for row(s): [0.1, 0.2]"),
+    (lambda: vc.gantt(pd.DataFrame({"t": pd.array([1, None], dtype="Int64"), **LATE}), task="t", start="s", end="e"),
+     "for task(s): [1, <NA>]"),
 ])
 def test_messages_show_numpy_scalars_as_python_values(draw, text):
     with pytest.raises(ValueError) as error:
@@ -324,7 +356,7 @@ def test_category_order_and_its_deprecated_alias_cannot_both_be_given():
     survey = datasets.survey()
     item = "Meetings are useful"
     levels = sorted(survey[item].dropna().unique())
-    with pytest.raises(TypeError, match="not both"):
+    with pytest.raises(TypeError, match="deprecated alias, and the two cannot both be given"):
         vc.stacked_percentages(survey, group="team", category=item, category_order=levels, category_order_=levels)
 
 

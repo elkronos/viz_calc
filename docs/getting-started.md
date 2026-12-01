@@ -138,6 +138,10 @@ These functions have no `ax=` and always create their own figure:
 ## Text in charts
 
 Category values, column names and the labels you pass are drawn as written.
+`profile_bars` and `profile_boxes` cut tick labels, and the column names in
+titles, that are longer than 30 characters to 30, with an ellipsis in place of
+the middle, unless two ticks of a chart would then read the same; `res.table`
+keeps the full text.
 Matplotlib reads text with a pair of `$` as mathtext, so a price band such as
 `$5-$10` would lose its dollar signs and `$a^$` would raise an error when the
 figure is drawn or saved. Wherever text a chart draws holds a `$`, mathtext is
@@ -346,11 +350,15 @@ same thing everywhere. The exceptions are listed here.
   that names both. Rename one of them first. A label that appears twice in
   the frame (joining frames side by side can give one) raises an error too
   when a chart uses that column or would pick it by default; repeated labels
-  a chart does not use are ignored. A column labelled `None` cannot be used
-  in any role, since `None` means "no column", and a list of columns may not
-  hold it. In a frame with MultiIndex columns, a column is named by its full
-  tuple label. An index level named like a column, as
-  set_index("date", drop=False) leaves, does not change the result.
+  a chart does not use are ignored, except with pandas 2 in a frame whose
+  MultiIndex columns repeat a tuple, where every column raises, since pandas 2
+  does not select a single column from such a frame. A column labelled `None`
+  cannot be used in any role, since `None` means "no column", and a list of
+  columns may not hold it. In a frame with MultiIndex columns, a column is
+  named by its full tuple label; a column whose other levels are empty, such
+  as ("g", "") from reset_index, can also be named by its first level. An
+  index level named like a column, as set_index("date", drop=False) leaves,
+  does not change the result.
 
 ## Example datasets
 

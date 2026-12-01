@@ -341,8 +341,8 @@ def stacked_percentages(
         import warnings
 
         if category_order is not None:
-            raise TypeError("give category_order only; category_order_ is its deprecated alias: pass one or the "
-                            "other, not both")
+            raise TypeError("give category_order only; category_order_ is its deprecated alias, and the two cannot "
+                            "both be given")
         # stacklevel 3: past cleanup_on_error's wrapper to the caller's line
         warnings.warn("category_order_ is deprecated; use category_order", FutureWarning, stacklevel=3)
         category_order = category_order_
@@ -355,9 +355,13 @@ def stacked_percentages(
     min_label = _check_real("min_label", min_label)
     groups = with_missing(_levels(data[group], group_order), data[group])
     cats = _levels(data[category], category_order, complete=True, allow_absent=True)
+    # Cross-tabulated on level positions: pandas reads a tuple level such as ("a", 1) as a list of values, and
     # crosstab aligns its inputs on the index, which fails on repeated labels (pd.concat) in pandas 3
-    counts = pd.crosstab(data[group].reset_index(drop=True), data[category].reset_index(drop=True))
-    counts = counts.reindex(index=groups, columns=cats, fill_value=0)
+    gc, cc = level_codes([g for g in groups if g is not None], data[group]), level_codes(cats, data[category])
+    both = (gc >= 0) & (cc >= 0)
+    counts = pd.crosstab(gc[both], cc[both]).reindex(index=range(len(groups)), columns=range(len(cats)), fill_value=0)
+    counts.index = pd.Index(groups, tupleize_cols=False, name=group)
+    counts.columns = pd.Index(cats, tupleize_cols=False, name=category)
     unknown = data[group].isna()
     if unknown.any():  # crosstab leaves out the rows without a group; they make the last bar
         counts.iloc[-1] = data[category][unknown].value_counts().reindex(cats, fill_value=0).to_numpy()

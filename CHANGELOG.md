@@ -138,7 +138,8 @@
   `circular_bar(gap=)` and `upset(max_intersections=)` raise the same message as
   the other count options, which for a whole float such as `2.0` names the `int`
   to use ("must be a whole number of at least 1 given as an int, got the float
-  2.0; use 2"), instead of "must be an integer >= 1".
+  2.0; use 2"; at least 0 for `gap`), instead of "must be an integer >= 1"
+  (">= 0" for `gap`).
 - A chart raises a `ValueError` before drawing when its columns each have values
   but no row holds all the values it needs: `gantt` and `duration_plot` (a start
   and an end; a missing inner window still only drops the inner bar) drew every
@@ -285,7 +286,8 @@
   with "values must be finite".
 - `stats.compare_correlations_test` raises a `ValueError` for a correlation
   outside [-1, 1] (beyond rounding) or infinite, which it clipped to 0.999999
-  (`r1=1.5` gave z = 48 and p = 0). A missing correlation still gives NaN.
+  (`compare_correlations_test(1.5, 100, 0.3, 100)` gave z = 48 and p = 0). A
+  missing correlation still gives NaN.
 - Text dates without a year, such as `"1/2"`, `"Jan 5"` or `"9am"`, raise the
   same `ValueError` on every pandas version in `period_bars`, `timeseries_fill`,
   `calendar_heatmap`, `gantt` and `duration_plot`, naming the first such value
@@ -404,6 +406,23 @@
   single value, although a zero IQR is documented to fall back to Sturges and
   say why; it now reads `"sturges (IQR is 0, so FD is undefined)"`. The bins
   were already the Sturges ones.
+- `histogram` and `stats.histogram_bins` failed on values too close together
+  for float64 to hold separate bins, such as the int64 values 2⁵³ + 0 to 6:
+  NumPy 2.1 and later raised "Too many bins for data range", and older NumPy
+  gave bins of zero width. They now raise a `ValueError` that gives the span and
+  size of the values and says to subtract an offset first.
+- `profile_scatters` and `quadrant_plot(standardize=False)` let NumPy's
+  "Polyfit may be poorly conditioned" warning through for values with a large
+  offset next to a small spread, such as the int64 values 2⁵³ + 0 to 15 or
+  10¹⁵ + 0 to 15. The trend line is now fitted on centred values, which gives
+  the same line up to rounding.
+- `centered_bar(threshold="mean")` and `quadrant_plot(center="mean")` compared
+  integers far from zero with a float64 mean and a rounding tolerance that spans
+  whole units from about 2⁵⁰: `centered_bar` counted all of 2⁵⁰ + 0, 1 and 2 at
+  or above their mean 2⁵⁰ + 1, and for int64 values from 2⁵³ to 2⁵³ + 30 it
+  counted every value at or above the mean and `quadrant_plot` raised "every
+  point of 'v' is on one side of its mean". Integer columns, nullable and
+  unsigned ones too, are now compared with their mean exactly.
 - `histogram(alpha=)`, `ridgeplot(overlap=)` and `to_pptx(dpi=)` accepted a
   `Decimal`, `Fraction` or 0-d array in their range check and then failed inside
   Matplotlib or in arithmetic with a `TypeError`. They now use the checked
@@ -465,6 +484,11 @@
   file, `A<br>B` was split over two lines and `AT&amp;T` showed as `AT&T`. Node
   names are now escaped and show as written; the hover text keeps its bold name
   and line breaks, and `sankey`'s `title=` is passed through unchanged.
+- On pandas 2, the `sankey` table gave an integer node among text nodes (a
+  step `1` next to `"b"`) another node's inflow or outflow when it had none of
+  its own: pandas looked the missing key up by position, so the node got 3.5
+  instead of 0, and pandas 2.1 to 2.3 warned that treating keys as positions is
+  deprecated. Each node is now found by its label.
 - `centered_bar`, `likert` and `stacked_percentages` results could not be
   pickled, for a cache or a process pool: Matplotlib places centred bar labels
   with a lambda, and `centered_bar` and `likert` formatted their ticks with
@@ -590,6 +614,12 @@
   the rows drawn, so groups left out of `order=` no longer stretch it: in
   `datasets.measurements()` with `order=["alpha", "beta"]`, the scaled lengths
   are 0.38 and 0.68 instead of 0.31 and 0.54.
+- `radar` raised pandas' `IntCastingNaNError` for a group made by `pd.cut` with
+  integer breaks when some values fell outside the bins or were missing. Those
+  rows are now drawn as "(missing)", as for any other group column.
+- `radar` with a date or period group emitted pandas' `FutureWarning` "The
+  behavior of array concatenation with empty entries is deprecated" on pandas
+  2.1 to 2.3 when no group was missing; it no longer does.
 - A column label that selects more than one column raises a `ValueError` naming
   it, before anything is drawn, in every chart. A label repeated in the frame
   (as `pd.concat(..., axis=1)` gives) failed with "The truth value of a Series
@@ -606,7 +636,11 @@
   pandas 2, which then selects even a tuple that occurs once as a frame, every
   tuple raises an error naming the repeat, without the "indexing past lexsort
   depth" `PerformanceWarning` pandas 2 gave first when the columns were
-  unsorted.
+  unsorted. A label that names only the first level of a MultiIndex column
+  gets an error that gives the column's full label: `histogram(x="z")` on a
+  column `("z", "score")` reported "column(s) must be numeric: ['z']". A column
+  whose other levels are empty, such as `("g", "")` from `reset_index`, is
+  still selected by its first level, as pandas selects it.
 - `None` in a list of columns (`profile_boxes(categorical=[None])`,
   `correlogram(columns=[...])`, `pca(features=[...])`, ...) raises a
   `ValueError` that says it names no column, instead of a pandas `KeyError`
@@ -615,6 +649,12 @@
   DataFrame, got DataFrame" (or "got Table"). The message now gives the full
   type name and, for an object with a `to_pandas` method, says to convert it
   with `.to_pandas()` first.
+- `stacked_percentages` and `compare_correlations` take groups whose values are
+  tuples, such as `("a", 1)` from `zip(region, year)`, as the other group charts
+  do, and `stacked_percentages` takes tuples as categories too. pandas read each
+  tuple as a list of values, so they failed with "Lengths of operands do not
+  match", "Cannot broadcast np.ndarray with operand of type list" or "All arrays
+  must be of the same length".
 - `circular_bar(inner_radius=)`, the `min_label=` of `donut_grid` and
   `stacked_percentages`, and `timeseries_fill(alpha=)` accept a `Fraction` or a
   `Decimal` and use it as a float: `inner_radius=Fraction(1, 2)` failed with
@@ -641,7 +681,9 @@
   on the decimal mean fell below the float32 mean: `quadrant_plot` put 5.2 in a
   low-x quadrant of 1.6, 6.8, 7.2 and 5.2. The tolerance for rounding around a
   mean follows the precision the values are stored in; the reported threshold is
-  unchanged.
+  unchanged. `lollipop` compares a mean or median of such values with
+  `threshold` in their precision too: on pandas 3, four float32 values of 0.7
+  were faded at `threshold=0.7`.
 - `upset` checks the form of `sets`: a list of sets raised "'list' object has no
   attribute 'items'" and now raises a `TypeError` that shows the expected
   mapping, and a member collection given as one string (`{"A": "abc"}`) was read
@@ -726,6 +768,8 @@
   other types by name) wherever levels are sorted, `profile_bars` included. Such
   levels were left in order of first appearance, so the order, and
   `estimation_plot`'s default `reference`, changed with the order of the rows.
+  `lollipop` orders such a column the same way, text before `Timestamp`s, where
+  it put timestamps, durations and tuples before text.
 - float32 and float16 levels, nullable `Float32` and Arrow float32 ones
   included, read with their own digits (`0.1`, was `0.10000000149011612`) in
   `profile_bars`, `profile_boxes`, `waffle`, `compare_correlations` and the
@@ -759,7 +803,9 @@
   instead of `np.str_('avg')` and `np.float64(95.0)`; the new colour, colormap,
   seed, threshold, `bw_method`, overflowing-sum and date messages do too (a
   date that does not parse is named with its row label, such as "(row 12)",
-  and `gantt` reports a numeric `today` as "got 2024").
+  and `gantt` reports a numeric `today` as "got 2024"). Messages about a
+  column named by a NumPy scalar still write the name as NumPy does
+  (`column np.str_('v') has no non-missing values`).
   `stats.mean_ci` returns its interval limits, and
   `stats.compare_correlations_test` its z and p for single numbers, as Python
   floats, as `stats.wilson_ci` does; they were `numpy.float64`.
@@ -790,13 +836,14 @@
   categories `a, b, c` and `c, b, a` both give `a` 34 tiles of 100. Levels that
   cannot be compared, such as numbers next to text, are sorted one type at a
   time, as in the other charts.
-- Values near the float limits no longer overflow or underflow: `pca`
-  explained-variance ratios were NaN at 1e300 and every feature read as constant
-  at 1e-200; Pearson's r in `correlation_test`, `correlogram`,
+- These results overflowed or underflowed for values near the float limits:
+  `pca` explained-variance ratios were NaN at 1e300 and every feature read as
+  constant at 1e-200; Pearson's r in `correlation_test`, `correlogram`,
   `compare_correlations` and `quadrant_plot` was NaN (SciPy 1.17) or failed with
   "array must not contain infs or NaNs" (SciPy 1.11) at 1e306; `bootstrap_ci`'s
   BCa limits were NaN from 1e154; the summary means of `histogram`, `ridgeplot`
-  and `raincloud` were `inf` when the sum overflowed; and the fitted line of
+  and `raincloud`, and the mean line of `histogram(ref_line="mean")`, were `inf`
+  when the sum overflowed; and the fitted line of
   `quadrant_plot(standardize=False)` and `profile_scatters` was flat near 1e300
   and failed with "SVD did not converge in Linear Least Squares" near 1e-200.
   The data are divided by a power of two first, which is exact, so ordinary
@@ -844,6 +891,10 @@
   2262-04-10 for days, 1677-10 to 2262-03 for months, and so on, and calendar
   years 1678 to 2261. `gantt`, `duration_plot` and `timeseries_fill` draw a
   `datetime64[s]` column beyond that range on every pandas version, as before.
+  On pandas 2.0, and on 2.1 for a column with a time zone, an Arrow-backed
+  timestamp column outside that range raised `OutOfBoundsDatetime` in every
+  time chart; it now raises the error an Arrow date column gives ("... is
+  outside the dates pandas 2.0.3 can read, 1677-09-21 to 2262-04-11").
 - Date axes whose day ticks span several months (`gantt`, `duration_plot`,
   `period_bars`, `timeseries_fill`) named only the last tick's month in the
   corner: the gallery's January-to-May `gantt` read "2024-May", and its first
@@ -935,12 +986,14 @@
   only the multiplicity adjustment.
 - The Conventions section of Getting started says how column labels are matched
   (a label repeated in the frame, or 0 next to False, raises an error when a
-  chart uses it; a column labelled `None` cannot be used in any role; a column
-  of a frame with MultiIndex columns is named by its full tuple), that complex
-  columns are rejected and which charts raise when no row holds the values they
-  need. The Colours section says which colour arguments are checked, and the
-  first example says to convert a polars DataFrame or a pyarrow Table with
-  `.to_pandas()`.
+  chart uses it, and with pandas 2 a repeated MultiIndex tuple makes every
+  column raise; a column labelled `None` cannot be used in any role; a column
+  of a frame with MultiIndex columns is named by its full tuple, or by its
+  first level when its other levels are empty, as after `reset_index`), that
+  complex columns are rejected and which charts raise when no row holds the
+  values they need. The Colours section says which colour arguments are
+  checked, and the first example says to convert a polars DataFrame or a
+  pyarrow Table with `.to_pandas()`.
 - The `viz_calc.stats` module docstring says what the functions take as samples,
   `correlation_test`, `wilson_ci` and `compare_correlations_test` say how their
   arguments pair up, and the methodology page lists the values `bw_method`
@@ -956,9 +1009,11 @@
   targets and titles and the dpi limits. *Getting started* says what `ax=`
   accepts and that an Axes in a subfigure works.
 - The Conventions in Getting started say how tied values and levels of mixed
-  types are ordered, how missing labels, look-alike levels, empty or underscore
-  levels and control characters are labelled, and that a qualitative colormap
-  needs one colour per group.
+  types are ordered, and how missing labels, look-alike levels, empty or
+  underscore levels and control characters are labelled. The Colours table says
+  that a qualitative colormap needs at least one colour per group, and the
+  "Text in charts" section that `profile_bars` and `profile_boxes` cut labels
+  longer than 30 characters.
 - `network_map`'s docstring says how communities are numbered and that the
   partition and layout can change with the row order for the same seed.
 - `largest_remainder`, `waffle`, docs/getting-started.md and docs/methodology.md
@@ -1128,7 +1183,7 @@
 - CI tests Python 3.14 (check `test (3.14)`), and the minimum-versions job also
   installs pytest 7.0.0, the dev extra's floor.
 - The pandas 2.2 CI job installs pyarrow 17.0.0 and the Python 3.12 job the
-  newest pyarrow, so the 32 tests of Arrow-backed columns run in CI; every job
+  newest pyarrow, so the 36 tests of Arrow-backed columns run in CI; every job
   skipped them.
 - CI lints with ruff 0.17.5 in every test job that installs the dev extra, and
   the dev extra requires `ruff>=0.17.5` instead of `ruff>=0.4`. Every ruff from

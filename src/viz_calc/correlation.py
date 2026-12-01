@@ -37,6 +37,7 @@ from ._core import (
     float_eps,
     foreground,
     get_ax,
+    integer_mean_ceiling,
     is_number_column,
     level_label,
     level_mask,
@@ -88,8 +89,8 @@ def _at_or_above(values: np.ndarray, centre: float, kind: str, eps: float = np.f
     own rounding.
     """
     scale = st._mean_abs(values) if kind == "mean" else abs(centre)
-    eps = eps if kind == "mean" else np.finfo(float).eps  # a median of float32 values is exact in float64
-    return values >= centre - (4 * eps * scale if np.isfinite(scale) else 0.0)
+    extra = eps if kind == "mean" and eps > np.finfo(float).eps else 0.0  # a float32 median is exact in float64
+    return values >= centre - ((4 * np.finfo(float).eps + extra) * scale if np.isfinite(scale) else 0.0)
 
 
 def _draw_matrix(ax: Axes, mat: np.ndarray, labels: list[str], triangle: str, vlim: float, cmap: str,
@@ -273,7 +274,8 @@ def compare_correlations(
     for ga, gb in combinations(groups, 2):
         a, b = per_group[ga], per_group[gb]
         z, p = st.compare_correlations_test(b["r"], b["n"], a["r"], a["n"], method)
-        f = pd.DataFrame({"group_a": ga, "group_b": gb, "var1": a["var1"], "var2": a["var2"],
+        # One group per row: pandas would read a tuple group such as ("a", 1) as a column of values
+        f = pd.DataFrame({"group_a": [ga] * len(a), "group_b": [gb] * len(a), "var1": a["var1"], "var2": a["var2"],
                           "r_a": a["r"], "n_a": a["n"], "r_b": b["r"], "n_b": b["n"],
                           "difference": b["r"] - a["r"], "z": z, "p": p})
         f["p_adjusted"] = st.adjust_pvalues(f["p"], p_adjust)
@@ -348,7 +350,7 @@ def quadrant_plot(
         that are balanced on each axis when the data are skewed. Points at the
         centre count as "high", including values that differ from the mean
         only by floating-point rounding, that of float32 or float16 storage
-        included.
+        included. Integer columns are compared with their mean exactly.
     label
         Optional column whose values annotate each point. It may be *x* or
         *y* itself. A point whose label is missing is left unannotated.
@@ -378,6 +380,12 @@ def quadrant_plot(
     # error can move a point that sits exactly on the mean across the line.
     # Points at the centre count as "high"; the tolerance follows the precision the values are stored in.
     right, top = _at_or_above(xr, rx, center, float_eps(d[x])), _at_or_above(yr, ry, center, float_eps(d[y]))
+    if center == "mean":  # integers are compared with their mean exactly, as float64 cannot hold them above 2**53
+        ceil_x, ceil_y = integer_mean_ceiling(d[x]), integer_mean_ceiling(d[y])
+        if ceil_x is not None:
+            right = np.array([t >= ceil_x for t in d[x].tolist()])
+        if ceil_y is not None:
+            top = np.array([t >= ceil_y for t in d[y].tolist()])
     for name, side in ((x, right), (y, top)):
         if side.all() or not side.any():
             hint = " (heavy ties); try center='mean'" if center == "median" else ""
@@ -393,12 +401,14 @@ def quadrant_plot(
     ax.axvline(cx, color=foreground(ax), lw=0.8)
     ax.axhline(cy, color=foreground(ax), lw=0.8)
     if fit and np.ptp(xv) > 0:
-        # Fitted on values divided by powers of two (exact; see stats._unit_scale): the squares polyfit takes of
-        # values near 1e-200 underflow ("SVD did not converge") and those near 1e300 overflow (a flat line).
+        # Fitted on values divided by powers of two (exact; see stats._unit_scale) and then centred: the squares
+        # polyfit takes of values near 1e-200 underflow ("SVD did not converge") and those near 1e300 overflow (a
+        # flat line), and a large offset such as 2**53 + 0..15 makes the fit rank-deficient.
         sx, sy = st._unit_scale(xv), st._unit_scale(yv)
-        slope, intercept = np.polyfit(xv / sx, yv / sy, 1)
+        mx, my = (xv / sx).mean(), (yv / sy).mean()
+        slope, intercept = np.polyfit(xv / sx - mx, yv / sy - my, 1)
         grid = np.linspace(xv.min(), xv.max(), 50)
-        ax.plot(grid, (intercept + slope * (grid / sx)) * sy, color=OKABE_ITO[5], lw=1.5)
+        ax.plot(grid, (my + intercept + slope * (grid / sx - mx)) * sy, color=OKABE_ITO[5], lw=1.5)
     if label is not None:
         for xi, yi, t in zip(xv, yv, d[label]):
             if pd.api.types.is_scalar(t) and pd.isna(t):  # a point without a label is left unannotated

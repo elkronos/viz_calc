@@ -146,6 +146,15 @@ def test_summary_mean_of_values_whose_sum_overflows_is_finite():
         assert res.table["mean"].tolist() == [expected]  # inf before
 
 
+def test_histogram_mean_line_at_the_float_limit():
+    v = np.linspace(1e306, 2e306, 500)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # the line was drawn at inf, with NumPy's overflow warning
+        res = vc.histogram(pd.DataFrame({"v": v}), x="v", ref_line="mean")
+    assert res.axes.flat[0].lines[0].get_xdata()[0] == pytest.approx(1.5e306)
+    assert res.axes.flat[0].lines[0].get_xdata()[0] == res.table["mean"].iloc[0]
+
+
 # --- extreme magnitudes ------------------------------------------------------------------------------------------
 
 _FEATURES = ["length", "width", "depth", "mass"]

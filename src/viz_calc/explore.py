@@ -296,11 +296,13 @@ def profile_scatters(
             xs, ys = d[r.x].to_numpy(dtype=float), d[r.y].to_numpy(dtype=float)
             ax.scatter(xs, ys, s=6, alpha=0.5, color=OKABE_ITO[0], lw=0)
             if fit and len(d) > 2 and np.ptp(xs) > 0:
-                # On values divided by powers of two (exact), so polyfit's squares neither underflow nor overflow
+                # On values divided by powers of two (exact) and centred, so polyfit's squares neither underflow nor
+                # overflow and a large offset such as 2**53 + 0..15 does not make the fit rank-deficient
                 sx, sy = st._unit_scale(xs), st._unit_scale(ys)
-                slope, icpt = np.polyfit(xs / sx, ys / sy, 1)
+                cx, cy = (xs / sx).mean(), (ys / sy).mean()
+                slope, icpt = np.polyfit(xs / sx - cx, ys / sy - cy, 1)
                 gx = np.linspace(xs.min(), xs.max(), 20)
-                ax.plot(gx, (icpt + slope * (gx / sx)) * sy, color=OKABE_ITO[5], lw=1.2)
+                ax.plot(gx, (cy + icpt + slope * (gx / sx - cx)) * sy, color=OKABE_ITO[5], lw=1.2)
             ax.set_xlabel(level_label(r.x), fontsize=8)
             ax.set_ylabel(level_label(r.y), fontsize=8)
             if r.n == 0:

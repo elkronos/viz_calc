@@ -1,5 +1,6 @@
 """Time charts: reading date columns, the range of dates they can draw, date windows and date axes."""
 
+import datetime
 import io
 import re
 import warnings
@@ -155,6 +156,22 @@ def test_dates_outside_1677_to_2262_draw_on_pandas_3_and_raise_a_clear_error_on_
     assert res.table["period_start"].dt.strftime("%Y-%m-%d").tolist() == [f"{p}-01" for p in periods]
     res = vc.calendar_heatmap(d, date="d", value="v")
     assert res.table["date"].dt.strftime("%Y-%m-%d").tolist() == dates
+
+
+@pytest.mark.parametrize("dtype", ["timestamp[s][pyarrow]", "timestamp[ms, tz=UTC][pyarrow]"])
+@pytest.mark.parametrize("chart", ["period_bars", "calendar_heatmap"])
+def test_arrow_timestamps_beyond_2262_draw_or_raise_a_clear_error(chart, dtype):
+    # pandas 2.0, and 2.1 for a column with a time zone, raised OutOfBoundsDatetime, which names no column
+    pytest.importorskip("pyarrow")
+    zone = datetime.timezone.utc if "tz=" in dtype else None
+    d = _frame(pd.Series([datetime.datetime(2500, 1, 15, tzinfo=zone), datetime.datetime(2500, 2, 15, tzinfo=zone)],
+                         dtype=dtype))
+    if not PANDAS_2:
+        getattr(vc, chart)(d, date="d", value="v")
+        return
+    with pytest.raises(ValueError, match="column 'd'") as error:
+        getattr(vc, chart)(d, date="d", value="v")
+    assert type(error.value) is ValueError  # OutOfBoundsDatetime subclasses ValueError
 
 
 @pytest.mark.parametrize("freq,limits", [

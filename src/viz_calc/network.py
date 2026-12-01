@@ -672,6 +672,9 @@ def sankey(
     fig.update_layout(title_text=title, font_size=12)
     inflow = safe_sum(flows[value], flows[target])
     outflow = safe_sum(flows[value], flows[source])
-    table = pd.DataFrame({"node": nodes, "inflow": [inflow.get(n, 0) for n in nodes],
-                          "outflow": [outflow.get(n, 0) for n in nodes]})
+    # get_indexer finds each node by its label; Series.get falls back to position on pandas 2 for an int node
+    # missing from an object index (a step 1 next to "b")
+    at_in, at_out = inflow.index.get_indexer(nodes), outflow.index.get_indexer(nodes)
+    table = pd.DataFrame({"node": nodes, "inflow": [inflow.iloc[i] if i >= 0 else 0 for i in at_in],
+                          "outflow": [outflow.iloc[i] if i >= 0 else 0 for i in at_out]})
     return VizResult(fig, None, table, {"flows": flows})
