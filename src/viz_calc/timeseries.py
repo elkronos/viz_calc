@@ -233,13 +233,20 @@ def _numeric_texts(values: Any) -> np.ndarray | None:
     return texts if all(isinstance(v, str) and _NUMERIC_DATE.match(v) for v in texts) else None
 
 
-def _one_reading(month: pd.Series | None, day: pd.Series | None, name: str, remedy: str = "") -> pd.Series | None:
+def _one_reading(read: Any, texts: Iterable[str], name: str, remedy: str = "") -> pd.Series | None:
     """The reading of numeric dates (``"05/01/2021"``): month first, or day first when only that reading fits.
 
-    *month* and *day* are the two readings, ``None`` where one fails. When
-    both fit but put the values in different orders, the column is
-    ambiguous and raises ``ValueError`` (*remedy* is added to the advice).
+    ``read(False)`` reads the values month first and ``read(True)`` day
+    first, each ``None`` where it fails. A reading is tried only when every
+    one of *texts* has a month, 1 to 12, in its place: pandas finds no one
+    format for some text (``"13/01/21"``) and reads it value by value,
+    turning round each value that does not fit. When both readings fit but
+    put the values in different orders, the column is ambiguous and raises
+    ``ValueError`` (*remedy* is added to the advice).
     """
+    texts = list(texts)
+    month = read(False) if all(_MONTH_THEN_DAY.match(v) for v in texts) else None
+    day = read(True) if all(_DAY_THEN_MONTH.match(v) for v in texts) else None
     if month is None:
         return day
     if day is not None and not np.array_equal(np.argsort(_instant(month).to_numpy(), kind="stable"),
@@ -326,10 +333,7 @@ def _dates(s: pd.Series, name: str, keep_tz: bool = False, dayfirst: bool | None
     if pd.api.types.is_datetime64_any_dtype(s):
         out = s
     elif dayfirst is None and (texts := _numeric_texts(values)) is not None:  # as animated_bubble reads its labels
-        out = attempt(s, dayfirst=False)
-        # A second number above 12 rules out reading day first: pandas would read month first again
-        if out is None or all(_DAY_THEN_MONTH.match(v) for v in texts):
-            out = _one_reading(out, attempt(s, dayfirst=True), name)
+        out = _one_reading(lambda first: attempt(s, dayfirst=first), texts, name)
     else:
         out = attempt(s, dayfirst=bool(dayfirst))
     if out is not None and out is not s:
@@ -981,7 +985,8 @@ def _has_year(label: str) -> bool | None:
 
 # Numeric dates that read either way round, day or month first: "05/01/2021", "5.1.21", "05-01-2021 10:00"
 _NUMERIC_DATE = re.compile(r"\s*\d{1,2}([/.-])\d{1,2}\1\d{2,4}(\D|$)")
-# One whose second number can be a month, 1 to 12
+# One whose first number, or whose second, can be a month, 1 to 12
+_MONTH_THEN_DAY = re.compile(r"\s*(0?[1-9]|1[0-2])[/.-]")
 _DAY_THEN_MONTH = re.compile(r"\s*\d{1,2}([/.-])(0?[1-9]|1[0-2])\1")
 
 
@@ -1005,9 +1010,10 @@ def _label_dates(labels: pd.Series, name: str) -> pd.Series | None:
         except ValueError:
             return None
 
-    when = read(dayfirst=False)
     if all(_NUMERIC_DATE.match(v) for v in labels):
-        when = _one_reading(when, read(dayfirst=True), name, " or make it an ordered Categorical")
+        when = _one_reading(read, labels, name, " or make it an ordered Categorical")
+    else:
+        when = read(dayfirst=False)
     if when is None:
         raise ValueError(f"column {name!r} reads as dates but not in one consistent format; use one format, "
                          "ideally ISO 8601 (YYYY-MM-DD), or make it an ordered Categorical")

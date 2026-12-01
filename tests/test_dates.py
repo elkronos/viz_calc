@@ -172,6 +172,23 @@ def test_numeric_dates_that_read_both_ways_in_one_order_are_read_month_first():
     assert [str(p) for p in res.table["period"]] == ["2021-01", "2021-02", "2021-03"]
 
 
+@pytest.mark.parametrize("dates", [["13/01/21", "05/02/21", "20/03/21"], ["05/02/21", "20/03/21", "13/01/21"]])
+@pytest.mark.parametrize("call", list(_DATE_CALLS.values()), ids=list(_DATE_CALLS))
+def test_numeric_dates_with_two_digit_years_that_read_only_day_first_are_read_day_first(call, dates):
+    # pandas finds no one format for them and reads each value on its own: "05/02/21" was 2 May next to 13 January,
+    # and the column then raised as if both readings fitted
+    res = call(_frame(dates))
+    read = sorted(res.table.select_dtypes("datetime").iloc[:, 0].dropna().dt.strftime("%Y-%m-%d"))
+    assert read[0] in ("2021-01-01", "2021-01-13") and read[-1].startswith("2021-03")
+    assert "2021-05" not in " ".join(read)
+
+
+def test_animated_bubble_plays_two_digit_day_first_dates_in_date_order():
+    d = pd.DataFrame({"t": ["05/02/21", "20/03/21", "13/01/21"], "x": 1.0, "y": 2.0, "s": 3.0})
+    assert vc.animated_bubble(d, time="t", x="x", y="y", size="s").info["frames"] == ["13/01/21", "05/02/21",
+                                                                                      "20/03/21"]
+
+
 @pytest.mark.parametrize("arrow", ["string[pyarrow]", "large_string"])
 def test_arrow_text_dates_follow_the_same_rules(arrow):
     pa = pytest.importorskip("pyarrow")
