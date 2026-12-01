@@ -332,7 +332,7 @@ def test_category_order_and_its_deprecated_alias_cannot_both_be_given():
     survey = datasets.survey()
     item = "Meetings are useful"
     levels = sorted(survey[item].dropna().unique())
-    with pytest.raises(TypeError, match="not both"):
+    with pytest.raises(TypeError, match="deprecated alias, and the two cannot both be given"):
         vc.stacked_percentages(survey, group="team", category=item, category_order=levels, category_order_=levels)
 
 

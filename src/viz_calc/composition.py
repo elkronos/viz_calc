@@ -324,8 +324,8 @@ def stacked_percentages(
         import warnings
 
         if category_order is not None:
-            raise TypeError("give category_order only; category_order_ is its deprecated alias: pass one or the "
-                            "other, not both")
+            raise TypeError("give category_order only; category_order_ is its deprecated alias, and the two cannot "
+                            "both be given")
         # stacklevel 3: past cleanup_on_error's wrapper to the caller's line
         warnings.warn("category_order_ is deprecated; use category_order", FutureWarning, stacklevel=3)
         category_order = category_order_
