@@ -525,18 +525,20 @@ def lollipop(
         check_numeric(data, y)
         check_finite(data, y)
         if stat == "sum":  # in float where an int64 sum could wrap around
-            agg = safe_sum(data[y], key, sort=True, dropna=False)
+            agg = safe_sum(data[y], key, sort=False, dropna=False)
         elif stat == "mean":  # correctly rounded, so a mean that equals threshold is not faded by rounding
-            agg = group_mean(data[y], key, sort=True, dropna=False)
+            agg = group_mean(data[y], key, sort=False, dropna=False)
         else:  # in float64 with NaN, also for nullable and Arrow columns
             values = pd.Series(data[y].to_numpy(dtype=float, na_value=np.nan), index=data.index)
-            agg = values.groupby(key, observed=True, dropna=False).median()
+            agg = values.groupby(key, sort=False, observed=True, dropna=False).median()
     elif y is not None:
-        agg = data[y].groupby(key, observed=True, dropna=False).count().astype(np.int64)
+        agg = data[y].groupby(key, sort=False, observed=True, dropna=False).count().astype(np.int64)
     else:
-        agg = data.groupby(key, observed=True, dropna=False).size()
+        agg = data.groupby(key, sort=False, observed=True, dropna=False).size()
     table = agg.rename("value").reset_index()
-    # category_order sorts levels of mixed types one type at a time; pandas' groupby orders them differently
+    # The groupbys keep the levels in the order they first appear, as pandas cannot sort a number against a date or
+    # a tuple against a number, and on pandas 3 warns when it sorts tuples next to text. category_order sorts levels
+    # of mixed types one type at a time.
     codes = level_codes(category_order(data[x]), table[x])
     table = table.iloc[np.argsort(np.where(codes < 0, len(table), codes), kind="stable")].reset_index(drop=True)
     if sort is not None:

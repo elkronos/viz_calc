@@ -626,6 +626,11 @@
   tuple as a list of values, so they failed with "Lengths of operands do not
   match", "Cannot broadcast np.ndarray with operand of type list" or "All arrays
   must be of the same length".
+- `lollipop` takes a column whose levels pandas cannot sort against each other,
+  such as numbers next to dates or tuples next to numbers; it failed with
+  pandas' "'<' not supported between instances of 'Timestamp' and 'int'". On
+  pandas 3 it also warned for tuples next to text ("Constructing a DataFrame
+  from a list of sequences with mismatched lengths is deprecated").
 - `circular_bar(inner_radius=)`, the `min_label=` of `donut_grid` and
   `stacked_percentages`, and `timeseries_fill(alpha=)` accept a `Fraction` or a
   `Decimal` and use it as a float: `inner_radius=Fraction(1, 2)` failed with

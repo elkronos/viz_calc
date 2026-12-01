@@ -158,6 +158,18 @@ def test_lollipop_orders_levels_of_mixed_types_as_category_order(stat):
     assert table["g"].tolist()[:4] == expected and len(table) == 5 and pd.isna(table["g"].iloc[4])
 
 
+@pytest.mark.parametrize("stat", ["mean", "median", "sum", "count"])
+def test_lollipop_orders_tuples_next_to_text_as_category_order(stat):
+    # pandas' sorted groupby gave an order that depended on the rows, and on pandas 3 warned when a tuple came first
+    levels = [("b", 1), "a", ("a", 1), "b"]
+    d = pd.DataFrame({"g": pd.Series(levels * 2, dtype=object), "y": np.ones(8)})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        for frame in (d, d[::-1]):
+            table = vc.lollipop(frame, x="g", y="y", stat=stat, sort=None).table
+            assert table["g"].tolist() == ["a", "b", ("a", 1), ("b", 1)]
+
+
 def test_float32_levels_read_with_their_own_digits():
     d = pd.DataFrame({"b": np.array([0.1, 0.2, 0.1, 0.3] * 15, dtype=np.float32), "y": np.arange(60.0)})
     assert category_order(d["b"]) == [np.float32(0.1), np.float32(0.2), np.float32(0.3)]
