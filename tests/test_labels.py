@@ -178,6 +178,9 @@ def test_float32_steps_and_stages_read_with_their_own_digits(dtype):
 
 # --- NumPy scalars in messages ----------------------------------------------------------------------------------------
 
+LATE = {"s": ["2024-01-31", "2024-02-28"], "e": ["2024-01-01", "2024-02-01"]}  # every end before its start
+
+
 @pytest.mark.parametrize(("draw", "text"), [
     (lambda: vc.lollipop(pd.DataFrame({"g": [1, 2, 3] * 4, "y": np.arange(12.0)}), x="g", y="y",
                          stat=np.str_("avg")), "got 'avg'"),
@@ -201,6 +204,12 @@ def test_float32_steps_and_stages_read_with_their_own_digits(dtype):
     (lambda: vc.ridgeplot(datasets.trial(), x="score", group="arm", bw_method=np.float64(-1.0)), "got -1.0"),
     (lambda: vc.lollipop(pd.DataFrame({"g": [1, 1, 2], "y": [1e308, 1e308, 1.0]}), x="g", y="y", stat="sum"),
      "the 'y' values of 1 add up"),
+    (lambda: vc.gantt(pd.DataFrame({"t": pd.Series([np.str_("a"), np.str_("b")], dtype=object), **LATE}), task="t",
+                      start="s", end="e"), "for task(s): ['a', 'b']"),
+    (lambda: vc.duration_plot(pd.DataFrame({"t": np.array([0.1, 0.2], dtype=np.float32), **LATE}), "t", "s", "e",
+                              "s", "e"), "for row(s): [0.1, 0.2]"),
+    (lambda: vc.gantt(pd.DataFrame({"t": pd.array([1, None], dtype="Int64"), **LATE}), task="t", start="s", end="e"),
+     "for task(s): [1, <NA>]"),
 ])
 def test_messages_show_numpy_scalars_as_python_values(draw, text):
     with pytest.raises(ValueError) as error:

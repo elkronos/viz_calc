@@ -24,6 +24,7 @@ from ._core import (
     AbbrevFormatter,
     VizResult,
     _plain,
+    _scalars,
     category_order,
     check_choice,
     check_cmap,
@@ -550,7 +551,7 @@ def gantt(
     tz = _timeline_columns(d, [start, end])
     bad = d[d[end] < d[start]]
     if len(bad):
-        raise ValueError(f"end is before start for task(s): {bad[task].tolist()}")
+        raise ValueError(f"end is before start for task(s): {_plain(_scalars(bad[task]))}")
     if today is not None:  # parsed before drawing, so a bad value fails early with a clear message
         try:
             t = pd.Timestamp.now(tz=tz) if isinstance(today, str) and today == "now" else pd.Timestamp(today)
@@ -644,7 +645,7 @@ def duration_plot(
     for s, e in ((start, end), (inner_start, inner_end)):
         bad = d[d[e] < d[s]]  # missing dates compare False, so empty inner windows pass
         if len(bad):
-            raise ValueError(f"{e!r} is before {s!r} for row(s): {bad[label].tolist()}")
+            raise ValueError(f"{e!r} is before {s!r} for row(s): {_plain(_scalars(bad[label]))}")
     if sort:
         d = d.sort_values(start, kind="stable")
     names = [level_label(v) for v in d[label]]
