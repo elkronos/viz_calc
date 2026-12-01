@@ -1272,8 +1272,9 @@ def group_mean(values: pd.Series, by: Any, sort: bool = False, dropna: bool = Tr
         v = x.to_numpy()
         rows = ~np.isnan(v) & ~np.isnan(codes)
         rows[rows] = mixed[codes[rows].astype(np.int64)]
-        order = np.argsort(codes[rows], kind="stable")
-        codes, v = codes[rows][order].astype(np.int64), v[rows][order]
+        rows = np.flatnonzero(rows)  # sorted row positions, so each column is gathered once
+        rows = rows[np.argsort(codes[rows], kind="stable")]
+        codes, v = codes[rows].astype(np.int64), v[rows]
         starts = np.flatnonzero(np.r_[True, codes[1:] != codes[:-1]])
         means[codes[starts]] = [exact_mean(part) for part in np.split(v, starts[1:])]
     return pd.Series(means, index=low.index, name=values.name)
