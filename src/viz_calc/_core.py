@@ -79,8 +79,9 @@ class VizResult:
         A tidy ``DataFrame`` holding the values that were drawn.
     info
         Extra results: tables (``DataFrame`` and ``Series``), test
-        statistics, the settings used, and objects such as the graph of
-        ``network_map`` or the animation of ``animated_bubble``.
+        statistics, objects such as the graph of ``network_map`` or the
+        animation of ``animated_bubble`` and, for some charts, the settings
+        used. A chart with nothing beyond its table returns an empty dict.
 
     A result can be pickled, figure included (for a cache or a process
     pool), with two exceptions: ``animated_bubble``'s ``info["animation"]``,
