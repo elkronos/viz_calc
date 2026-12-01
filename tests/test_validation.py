@@ -16,6 +16,7 @@ from viz_calc._core import (
     abbreviate,
     category_order,
     cleanup_on_error,
+    column_list,
     exact_mean,
     install_hint,
     level_label,
@@ -310,6 +311,46 @@ def test_order_and_levels_must_not_be_a_string(trial):
         vc.benchmark_bar(trial, x="arm", y="score", order="control")
     with pytest.raises(TypeError, match="levels must be a list"):
         vc.likert(datasets.survey(), items=["remote"], levels="yn")
+
+
+class _CountedText(str):
+    """A level or column name that counts how often it is compared for equality."""
+
+    compared = 0
+
+    def __eq__(self, other):
+        type(self).compared += 1
+        return str.__eq__(self, other)
+
+    __hash__ = str.__hash__
+
+
+@pytest.mark.parametrize("check", [
+    lambda names: category_order(pd.Series(names, dtype=object, name="g"), names[::-1], complete=True),
+    lambda names: column_list("columns", names, distinct=True),
+    lambda names: vc.likert(pd.DataFrame({"q": [names[0]]}), ["q"], levels=[*names, names[0]]),
+])
+def test_repeat_checks_compare_only_entries_that_hash_alike(check):
+    names = [_CountedText(f"level {i}") for i in range(400)]
+    _CountedText.compared = 0
+    try:
+        check(names)
+    except ValueError as exc:  # the likert call lists its first level twice
+        assert "repeats response option(s): ['level 0']" in str(exc)
+    assert _CountedText.compared < 4 * len(names)  # comparing every pair takes about 80,000
+
+
+@pytest.mark.parametrize("entries", [
+    [np.timedelta64(1, "D"), 1],  # NumPy finds these equal although they hash differently
+    [np.datetime64("2024-01-01"), __import__("datetime").date(2024, 1, 1)],
+    [[1], [1]],  # unhashable
+])
+def test_repeat_checks_still_find_entries_that_hash_differently(entries):
+    with pytest.raises(ValueError, match="repeats level"):
+        category_order(pd.Series(["a"], name="g"), entries)
+    if not isinstance(entries[0], list):
+        with pytest.raises(ValueError, match="repeats column"):
+            column_list("columns", entries, distinct=True)
 
 
 # --- datetime levels ------------------------------------------------------------------------------------------------

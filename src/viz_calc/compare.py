@@ -21,6 +21,7 @@ from ._core import (
     AbbrevFormatter,
     VizResult,
     _level_key,
+    _maybe_repeated,
     _plain,
     abbreviate,
     abbreviate_axes,
@@ -901,7 +902,8 @@ def likert(
     levels = [_level_key(lv) for lv in levels]  # a numpy.datetime64 misses the equal Timestamp on NumPy 1.x
     if len(levels) < 2:
         raise ValueError("levels needs at least two response options")
-    repeated = [lv for i, lv in enumerate(levels) if lv in levels[:i]]
+    may_repeat = _maybe_repeated(levels)
+    repeated = [lv for i, lv in enumerate(levels) if may_repeat(lv) and lv in levels[:i]]
     if repeated:
         raise ValueError(f"levels repeats response option(s): {_plain(list(dict.fromkeys(repeated)))}")
     reserved = [lv for lv in levels if isinstance(lv, str) and lv in ("item", "n", "net")]

@@ -9,9 +9,10 @@ import inspect
 import math
 import numbers
 import warnings
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from fractions import Fraction
 from typing import Any, ParamSpec, TypeVar
@@ -417,7 +418,8 @@ def column_list(name: str, columns: Any, distinct: bool = False, allow_none: boo
         raise TypeError(f"{name} must be a list of column names, got {type(columns).__name__}") from None
     if not allow_none and any(c is None for c in columns):
         raise ValueError(f"{name} contains None, which names no column; give column names only")
-    repeated = [c for i, c in enumerate(columns) if c in columns[:i]] if distinct else []
+    may_repeat = _maybe_repeated(columns) if distinct else None
+    repeated = [c for i, c in enumerate(columns) if may_repeat(c) and c in columns[:i]] if distinct else []
     if repeated:
         raise ValueError(f"{name} repeats column(s): {list(dict.fromkeys(repeated))}")
     return columns
@@ -934,7 +936,8 @@ def category_order(values: pd.Series, order: Sequence[Any] | None = None, comple
     own = {_level_key(p): p for p in present}
     if order is not None:
         order = list(order)
-        duplicated = sorted({str(o) for o in order if order.count(o) > 1})
+        may_repeat = _maybe_repeated(order)
+        duplicated = sorted({str(o) for o in order if may_repeat(o) and order.count(o) > 1})
         if duplicated:
             raise ValueError(f"order for {values.name!r} repeats level(s): {duplicated}")
         unknown = [o for o in order if _level_key(o) not in own]
@@ -1086,6 +1089,26 @@ def _level_key(value: Any) -> Any:
     if isinstance(value, np.timedelta64):
         return pd.Timedelta(value)
     return value
+
+
+def _maybe_repeated(values: Sequence[Any]) -> Callable[[Any], bool]:
+    """A test for the entries of *values* that may equal another entry: those whose ``_level_key`` occurs twice.
+
+    Values that compare equal also hash alike (``0``, ``0.0`` and ``False``; a ``numpy.datetime64`` and the equal
+    ``Timestamp`` once both are Timestamps), so the duplicate checks compare only these entries with the others and
+    stay linear for a list without repeats. Every entry may repeat if one cannot be hashed, or if a NumPy datetime
+    or timedelta is listed with other kinds of value: NumPy finds ``timedelta64(1, "D")`` equal to ``1`` and
+    ``datetime64("2024-01-01")`` equal to ``date(2024, 1, 1)``, which hash differently.
+    """
+    numpy_time = (np.datetime64, np.timedelta64)
+    if any(isinstance(v, numpy_time) for v in values) and not all(
+            isinstance(v, (*numpy_time, datetime, timedelta)) for v in values):
+        return lambda _value: True
+    try:
+        counts = Counter(map(_level_key, values))
+    except TypeError:  # an unhashable entry, such as a list
+        return lambda _value: True
+    return lambda value: counts[_level_key(value)] > 1
 
 
 def _plain(value: Any) -> Any:
