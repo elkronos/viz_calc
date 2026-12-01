@@ -654,3 +654,39 @@ def test_docs_deploy_replaces_gh_pages_with_one_commit(tmp_path):
         "|elkronos <130187349+elkronos@users.noreply.github.com>|elkronos|Publish docs for 0123456"]
     assert remote_git("ls-tree", "--name-only", "gh-pages").split() == [".nojekyll", "index.html"]
     assert remote_git("show", "gh-pages:index.html") == "new"
+
+
+def test_docs_deploy_leaves_a_newer_site_in_place(tmp_path):
+    # CI for an older commit can finish after CI for a newer one. The older run then publishes nothing, so the
+    # site it built cannot replace the newer one until the next push.
+    workflow = _docs_workflow()
+    bash, git = shutil.which("bash"), shutil.which("git")
+    if bash is None or git is None:
+        pytest.skip("bash or git is not installed")
+    remote = tmp_path / "remote.git"
+    subprocess.run([git, "init", "-q", "--bare", str(remote)], check=True)
+    env = {**os.environ, "HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1", "GITHUB_REPOSITORY": "owner/repo",
+           "TOKEN": "t0ken", "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": f"url.{remote.as_uri()}.insteadOf",
+           "GIT_CONFIG_VALUE_0": "https://x-access-token:t0ken@github.com/owner/repo.git"}
+
+    def git_in(where: Path, *args: str) -> str:
+        return subprocess.run([git, "-C", str(where), "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                              env=env, capture_output=True, text=True, check=True).stdout.strip()
+
+    source = tmp_path / "source"
+    git_in(tmp_path, "init", "-q", "-b", "main", str(source))
+    commits = []
+    for message in ("Older change", "Newer change"):
+        git_in(source, "commit", "-q", "--allow-empty", "-m", message)
+        commits.append(git_in(source, "rev-parse", "HEAD"))
+    git_in(source, "push", "-q", str(remote), "main")
+    script = _step_script(workflow, "Publish to gh-pages")
+    for sha, page in zip(reversed(commits), ("newer", "older"), strict=True):  # the newer run finishes first
+        (tmp_path / page / "site").mkdir(parents=True)
+        (tmp_path / page / "site" / "index.html").write_text(page, encoding="utf-8")
+        result = subprocess.run([bash, "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
+                                cwd=tmp_path / page, env={**env, "SHA": sha}, capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+    assert f"::notice::main is at {commits[1][:7]} now" in result.stdout
+    assert git_in(remote, "log", "--format=%s", "gh-pages").splitlines() == [f"Publish docs for {commits[1][:7]}"]
+    assert git_in(remote, "show", "gh-pages:index.html") == "newer"

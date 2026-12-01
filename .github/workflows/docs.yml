@@ -1,7 +1,8 @@
 name: Docs
 
 # Builds the documentation site and publishes it to the `gh-pages` branch once CI passes on a push to
-# `main`. Started by hand from `main`, it publishes the head of `main`.
+# `main`. Started by hand from `main`, it publishes the head of `main`. A run whose commit is no longer the
+# head of `main` when it would publish leaves the site as it is.
 # One-time setup: Settings -> Pages -> Build and deployment -> Source:
 # "Deploy from a branch", Branch: gh-pages, folder: / (root).
 
@@ -71,6 +72,13 @@ jobs:
           SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
           TOKEN: ${{ github.token }}
         run: |
+          # CI runs can finish out of order, and a run for an older commit would replace the newer site until the
+          # next push. Only the commit at the head of main publishes.
+          head=$(git ls-remote "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY.git" refs/heads/main | cut -f1)
+          if [ -n "$head" ] && [ "$head" != "$SHA" ]; then
+            echo "::notice::main is at ${head::7} now, so the site of ${SHA::7} is not published."
+            exit 0
+          fi
           # One commit without history, as `mkdocs gh-deploy --force --no-history` made it.
           cd site
           touch .nojekyll
