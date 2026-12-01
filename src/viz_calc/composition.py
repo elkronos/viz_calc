@@ -981,6 +981,14 @@ def bullet(
     return VizResult(fig, axes, table)
 
 
+def _members(values: Iterable[Any]) -> set[Any]:
+    """The members of one set for :func:`upset`: its values without the missing ones, by ``_level_key``."""
+    values = list(values)
+    if set(map(type, values)) <= {str, int, bool}:  # never missing, and each its own key
+        return set(values)
+    return {_level_key(e) for e in values if not (pd.api.types.is_scalar(e) and pd.isna(e))}
+
+
 @cleanup_on_error
 def upset(
     sets: Mapping[str, Iterable[Any]] | pd.DataFrame,
@@ -1053,14 +1061,19 @@ def upset(
             if bad:
                 raise ValueError(f"membership column {c!r} must hold True/False or 1/0 (missing = not a member); "
                                  f"found {bad[:5]}")
-        membership = pd.DataFrame({c: [bool(v) if pd.notna(v) else False for v in sets[c]] for c in sets.columns},
-                                  index=sets.index)
+        # bool() of each value, False where it is missing, column by column
+        membership = pd.DataFrame({c: np.where(sets[c].notna(), sets[c].to_numpy(dtype=object), False).astype(bool)
+                                   for c in sets.columns}, index=sets.index)
     else:
         # A missing value is not a member, as in a DataFrame (one shared NaN would be a fake common member).
         # A numpy.datetime64 and the equal Timestamp are one member (on NumPy 1.x they hash differently).
-        sets = {k: {_level_key(e) for e in v if not (pd.api.types.is_scalar(e) and pd.isna(e))} for k, v in sets.items()}
-        universe = sorted(set().union(*sets.values()), key=str)
-        membership = pd.DataFrame({k: [e in s for e in universe] for k, s in sets.items()}, index=universe)
+        sets = {k: _members(v) for k, v in sets.items()}
+        universe = list(set().union(*sets.values()))
+        position = {e: i for i, e in enumerate(universe)}
+        flags = {k: np.zeros(len(universe), dtype=bool) for k in sets}
+        for k, s in sets.items():
+            flags[k][[position[e] for e in s]] = True
+        membership = pd.DataFrame(flags)
     names = list(membership.columns)
     if not names:
         raise ValueError("need at least one set")
@@ -1070,16 +1083,20 @@ def upset(
     membership = membership[membership.any(axis=1)]
     if membership.empty:
         raise ValueError("upset needs at least one member; every set is empty")
-    combo = membership.apply(lambda r: tuple(r.to_numpy()), axis=1)
-    counts = combo.value_counts()
-    table = pd.DataFrame(list(counts.index), columns=names)
-    table["size"] = counts.to_numpy()
+    # Each element's intersection as a byte string, counted with np.unique: rows of one pattern pack to equal bytes.
+    flat = membership.to_numpy(dtype=bool)
+    packed = np.ascontiguousarray(np.packbits(flat, axis=1))
+    _, first, counts = np.unique(packed.view(np.dtype((np.void, packed.shape[1]))).ravel(), return_index=True,
+                                 return_counts=True)
+    table = pd.DataFrame(flat[first], columns=names)
+    table["size"] = counts.astype(np.int64)
     table["degree"] = select_columns(table, names).sum(axis=1)  # by label: False/True set names are not a mask
     table = table[table["size"] >= min_size]
     # Ties in size and degree are broken by the positions of the member sets, so the intersections kept and their
-    # order do not depend on the order of the rows (value_counts lists ties in order of first appearance).
+    # order do not depend on the order of the rows.
     members = [tuple(np.flatnonzero(row)) for row in select_columns(table, names).to_numpy(dtype=bool)]
-    rank = sorted(range(len(table)), key=lambda j: (-table["size"].iat[j], -table["degree"].iat[j], members[j]))
+    size, degree = table["size"].to_numpy(), table["degree"].to_numpy()
+    rank = sorted(range(len(table)), key=lambda j: (-size[j], -degree[j], members[j]))
     table = table.iloc[rank].reset_index(drop=True)
     if max_intersections is not None:  # keep the largest intersections, then apply the requested display order
         table = table.head(max_intersections)
@@ -1101,12 +1118,17 @@ def upset(
     ax_bar.set_ylabel("Intersection size")
     ax_bar.spines[["top", "right", "bottom"]].set_visible(False)
     ax_bar.tick_params(axis="x", bottom=False, labelbottom=False)
+    # Autoscaling is off while the columns are added: each scatter call would otherwise gather the sticky edges of
+    # every artist before it, which is quadratic in the number of intersections. The limits come from the same data
+    # limits once it is back on.
+    ax_mat.set_autoscale_on(False)
     for j, row in enumerate(select_columns(table, names).to_numpy()):
         on = [i for i, member in enumerate(row) if member]
         ax_mat.scatter([j] * k, range(k), s=60, color=foreground(ax_mat, "#dddddd"), zorder=1)
         ax_mat.scatter([j] * len(on), on, s=60, color=color, zorder=2)
         if len(on) > 1:
             ax_mat.plot([j, j], [min(on), max(on)], color=color, lw=2, zorder=1)
+    ax_mat.set_autoscale_on(True)
     ax_mat.set_yticks(range(k), [level_label(nme) for nme in names])
     ax_mat.tick_params(axis="y", left=False, labelleft=False)
     ax_mat.set_xticks([])
