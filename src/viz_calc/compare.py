@@ -95,7 +95,9 @@ def _threshold(values: pd.Series, threshold: Any) -> tuple[float, float]:
     if threshold == "median":
         return float(np.median(v)), 0.0
     thr, scale = exact_mean(v), float(np.mean(np.abs(v)))
-    tie = 4 * float_eps(values)  # _TIE for float64 values; float32 or float16 ones carry more rounding
+    # Rounding in the float64 arithmetic plus one machine epsilon of the values' own precision: a float32 or float16
+    # value sits up to half a spacing from its decimal value.
+    tie = 4 * np.finfo(float).eps + float_eps(values)
     return thr, (tie * scale if np.isfinite(thr) and np.isfinite(scale) else 0.0)
 
 
@@ -404,7 +406,7 @@ def benchmark_bar(
     groups = category_order(data[x], order)
     thr, tol = _threshold(data[y][_drawn_rows(data[x], groups)], threshold)
     rows = []
-    group_tie = 4 * float_eps(data[y])  # _TIE for float64 values
+    group_tie = 4 * np.finfo(float).eps + float_eps(data[y])  # as in _threshold
     for g in groups:
         s = data[y][level_mask(data[x], g)].dropna().to_numpy(float)
         m, lo, hi = st.mean_ci(s, level)

@@ -86,8 +86,8 @@ def _at_or_above(values: np.ndarray, centre: float, kind: str, eps: float = np.f
     own rounding.
     """
     scale = float(np.mean(np.abs(values))) if kind == "mean" else abs(centre)
-    eps = eps if kind == "mean" else np.finfo(float).eps  # a median of float32 values is exact in float64
-    return values >= centre - (4 * eps * scale if np.isfinite(scale) else 0.0)
+    extra = eps if kind == "mean" and eps > np.finfo(float).eps else 0.0  # a float32 median is exact in float64
+    return values >= centre - ((4 * np.finfo(float).eps + extra) * scale if np.isfinite(scale) else 0.0)
 
 
 def _draw_matrix(ax: Axes, mat: np.ndarray, labels: list[str], triangle: str, vlim: float, cmap: str,

@@ -944,6 +944,16 @@ def test_lower_precision_values_just_below_a_threshold_stay_below():
     assert (pd.Series(d["y"]) >= 0.7).sum() == 2  # as pandas counts them
 
 
+@pytest.mark.parametrize("dtype, low", [("float16", 10.7421875), ("float32", 10.762496948242188)])
+def test_lower_precision_values_a_few_spacings_below_the_mean_stay_below(dtype, low):
+    y = np.array([low, 9.0, 12.5, 10.0, 11.0, 11.3125], dtype=dtype)
+    d = pd.DataFrame({"g": ["a"] * 3 + ["b"] * 3, "y": y})
+    expected = vc.centered_bar(d.astype({"y": "float64"}), x="g", y="y").table["n_above"].tolist()
+    assert vc.centered_bar(d, x="g", y="y").table["n_above"].tolist() == expected == [1, 2]
+    p = pd.DataFrame({"x": y, "y": [1.0, 2, 3, 4, 5, 7]})
+    assert vc.quadrant_plot(p, x="x", y="y").table["n"].tolist() == [2, 1, 2, 1]
+
+
 @pytest.mark.parametrize("stat", ["mean", "median"])
 @pytest.mark.parametrize("dtype", ["float32", "Float32", "float16"])
 def test_lollipop_compares_float32_values_with_threshold_in_their_precision(stat, dtype):
