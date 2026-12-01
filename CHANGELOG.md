@@ -286,6 +286,35 @@
 - `stats.compare_correlations_test` raises a `ValueError` for a correlation
   outside [-1, 1] (beyond rounding) or infinite, which it clipped to 0.999999
   (`r1=1.5` gave z = 48 and p = 0). A missing correlation still gives NaN.
+- Text dates without a year, such as `"1/2"`, `"Jan 5"` or `"9am"`, raise the
+  same `ValueError` on every pandas version in `period_bars`, `timeseries_fill`,
+  `calendar_heatmap`, `gantt` and `duration_plot`, naming the first such value
+  and its row ("column 'date' holds dates without a year, such as '1/2' (row
+  0)"). pandas 3 read them as year 1: `calendar_heatmap`, `gantt` and
+  `duration_plot` drew them in 0001, `period_bars` failed with
+  `OutOfBoundsDatetime` and `timeseries_fill` inside Matplotlib's date
+  converter, while pandas 2 refused the column with advice to use one format.
+  Time-only text such as `"12:30"` still reads as today's date, on every pandas
+  version.
+- `gantt(today=...)` refuses numbers. `pd.Timestamp` read `today=2024` as 2024
+  nanoseconds after 1970, so the line went to 1970-01-01 and the axis stretched
+  from 1967 to 2027; a float such as `1.7e18` landed silently in 2023.
+- `duration_plot` raises a `ValueError` naming the rows whose inner window
+  starts before the row's window or ends after it. Such rows gave an
+  `inner_share` above 1 (7.32 for an inner window wholly before its window). An
+  inner window that reuses `start` and `end`, or is missing, is accepted as
+  before.
+- `gantt` and `duration_plot` report `info["missing_start_or_end"]`, the number
+  of rows whose start or end is missing (0 when there are none). Such rows are
+  drawn as before, keeping their row without the bar of that window
+  (`duration_plot` still draws their inner window) and with a missing
+  `duration_days` or `outer_days`; nothing said so before. When no row has
+  both a start and an end, the chart raises instead.
+- `import viz_calc` no longer imports `scipy.stats`, which was about half of the
+  import time with SciPy 1.17 and a third with SciPy 1.11. SciPy's statistics
+  are imported the first time a chart or a `viz_calc.stats` function needs them,
+  and importing one module such as `viz_calc.datasets` no longer loads them
+  either. Results are unchanged.
 
 ### Fixed
 - `datasets.sales()` and `calendar_heatmap` read `DatetimeIndex.day_of_week`
@@ -728,7 +757,9 @@
 - Error messages show NumPy scalars as plain values on NumPy 2 (`got 'avg'`,
   `got 95.0`, `[2.0, nan, 9.0]`, `['red', 'blue', 'green']`), as on NumPy 1,
   instead of `np.str_('avg')` and `np.float64(95.0)`; the new colour, colormap,
-  seed, threshold, `bw_method` and overflowing-sum messages do too.
+  seed, threshold, `bw_method`, overflowing-sum and date messages do too (a
+  date that does not parse is named with its row label, such as "(row 12)",
+  and `gantt` reports a numeric `today` as "got 2024").
   `stats.mean_ci` returns its interval limits, and
   `stats.compare_correlations_test` its z and p for single numbers, as Python
   floats, as `stats.wilson_ci` does; they were `numpy.float64`.
@@ -789,6 +820,62 @@
   with one value per group warned twice about an all-NaN axis and `lollipop`
   warned "converting a masked element to nan" for a group whose values are all
   missing.
+- A date column that does not parse raises an error naming its first failing
+  value, its row label and why it fails: "'2024-13-01' (row 2) does not read as
+  a date", "'01/05/2024' (row 1) is not in the format of the other values", or,
+  on pandas 2, "'9999-12-31' (row 1) is outside the dates pandas 2.0.3 can read,
+  1677-09-21 to 2262-04-11". Text other than ISO 8601 that mixes UTC offsets,
+  such as "01/03/2024 10:00 +01:00" next to "01/04/2024 10:00 +02:00", gets "its
+  values do not all have the same UTC offset, and different offsets are read
+  only from ISO 8601 text". pandas' own error is chained. The message asked for
+  "one consistent format, ideally ISO 8601" in every case, also for an ISO 8601
+  column with one impossible date. A column of booleans or durations is named by
+  its type, and a `Period` column gets "holds periods (period[D]), not dates;
+  convert them first, e.g. data['start'].dt.to_timestamp()".
+- pandas' "Could not infer format, so each element will be parsed individually"
+  `UserWarning` no longer reaches the user from the time charts. The warning
+  that a column is read day first ("Parsing dates in %d/%m/%Y format") is kept.
+- `period_bars` drew nothing for dates before 1677-09-21 or after 2262-04-11: it
+  failed with `OutOfBoundsDatetime` (or `OverflowError: Overflow in int64
+  addition` for April 2262 on pandas 3). On pandas 3 it now draws them, as
+  `calendar_heatmap` already did. On pandas 2, which times periods and the days
+  of a calendar in nanoseconds, both raise a `ValueError` naming what they can
+  draw instead of `OutOfBoundsDatetime`: whole periods from 1677-09-22 to
+  2262-04-10 for days, 1677-10 to 2262-03 for months, and so on, and calendar
+  years 1678 to 2261. `gantt`, `duration_plot` and `timeseries_fill` draw a
+  `datetime64[s]` column beyond that range on every pandas version, as before.
+- Date axes whose day ticks span several months (`gantt`, `duration_plot`,
+  `period_bars`, `timeseries_fill`) named only the last tick's month in the
+  corner: the gallery's January-to-May `gantt` read "2024-May", and its first
+  tick "15" named no month. The corner now names the year ("2024", or
+  "2023–2024" across a new year) and the first tick its month ("Jan 15"). Axes
+  within one month or one day, and axes with month or year ticks, keep
+  Matplotlib's labels.
+- Exact Spearman p-values (at most 9 complete pairs) listed all 9! = 362,880
+  pairings for every new pair of tie patterns, about 28 MB and 15 to 40 ms each,
+  so tied data such as Likert items or counts were slow: a Spearman
+  `correlogram` of 80 tied 9-row columns took 50 to 70 s, 14 to 30 times as long
+  as the Pearson one. The pairings are now counted by dynamic programming over
+  the positions still free per tied value, about a millisecond per tie pattern
+  (about 10 ms once per n without ties), and that correlogram takes about 7 s,
+  1.3 to 2.5 times as long as Pearson's. Every p-value is unchanged.
+- Weighted betweenness in `network_map` tested the edges in Python once or twice
+  per source after Dijkstra; those tests now run as array operations, once per
+  source. Where most nodes reach each other, betweenness takes about half the
+  time with integers and other exactly stored weights, and a third with other
+  floats. On a 5,000-row edge list (1,249 nodes, 3,604 edges) the whole call
+  takes about 14 s instead of 24 s with integer weights and 12 s instead of 22 s
+  with shares such as `count/438`; the layout is most of the rest. On a graph of
+  many small components, where each source reaches only a few nodes, betweenness
+  takes longer than before (1.6 s instead of 0.1 s for 3,000 separate edges), a
+  small part of the 90 s the layout takes there. Betweenness values are
+  identical to the last bit, and so are the table, `info` and the figure.
+- `waffle` recomputed the axes' data limits from every tile it drew, most of the
+  time on a large grid. Only the corner tiles update them now, so a 50 x 50 grid
+  is built in 0.3 to 0.4 s instead of 1.2 s and a 150 x 150 grid in 5 s instead
+  of 12 to 13 s; saving it takes as long as before. The tiles, their order, the
+  data limits (also after `relim()`) and the saved PNG and SVG files are
+  unchanged.
 
 ### Documentation
 - The `to_pptx` docstring and the walkthroughs point to the install section
@@ -875,6 +962,14 @@
   works: every |r| above 0.999999, not only ±1, is treated as 0.999999.
 - docs/methodology.md lists the charts whose group means are correctly rounded
   and the statistics that rescale by a power of two.
+- The time walkthrough says that text dates must name their year, how a column
+  that does not parse is reported, that a `Period` column needs
+  `.dt.to_timestamp()`, which dates `period_bars` and `calendar_heatmap` draw on
+  pandas 2, and how `gantt` and `duration_plot` treat a numeric `today`, an
+  inner window outside its row and rows missing a start or end. The gallery
+  images of `gantt` and `duration_plot` show the new date axis labels.
+- The methodology page says how the exact Spearman p-value counts the pairings
+  and how long a table takes.
 
 ### Development
 - CI also runs every Monday against the newest dependency releases, and can be
@@ -932,6 +1027,16 @@
   rounded group means, extreme magnitudes, printed numbers and warnings. The
   `radar` test that pinned pandas' own float mean now pins the exact mean, and
   the pd.NA test of `compare_correlations_test` passes valid correlations.
+- The cached exact Spearman tables are read-only, so code that changed one in
+  place can no longer corrupt every later exact p-value in the process.
+- `test_betweenness_arithmetic_choice` checks exact arithmetic above the old
+  2,000-edge limit on 2,050 edges between 92 nodes instead of 800, and takes
+  under a second instead of 5 to 10 s, about a tenth of the suite.
+- Tests check that importing `viz_calc` or `viz_calc.datasets` does not load
+  `scipy.stats`, that exact Spearman p-values at n = 8 and 9 equal the share of
+  all n! pairings and that the null is counted without listing them, that
+  weighted betweenness adds each edge length once per source in Python, and that
+  `waffle` takes its data limits from three tiles.
 
 ## 1.1.0
 
