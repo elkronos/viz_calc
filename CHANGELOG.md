@@ -304,8 +304,8 @@
 - `profile_scatters` and `quadrant_plot(standardize=False)` let NumPy's
   "Polyfit may be poorly conditioned" warning through for values with a large
   offset next to a small spread, such as the int64 values 2⁵³ + 0 to 15 or
-  10¹⁵ + 0 to 15. The trend line is now fitted on values centred on their
-  midrange, which gives the same line up to rounding.
+  10¹⁵ + 0 to 15. The trend line is now fitted on centred values, which gives
+  the same line up to rounding.
 - `centered_bar(threshold="mean")` and `quadrant_plot(center="mean")` compared
   integers far from zero with a float64 mean and a rounding tolerance that spans
   whole units from about 2⁵⁰: `centered_bar` counted all of 2⁵⁰ + 0, 1 and 2 at
