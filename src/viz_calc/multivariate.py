@@ -339,8 +339,9 @@ def radar(
     if normalize != "none":
         ref = raw
         if normalize == "data":  # the range of the rows drawn: a group left out of *order* does not count
+            # An empty *rest* is left out: pandas 2.1 to 2.3 warn about concatenating empty entries
             ref = pd.concat([_floats(grouped.min()).reindex(groups), _floats(grouped.max()).reindex(groups),
-                             _floats(rest)])
+                             *([_floats(rest)] if len(rest) else [])])
         lo, span = ref.min(), (ref.max() - ref.min()).replace(0, np.nan)
         scaled = (raw - lo) / span
         flat = [m for m in metrics if pd.isna(span[m])]  # metric has one value only: put groups mid-scale
