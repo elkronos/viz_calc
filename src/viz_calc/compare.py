@@ -81,6 +81,16 @@ def _drawn_rows(values: pd.Series, groups: Sequence[Any]) -> np.ndarray:
     return drawn
 
 
+def _tie(values: pd.Series) -> float:
+    """Relative tie tolerance around a mean of *values*: 4 float64 epsilons, plus one epsilon of float32 or float16.
+
+    The storage epsilon counts only where it is wider than float64's, as in
+    correlation._at_or_above, so the charts classify the same values alike.
+    """
+    eps = float_eps(values)
+    return 4 * np.finfo(float).eps + (eps if eps > np.finfo(float).eps else 0.0)
+
+
 def _threshold(values: pd.Series, threshold: Any) -> tuple[float, float]:
     """``(value, tie tolerance)`` for a valid *threshold* option: a number, or ``"mean"``/``"median"`` of *values*.
 
@@ -98,9 +108,9 @@ def _threshold(values: pd.Series, threshold: Any) -> tuple[float, float]:
     if threshold == "median":
         return float(np.median(v)), 0.0
     thr, scale = exact_mean(v), float(np.mean(np.abs(v)))
-    # Rounding in the float64 arithmetic plus one machine epsilon of the values' own precision: a float32 or float16
-    # value sits up to half a spacing from its decimal value.
-    tie = 4 * np.finfo(float).eps + float_eps(values)
+    # Rounding in the float64 arithmetic, plus one machine epsilon of float32 or float16 storage: such a value sits up
+    # to half a spacing from its decimal value.
+    tie = _tie(values)
     return thr, (tie * scale if np.isfinite(thr) and np.isfinite(scale) else 0.0)
 
 
@@ -412,7 +422,7 @@ def benchmark_bar(
     groups = category_order(data[x], order)
     thr, tol = _threshold(data[y][_drawn_rows(data[x], groups)], threshold)
     rows = []
-    group_tie = 4 * np.finfo(float).eps + float_eps(data[y])  # as in _threshold
+    group_tie = _tie(data[y])  # as in _threshold
     for g in groups:
         s = data[y][level_mask(data[x], g)].dropna().to_numpy(float)
         m, lo, hi = st.mean_ci(s, level)

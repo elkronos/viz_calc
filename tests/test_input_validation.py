@@ -1149,6 +1149,15 @@ def test_lower_precision_values_just_below_a_threshold_stay_below():
     assert (pd.Series(d["y"]) >= 0.7).sum() == 2  # as pandas counts them
 
 
+def test_float64_values_get_the_same_tie_around_the_mean_in_every_chart():
+    u = 2.0 ** -53
+    v = np.array([1 - 9 * u, 1 - u, 1 + 6 * u, 1 + 4 * u])  # exact mean 1; the first value 4.5 epsilons below it
+    n_above = vc.centered_bar(pd.DataFrame({"g": ["a"] * 4, "y": v}), x="g", y="y").table["n_above"].tolist()
+    table = vc.quadrant_plot(pd.DataFrame({"x": v, "y": [1.0, 2, 3, 4]}), x="x", y="y").table
+    high_x = sum(n for q, n in zip(table["quadrant"], table["n"]) if q.startswith("high x"))
+    assert n_above == [high_x] == [3]
+
+
 @pytest.mark.parametrize("dtype, low", [("float16", 10.7421875), ("float32", 10.762496948242188)])
 def test_lower_precision_values_a_few_spacings_below_the_mean_stay_below(dtype, low):
     y = np.array([low, 9.0, 12.5, 10.0, 11.0, 11.3125], dtype=dtype)
@@ -1157,6 +1166,16 @@ def test_lower_precision_values_a_few_spacings_below_the_mean_stay_below(dtype, 
     assert vc.centered_bar(d, x="g", y="y").table["n_above"].tolist() == expected == [1, 2]
     p = pd.DataFrame({"x": y, "y": [1.0, 2, 3, 4, 5, 7]})
     assert vc.quadrant_plot(p, x="x", y="y").table["n"].tolist() == [2, 1, 2, 1]
+
+
+def test_float64_values_a_few_epsilons_below_the_mean_are_classified_alike():
+    eps = np.finfo(float).eps
+    x = np.array([1 - 9 * eps / 2, 0.5 + 9 * eps / 2, 1.0, 1.5, 2.0, 0.0])  # mean exactly 1; the first 4.5 eps below
+    d = pd.DataFrame({"g": list("abcdef"), "x": x, "y": [1.0, 2, 3, 4, 5, 6]})
+    assert vc.centered_bar(d, x="g", y="x").table["n_above"].iloc[0] == 0
+    assert vc.quadrant_plot(d, x="x", y="y", standardize=False).table.set_index("quadrant").loc["low x, low y", "n"] == 2
+    b = pd.DataFrame({"g": list("abcdef"), "x": [1 - 17 * eps / 2, 0.5 + 17 * eps / 2, 1.0, 1.5, 2.0, 0.0]})
+    assert vc.benchmark_bar(b, x="g", y="x", classify="mean").table["status"].iloc[0] == "below"
 
 
 @pytest.mark.parametrize("stat", ["mean", "median"])
