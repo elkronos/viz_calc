@@ -214,19 +214,25 @@ def _holds_periods(s: pd.Series) -> bool:
 def _period_times(s: pd.Series, name: str, end: bool) -> pd.Series | None:
     """The start of each period of a column of Periods, or with *end* its end; ``None`` for other columns.
 
-    The end of a period is the instant the next one starts, so the periods
-    2024-01 to 2024-03 span three whole months.
+    The end of a period is the instant its last day, hour or other unit
+    ends, so the periods 2024-01 to 2024-03 span three whole months.
     """
     if not _holds_periods(s):
         return None
-    periods = s if isinstance(s.dtype, pd.PeriodDtype) else pd.Series(pd.PeriodIndex(s.to_numpy(dtype=object)),
-                                                                        index=s.index)
-    try:
-        return (periods + 1 if end else periods).dt.start_time
-    except pd.errors.OutOfBoundsDatetime as exc:  # pandas 2 times periods in nanoseconds
-        raise ValueError(f"column {name!r} holds periods from {periods.min()} to {periods.max()}, but pandas "
-                         f"{pd.__version__} reads only dates from {pd.Timestamp.min:%Y-%m-%d} to "
-                         f"{pd.Timestamp.max:%Y-%m-%d}") from exc
+    with warnings.catch_warnings():
+        # pandas 2.1 and later warn at each use of a business-day period, as they did when the column was made
+        warnings.filterwarnings("ignore", r"PeriodDtype\[B\] is deprecated", FutureWarning)
+        periods = s if isinstance(s.dtype, pd.PeriodDtype) else pd.Series(pd.PeriodIndex(s.to_numpy(dtype=object)),
+                                                                            index=s.index)
+        try:
+            if not end:
+                return periods.dt.start_time
+            last = periods.dt.end_time  # the period's last instant in its unit; the next instant is its end
+            return last + pd.Timedelta(1, unit=np.datetime_data(last.dtype)[0])
+        except pd.errors.OutOfBoundsDatetime as exc:  # pandas 2 times periods in nanoseconds
+            raise ValueError(f"column {name!r} holds periods from {periods.min()} to {periods.max()}, but pandas "
+                             f"{pd.__version__} reads only dates from {pd.Timestamp.min:%Y-%m-%d} to "
+                             f"{pd.Timestamp.max:%Y-%m-%d}") from exc
 
 
 # Text that pandas reads as a missing date
@@ -295,7 +301,7 @@ def _dates(s: pd.Series, name: str, keep_tz: bool = False, dayfirst: bool | None
     would read as year-day-month with ``dayfirst=True``.
 
     A column of Periods is read as the start of each period, or with
-    ``period_end=True`` as its end (the start of the next period).
+    ``period_end=True`` as its end (the instant its last unit ends).
 
     A column that does not parse raises a ``ValueError`` naming its first
     value that fails, with its row label, and why it fails. Text dates
@@ -804,8 +810,8 @@ def gantt(
     ``duration_days``; ``info["missing_start_or_end"]`` counts them. No
     column may be named ``"duration_days"``, which names the table's own
     column. A ``Period`` in *start* stands for the start of its period, and
-    one in *end* for its end, the start of the next period, so a task from
-    the period 2024-01 to the period 2024-03 lasts 91 days.
+    one in *end* for its end, the instant its last unit ends, so a task
+    from the period 2024-01 to the period 2024-03 lasts 91 days.
     """
     check_dataframe(data, [task, start, end, group])
     check_choice("sort", sort, [True, False])
@@ -898,8 +904,8 @@ def duration_plot(
     for the whole period). No column may be named ``"outer_days"``,
     ``"inner_days"`` or ``"inner_share"``, which name the table's own
     columns. A ``Period`` stands for the start of its period in *start* and
-    *inner_start*, and for its end (the start of the next period) in *end*
-    and *inner_end*.
+    *inner_start*, and for its end (the instant its last unit ends) in
+    *end* and *inner_end*.
 
     Parameters
     ----------

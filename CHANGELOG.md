@@ -339,8 +339,9 @@
   redrawn with the note.
 - The time charts read `Period` columns: a period stands for its start, and in
   the `end` and `inner_end` columns of `gantt` and `duration_plot` for its end
-  (the start of the next period), so a task from the period `2024-01` to the
-  period `2024-03` lasts 91 days. A `period[M]` column raised a `ValueError`,
+  (the instant its last day, month or other unit ends; a business day ends that
+  day, so Friday does not run to Monday), so a task from the period `2024-01` to
+  the period `2024-03` lasts 91 days. A `period[M]` column raised a `ValueError`,
   while the same periods as objects or in a `Categorical` were read as their
   start in every role: a task from the period `2024-02` to the period `2024-02`
   lasted 0 days, and now lasts 29. A task whose end period comes before its

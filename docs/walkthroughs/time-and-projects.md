@@ -14,8 +14,8 @@ return with `dtype_backend="pyarrow"`, `Period` values, or text in one
 consistent format, ideally ISO 8601 (`2024-03-15`, `2024-03-15 09:30+01:00`).
 A `Period` stands for the start of its period, except in the `end` and
 `inner_end` columns of `gantt` and `duration_plot`, where it stands for the
-end of its period (the start of the next one): a task from the period
-`2024-01` to the period `2024-03` lasts 91 days. `timeseries_fill`, `gantt`
+end of its period (the instant its last day, month or other unit ends): a
+task from the period `2024-01` to the period `2024-03` lasts 91 days. `timeseries_fill`, `gantt`
 and `duration_plot` keep time zones, so text that mixes values with and
 without a UTC offset raises a `ValueError` instead of guessing the missing
 offsets. A time zone name that pandas does not recognise

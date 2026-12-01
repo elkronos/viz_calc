@@ -327,6 +327,31 @@ def test_days_as_periods_count_both_ends():
     assert vc.gantt(d, task="t", start="s", end="e").table["duration_days"].tolist() == [3.0]
 
 
+@pytest.mark.parametrize("form", ["object", "period", "category"])
+def test_business_day_periods_give_no_warning_and_a_friday_ends_that_day(form):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", FutureWarning)  # pandas 3 warns when a business-day period is made
+        days = pd.Series([pd.Period("2024-01-03", "B"), pd.Period("2024-01-05", "B")])
+        days = {"object": days.astype(object), "period": days, "category": days.astype("category")}[form]
+    d = pd.DataFrame({"t": ["wed", "fri"], "s": days, "e": days})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        t = vc.gantt(d, task="t", start="s", end="e", sort=False).table
+        vc.period_bars(d.assign(v=1.0), date="s", value="v", freq="day")
+    assert t["duration_days"].tolist() == [1.0, 1.0]
+
+
+def test_business_day_periods_read_without_a_warning_and_end_with_their_day():
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", FutureWarning)  # pandas 3 warns when the column is made
+        day = pd.Series([pd.Period("2024-01-05", "B")], dtype=object)
+    d = pd.DataFrame({"t": ["x"], "s": day, "e": day})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        t = vc.gantt(d, task="t", start="s", end="e").table
+    assert t["duration_days"].iloc[0] == 1
+
+
 def test_periods_beyond_the_range_of_pandas_2_are_named():
     d = _frame(pd.period_range("1500-01", periods=3, freq="M"))
     if not PANDAS_2:
