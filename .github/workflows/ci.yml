@@ -23,8 +23,11 @@ jobs:
   test:
     # A label keeps a job's name the same when its pins change.
     name: test (${{ matrix.python }}${{ matrix.label && format(', {0}', matrix.label) || '' }})
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os || 'ubuntu-latest' }}
     timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash  # Git Bash on Windows, so every step runs the same script on each system
     strategy:
       fail-fast: false
       matrix:
@@ -33,11 +36,13 @@ jobs:
           - python: "3.10"
             label: minimum versions
             deps: "numpy==1.24.1 pandas==2.0.0 matplotlib==3.7.0 scipy==1.11.1 networkx==3.2 plotly==5.15.0 python-pptx==0.6.21 python-dateutil==2.8.2 pytest==7.0.0"
+            # Only the dev extra: the image extra needs plotly 6.1.1 or later.
+            extras: dev
           # The pandas 2.2 line, with the NumPy, Matplotlib and SciPy releases of its time.
           - python: "3.11"
             label: pandas 2.2
             deps: "pandas==2.2.3 numpy==2.0.2 matplotlib==3.9.4 scipy==1.14.1"
-          # Core dependencies only, so the tests of networkx, plotly and python-pptx features must skip.
+          # Core dependencies only, so the tests of networkx, plotly, python-pptx and kaleido features must skip.
           - python: "3.13"
             label: no extras
             extras: none
@@ -45,6 +50,13 @@ jobs:
           - python: "3.12"
           - python: "3.13"
           - python: "3.14"
+          # The newest releases and every extra on the other two systems.
+          - python: "3.13"
+            os: windows-latest
+            label: windows
+          - python: "3.13"
+            os: macos-latest
+            label: macos
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -64,13 +76,13 @@ jobs:
           else
             if [ -n "${{ matrix.deps }}" ]; then pip install ${{ matrix.deps }}; fi
             # Every job lints with this ruff release, the floor of the dev extra in pyproject.toml.
-            pip install -e ".[dev]" ruff==0.17.5 ${{ matrix.deps }}
+            pip install -e ".[${{ matrix.extras || 'dev,image' }}]" ruff==0.17.5 ${{ matrix.deps }}
           fi
       - name: Check that no optional dependency is installed
         if: matrix.extras == 'none'
         run: >-
           python -c "import importlib.util, sys;
-          found = [m for m in ('networkx', 'plotly', 'pptx') if importlib.util.find_spec(m)];
+          found = [m for m in ('networkx', 'plotly', 'pptx', 'kaleido') if importlib.util.find_spec(m)];
           sys.exit(f'installed: {found}' if found else 0)"
       - name: Lint
         if: matrix.extras != 'none'
@@ -80,6 +92,113 @@ jobs:
       - name: Build gallery
         if: matrix.extras != 'none'
         run: python examples/gallery.py
+
+  # The site builds without warnings for every change, as the Docs workflow builds it before publishing.
+  docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install
+        run: pip install -e ".[docs]"
+      - name: Build the site
+        run: mkdocs build --strict
+
+  # The committed gallery, docs/gallery.md and docs/images, is what examples/gallery.py draws. The pins are the
+  # releases the images were drawn with, so only a change to the code or the examples changes a pixel.
+  gallery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            .github/workflows/ci.yml
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e . numpy==2.4.6 pandas==3.1.1 matplotlib==3.11.2 scipy==1.17.1 networkx==3.6.1 kiwisolver==1.5.1
+      - name: Draw the gallery
+        run: python examples/gallery.py
+      - name: Compare with the committed gallery
+        run: |
+          python - <<'EOF'
+          import subprocess
+          import sys
+          from io import BytesIO
+
+          import numpy as np
+          from PIL import Image
+
+          def pixels(data):
+              return np.asarray(Image.open(BytesIO(data)).convert("RGBA"), dtype=np.int16)
+
+          status = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all", "--",
+                                   "docs/gallery.md", "docs/images"], capture_output=True, text=True, check=True)
+          changed = []
+          for line in status.stdout.splitlines():
+              code, path = line[:2], line[3:]
+              if code == " M" and path.endswith(".png"):
+                  old = pixels(subprocess.run(["git", "show", f"HEAD:{path}"], capture_output=True, check=True).stdout)
+                  with open(path, "rb") as f:
+                      new = pixels(f.read())
+                  # A position that moves in its last bits can round an antialiased edge pixel 1 or 2 levels
+                  # differently; the PNG metadata and compression are not compared.
+                  if old.shape == new.shape and np.abs(old - new).max() <= 2:
+                      continue
+              changed.append(path)
+          for path in changed:
+              print(f"::error file={path}::{path} differs from what examples/gallery.py draws")
+          if changed:
+              print("Commit the files of the gallery artifact of this run, or run examples/gallery.py with the "
+                    "versions this job installs and commit docs/gallery.md and docs/images.")
+          sys.exit(1 if changed else 0)
+          EOF
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        if: failure()
+        with:
+          name: gallery
+          path: |
+            docs/gallery.md
+            docs/images/
+
+  # Weekly, and when started by hand: the pre-releases of the dependencies, so a change in an upcoming release
+  # shows before it ships. A failure here leaves the run's result green.
+  pre-release:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            .github/workflows/ci.yml
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install --pre -e ".[dev,image]"
+      - name: Test
+        run: pytest
 
   # The sdist and wheel build, pass twine's checks, and import from a clean environment on every change,
   # not only when publish.yml runs at a release.
@@ -105,4 +224,5 @@ jobs:
           python -m venv "$RUNNER_TEMP/wheel"
           "$RUNNER_TEMP/wheel/bin/pip" install dist/*.whl
           cd "$RUNNER_TEMP"
-          "$RUNNER_TEMP/wheel/bin/python" -c "import viz_calc, viz_calc.stats, viz_calc.datasets; print(viz_calc.__version__)"
+          # import viz_calc loads each module on first use; the star import loads them all.
+          "$RUNNER_TEMP/wheel/bin/python" -c "import viz_calc; from viz_calc import *; print(viz_calc.__version__)"

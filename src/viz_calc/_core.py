@@ -113,6 +113,9 @@ class VizResult:
         raises ``ValueError``. File-like objects are passed through; a
         multi-page result can be written to one only as a multi-page PDF
         (``format="pdf"``).
+
+        A Plotly figure saved as PNG, SVG or PDF needs Kaleido, installed
+        with the ``image`` extra (see the install section of *Getting started*).
         """
         import os
         from pathlib import Path

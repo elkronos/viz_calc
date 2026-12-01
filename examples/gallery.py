@@ -15,6 +15,7 @@ from pathlib import Path
 import matplotlib
 
 matplotlib.use("Agg")
+matplotlib.rcdefaults()  # Matplotlib's own style, whatever matplotlibrc the machine has, as on the CI runner
 import matplotlib.pyplot as plt  # noqa: E402
 import pandas as pd  # noqa: E402
 

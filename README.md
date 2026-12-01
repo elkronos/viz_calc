@@ -28,6 +28,7 @@ res.save("effect.png")
 ```bash
 pip install "viz_calc @ git+https://github.com/elkronos/viz_calc"
 pip install "viz_calc[all] @ git+https://github.com/elkronos/viz_calc"   # + networkx, plotly, python-pptx
+pip install "viz_calc[image] @ git+https://github.com/elkronos/viz_calc" # + kaleido, for PNG/SVG of Plotly charts
 ```
 
 The core needs NumPy, pandas, Matplotlib and SciPy (Python ≥ 3.10). The
@@ -81,11 +82,15 @@ ruff check src tests examples
 python examples/gallery.py && mkdocs serve    # rebuild images and preview the docs (needs ".[docs]")
 ```
 
-Tests of the networkx, plotly and python-pptx features skip when that package
-is not installed.
+Tests of the networkx, plotly, python-pptx and kaleido features skip when that
+package is not installed. CI draws the gallery again with pinned releases and
+fails when `docs/gallery.md` changes, an image is added or removed, or a pixel
+of an image in `docs/images` differs from the committed one by more than 2 of
+255 levels; the failed job's `gallery` artifact holds the files it drew.
 
 The documentation site is published to the `gh-pages` branch by
-`.github/workflows/docs.yml` once CI passes on a push to `main`. GitHub Pages
+`.github/workflows/docs.yml` once CI passes on a push to `main`, unless `main`
+has moved on by then. GitHub Pages
 serves it from that branch (Settings → Pages → Deploy from a branch → `gh-pages`, `/ (root)`).
 
 ## License

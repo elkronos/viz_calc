@@ -38,6 +38,9 @@ network = ["networkx>=3.2"]
 interactive = ["plotly>=5.15"]
 pptx = ["python-pptx>=0.6.21"]
 all = ["viz_calc[network,interactive,pptx]"]
+# PNG, SVG and PDF files of the Plotly charts. Kaleido 1 draws them in Chrome and needs plotly 6.1.1 or later, so
+# this extra stays out of all, which allows plotly 5.15.
+image = ["plotly>=6.1.1", "kaleido>=1"]
 dev = ["viz_calc[all]", "pytest>=7", "ruff>=0.17.5"]
 docs = ["viz_calc[all]", "mkdocs>=1.6,<2", "mkdocs-material>=9.5,<10", "mkdocstrings[python]>=0.24"]
 
