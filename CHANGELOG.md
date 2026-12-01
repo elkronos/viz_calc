@@ -305,11 +305,10 @@
   inner window that reuses `start` and `end`, or is missing, is accepted as
   before.
 - `gantt` and `duration_plot` report `info["missing_start_or_end"]`, the number
-  of rows whose start or end is missing (0 when there are none). Such rows are
-  drawn as before, keeping their row without the bar of that window
-  (`duration_plot` still draws their inner window) and with a missing
-  `duration_days` or `outer_days`; nothing said so before. When no row has
-  both a start and an end, the chart raises instead.
+  of rows whose start or end is missing (0 when there are none). Such rows keep
+  their row without a bar (in `duration_plot`, without the overall bar and the
+  inner bar) and with a missing `duration_days` or `outer_days`; nothing said so
+  before. When no row has both a start and an end, the chart raises instead.
 - `import viz_calc` no longer imports `scipy.stats`, which was about half of the
   import time with SciPy 1.17 and a third with SciPy 1.11. SciPy's statistics
   are imported the first time a chart or a `viz_calc.stats` function needs them,
