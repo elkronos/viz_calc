@@ -148,7 +148,7 @@ def estimation_plot(
     figsize: tuple[float, float] = (8, 7),
     ci: Literal["bca", "welch", "percentile"] = "bca",
 ) -> VizResult:
-    """Show every observation and the effect size, not just a p-value.
+    """Plot every observation, each group's mean with its CI, and each group's difference from a reference.
 
     A Cumming-style estimation plot (Ho et al., 2019). The upper panel shows
     the raw data per group with each group's mean and t-based CI. The lower
@@ -204,6 +204,8 @@ def estimation_plot(
     seed
         Seed for jitter and bootstrap, so the figure is reproducible:
         ``None``, an ``int`` of at least 0 or a NumPy ``Generator``.
+    figsize
+        Figure size in inches, ``(width, height)``.
     ci
         Interval for the mean difference: ``"bca"`` (bias-corrected and
         accelerated bootstrap, the default), ``"percentile"`` (bootstrap
@@ -226,8 +228,10 @@ def estimation_plot(
     ----------
     Ho, J. et al. (2019). Moving beyond P values: data analysis with estimation
     graphics. *Nature Methods*, 16, 565–566.
+
     Cumming, G. (2014). The new statistics: why and how. *Psychological
     Science*, 25(1), 7–29.
+
     Weissgerber, T. L. et al. (2015). Beyond bar and line graphs: time for a
     new data presentation paradigm. *PLoS Biology*, 13(4), e1002128.
     """
@@ -481,9 +485,10 @@ def lollipop(
 
     Dot plots are read more accurately than bars for comparing values on a
     common scale, and horizontal labels stay legible (Cleveland & McGill,
-    1984). Stems start at zero so lengths stay honest. Values below
-    *threshold* (a finite number) are faded. *sort* is ``"descending"``,
-    ``"ascending"`` or ``None`` (keep the order of the categories).
+    1984). Stems start at zero, so a stem's length is proportional to its
+    value's distance from zero. Values below *threshold* (a finite number)
+    are faded. *sort* is ``"descending"``, ``"ascending"`` or ``None`` (keep
+    the order of the categories).
 
     ``stat="mean"`` is correctly rounded, so a mean equal to *threshold* is
     not faded and the order of the rows does not matter. ``stat="count"``
@@ -879,6 +884,7 @@ def likert(
         columns, so levels with those names must be renamed.
     colors
         A diverging colormap name or a list of exactly one colour per level.
+        ``None`` gives the default, ``"RdBu"``.
 
     References
     ----------
@@ -901,7 +907,9 @@ def likert(
     reserved = [lv for lv in levels if isinstance(lv, str) and lv in ("item", "n", "net")]
     if reserved:
         raise ValueError(f"rename level(s) {reserved}: 'item', 'n' and 'net' are the names of the table's own columns")
-    if colors is not None and not isinstance(colors, str):
+    if colors is None:  # palette(k, None) would colour the levels with the categorical Okabe-Ito palette
+        colors = "RdBu"
+    if not isinstance(colors, str):
         colors = list(colors)
         if len(colors) != len(levels):
             raise ValueError(f"colors must be a colormap name or {len(levels)} colours (one per level), "

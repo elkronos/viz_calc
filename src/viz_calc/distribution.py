@@ -103,8 +103,8 @@ def histogram(
 ) -> VizResult:
     """Histogram with principled, shared bins, optionally by group and facet.
 
-    Bin edges come from a published rule — Freedman–Diaconis by default,
-    which is robust to outliers — and are computed once on all of *x*, so
+    Bin edges come from a published rule (Freedman–Diaconis by default,
+    which is resistant to outliers) and are computed once on all of *x*, so
     every group and facet uses the same bins and can be compared directly.
     Use ``stat="density"`` or ``"percent"`` when groups differ in size.
 
@@ -145,7 +145,7 @@ def histogram(
     data)"``. The Sturges bins that replace unusable FD bins are not
     rounded, so on zero-inflated counts they can have a fractional width.
     The other rules are used as published (see
-    :func:`viz_calc.stats.histogram_bins`).
+    [`histogram_bins`][viz_calc.stats.histogram_bins]).
 
     References
     ----------
@@ -274,7 +274,8 @@ def ridgeplot(
 
     Useful when there are too many groups for overlaid histograms. All
     curves share one x-axis and a common height scale, so peak heights are
-    comparable. The median of each group is marked. Rows with a missing
+    comparable. The median of each group is marked. A group with fewer than
+    two distinct values has no curve and no median mark. Rows with a missing
     *group* are not dropped: they are drawn last (at the bottom), in grey,
     as "(missing)", whatever *order* lists, with the missing value in the
     table's *group* column.
@@ -284,6 +285,10 @@ def ridgeplot(
     overlap
         How far each curve reaches into the row above, as a share of the
         tallest peak: from 0 (no overlap) up to, but not including, 1.
+    colors
+        A colormap name (default ``"viridis"``, shaded in row order) or a
+        list of colours, one per group (a shorter list is cycled). The
+        "(missing)" row is grey.
     """
     check_dataframe(data, [x, group])
     check_distinct(x=x, group=group)
@@ -341,6 +346,10 @@ def raincloud(
     A box plot alone hides sample size and multimodality; a violin alone
     hides the data. Raincloud plots show all three with little clutter
     (Allen et al., 2019). Groups run along the vertical axis.
+
+    Each group's density is scaled to the same peak height, so cloud heights
+    are not comparable between groups; ``ridgeplot`` draws all groups on one
+    height scale.
 
     Rows with a missing *x* belong to no group, so they are left out;
     ``info["dropped_missing_group"]`` counts them (0 when there are none).

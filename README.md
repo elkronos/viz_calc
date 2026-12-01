@@ -6,7 +6,7 @@ Welch tests and bootstrap effect sizes, Wilson intervals for percentages,
 multiplicity-adjusted correlation matrices, Fisher z-tests for group
 differences in correlation, and more.
 
-📖 **Documentation, walkthroughs and gallery:** https://elkronos.github.io/viz_calc/
+Documentation, walkthroughs and gallery: https://elkronos.github.io/viz_calc/
 
 ```python
 import viz_calc as vc
@@ -62,13 +62,15 @@ Every choice is referenced on the [Methodology](https://elkronos.github.io/viz_c
 | Exploring a dataset | `profile_bars`, `profile_boxes`, `profile_scatters`, `to_pptx` |
 | Statistics only | `viz_calc.stats`: `wilson_ci`, `mean_ci`, `welch_test`, `hedges_g`, `bootstrap_ci`, `adjust_pvalues`, `correlation_test`, `compare_correlations_test`, `histogram_bins`, `largest_remainder` |
 
-See the [gallery](https://elkronos.github.io/viz_calc/gallery/) for charts with the code that made them; `sankey`, `animated_bubble`, `profile_bars` and `profile_scatters` are not in it but are covered in the walkthroughs.
+See the [gallery](https://elkronos.github.io/viz_calc/gallery/) for charts with the code that made them. `sankey` returns an interactive Plotly figure, so it is not in the gallery; the [multivariate walkthrough](https://elkronos.github.io/viz_calc/walkthroughs/multivariate-and-networks/#4-flows) shows its code and table.
 
 ## Upgrading from the old scripts
 
 The `analyses/` and `templates/` scripts have been replaced by the package.
 [Migrating from the old scripts](https://elkronos.github.io/viz_calc/migration/)
-maps each script to its replacement and lists the defects fixed.
+maps each script to its replacement and lists the defects fixed. The old
+scripts are kept in the repository history at commit
+[a34caa6](https://github.com/elkronos/viz_calc/tree/a34caa60dc11ddfbcc097a3ccf450ab53912b71e).
 
 ## Development
 

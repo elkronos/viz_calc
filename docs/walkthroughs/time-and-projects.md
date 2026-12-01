@@ -38,7 +38,7 @@ res.table.head(3)
 | 2023-02 | 23,306 | 28 | 23,240 |
 | 2023-03 | 30,086 | 31 | 25,522 |
 
-* Periods are **calendar** periods (`day`, `week`, `month`, `quarter`,
+* Periods are calendar periods (`day`, `week`, `month`, `quarter`,
   `year`), so February is 28 or 29 days, not "30".
 * Periods with no data are kept: zero for `sum`/`count`, a gap for other
   statistics. The time axis is never silently compressed.
@@ -73,7 +73,7 @@ data get a row, so a stray placeholder date such as `1900-01-01` adds one
 row rather than more than a hundred empty ones. All years share one colour
 scale, and days without data are grey so they are not mistaken for zero.
 Weekend dips and the summer peak stand out. It is drawn with Matplotlib
-alone, removing the old `calmap` dependency.
+alone.
 
 ## 4. Project timelines
 
@@ -130,6 +130,8 @@ html = anim.to_jshtml()                     # in a notebook, show it with IPytho
 res.table                                   # one row per frame: the mean of x, y and size
 ```
 
+![Animated bubble chart, first frame](../images/animated_bubble.png)
+
 | year | gdp | life_exp | population |
 |---|---|---|---|
 | 2000 | 12.9 | 68.2 | 66.7 |
@@ -138,11 +140,10 @@ res.table                                   # one row per frame: the mean of x, 
 | 2015 | 23.3 | 71.9 | 77.4 |
 | 2020 | 28.3 | 73.2 | 81.3 |
 
-Two details keep frames comparable: bubble **area** is proportional to
-`size` on **one scale for the whole animation**, and the axis limits are fixed
-across frames. The original script rescaled sizes within every frame and
-colour group, and let the axes rescale each frame, so the same bubble size
-or position meant different values in different frames.
+Two details keep frames comparable: bubble area is proportional to
+`size` on one scale for the whole animation, and the axis limits are fixed
+across frames. Rescaling either one frame by frame would make the same
+bubble size or position mean different values in different frames.
 
 Frames play in time order, and `res.info["frames"]` and `res.table` list
 them in that order: numbers and dates ascending, text that reads as numbers

@@ -1,7 +1,10 @@
 """Render every chart in the documentation gallery to docs/images/.
 
-Run from the repository root:  python examples/gallery.py
+Run from the repository root:  python examples/gallery.py [name ...]
 Each entry is also a minimal, copy-pasteable example of one function.
+Given names, only those charts are rendered. Without names, every chart is
+rendered, docs/gallery.md is rewritten and images of removed examples are
+deleted.
 """
 
 from __future__ import annotations
@@ -32,6 +35,15 @@ likert_items = ["Workload is manageable", "My manager supports me", "Tools are a
 levels = ["Strongly disagree", "Disagree", "Neutral", "Agree", "Strongly agree"]
 monthly = (sales.assign(month=sales["date"].dt.to_period("M").astype(str))
            .groupby("month", as_index=False)[["online", "store"]].sum())
+# made-up Gapminder-style data: six countries every five years (GDP per person in $1,000s, population in millions)
+start = pd.DataFrame({"country": ["A", "B", "C", "D", "E", "F"],
+                      "continent": ["Africa", "Africa", "Asia", "Asia", "Europe", "Europe"],
+                      "gdp": [1.5, 3.0, 4.0, 9.0, 25.0, 35.0], "life_exp": [55.0, 60.0, 66.0, 71.0, 77.0, 80.0],
+                      "population": [30.0, 60.0, 90.0, 140.0, 10.0, 70.0]})
+countries = pd.concat([start.assign(year=year, gdp=start["gdp"] * 1.04 ** (year - 2000),
+                                    life_exp=start["life_exp"] + 0.25 * (year - 2000),
+                                    population=start["population"] * 1.01 ** (year - 2000))
+                       for year in range(2000, 2021, 5)], ignore_index=True)
 
 EXAMPLES = {
     # compare
@@ -78,13 +90,17 @@ EXAMPLES = {
     "gantt": lambda: vc.gantt(proj, task="task", start="start", end="end", group="team"),
     "duration_plot": lambda: vc.duration_plot(proj, label="task", start="start", end="end",
                                               inner_start="work_start", inner_end="work_end"),
+    "animated_bubble": lambda: vc.animated_bubble(countries, time="year", x="gdp", y="life_exp", size="population",
+                                                  color="continent", label="country"),
     # multivariate
     "pca_plot": lambda: vc.pca_plot(meas, features=["length", "width", "depth", "mass"], group="group", loadings=True),
     "radar": lambda: vc.radar(meas, metrics=["length", "width", "depth", "mass"], group="group"),
     # network
     "network_map": lambda: vc.network_map(edges, source="source", target="target", weight="strength", size_by="betweenness"),
     # explore
-    "profile_boxes": lambda: vc.profile_boxes(meas, per_page=6, ncols=3),
+    "profile_bars": lambda: vc.profile_bars(meas, max_levels=10),
+    "profile_boxes": lambda: vc.profile_boxes(meas, max_levels=10),
+    "profile_scatters": lambda: vc.profile_scatters(meas, method="pearson", p_adjust="holm"),
 }
 
 
@@ -95,9 +111,15 @@ SECTIONS = {
     "Distributions": ["histogram", "ridgeplot", "raincloud"],
     "Part-to-whole, flows and sets": ["waffle", "percent_grid", "stacked_percentages", "donut_grid", "nested_pie",
                                       "circular_bar", "waterfall", "funnel", "bullet", "upset"],
-    "Time and projects": ["period_bars", "timeseries_fill", "calendar_heatmap", "gantt", "duration_plot"],
+    "Time and projects": ["period_bars", "timeseries_fill", "calendar_heatmap", "gantt", "duration_plot",
+                          "animated_bubble"],
     "Multivariate and networks": ["pca_plot", "radar", "network_map"],
-    "Exploring a dataset": ["profile_boxes"],
+    "Exploring a dataset": ["profile_bars", "profile_boxes", "profile_scatters"],
+}
+
+# A line under the image, for charts whose image needs one.
+NOTES = {
+    "animated_bubble": 'The image is the first of five frames; `res.info["animation"]` plays them all.',
 }
 
 
@@ -106,7 +128,7 @@ def write_markdown() -> None:
     import ast
     import textwrap
 
-    src = Path(__file__).read_text()
+    src = Path(__file__).read_text(encoding="utf-8")
     tree = ast.parse(src)
     snippets = {}
     for node in ast.walk(tree):
@@ -126,20 +148,31 @@ def write_markdown() -> None:
         for name in names:
             lines += [f"### `{name}`", "", "```python", f"res = {snippets[name]}", "```", "",
                       f"![{name}](images/{name}.png)", ""]
-    (OUT.parent / "gallery.md").write_text("\n".join(lines))
+            if name in NOTES:
+                lines += [NOTES[name], ""]
+    (OUT.parent / "gallery.md").write_text("\n".join(lines), encoding="utf-8")
     print("wrote gallery.md")
 
 
 def main(names: list[str]) -> None:
+    unknown = sorted(set(names) - set(EXAMPLES))
+    if unknown:
+        raise SystemExit(f"unknown example(s) {unknown}; choose from {sorted(EXAMPLES)}")
     OUT.mkdir(parents=True, exist_ok=True)
     if not names:
         write_markdown()
+        for stale in sorted(OUT.glob("*.png")):
+            if stale.stem not in EXAMPLES:
+                stale.unlink()
+                print(f"removed {stale.name}")
     for name, make in EXAMPLES.items():
         if names and name not in names:
             continue
         res = make()
-        fig = res.figure[0] if isinstance(res.figure, list) else res.figure
-        fig.savefig(OUT / f"{name}.png", dpi=110, bbox_inches="tight")
+        pages = res.figure if isinstance(res.figure, list) else [res.figure]
+        if len(pages) > 1:  # one image per chart: an example must fit on one page
+            raise SystemExit(f"{name}: the example draws {len(pages)} pages; the gallery shows one")
+        pages[0].savefig(OUT / f"{name}.png", dpi=110, bbox_inches="tight")
         plt.close("all")
         print(f"wrote {name}.png")
 
