@@ -300,6 +300,16 @@ def test_save_of_pages_returns_one_path_per_page_of_this_result(tmp_path):
     assert (tmp_path / "boxes_3.png").exists()  # left from the longer save, as the docstring says
 
 
+def test_plotly_result_saves_image_files_with_the_image_extra(tmp_path):
+    pytest.importorskip("plotly")
+    pytest.importorskip("kaleido")  # the image extra
+    res = vc.sankey(pd.DataFrame({"a": ["x", "x"], "b": ["y", "z"], "v": [1, 2]}), source="a", target="b", value="v")
+    assert res.save(tmp_path / "flow.png") == str(tmp_path / "flow.png")
+    assert (tmp_path / "flow.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+    assert res.save(str(tmp_path / "flow"), format="svg") == str(tmp_path / "flow.svg")
+    assert b"<svg" in (tmp_path / "flow.svg").read_bytes()[:300]
+
+
 # --- to_pptx --------------------------------------------------------------------------------------------------------
 
 

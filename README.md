@@ -28,6 +28,7 @@ res.save("effect.png")
 ```bash
 pip install "viz_calc @ git+https://github.com/elkronos/viz_calc"
 pip install "viz_calc[all] @ git+https://github.com/elkronos/viz_calc"   # + networkx, plotly, python-pptx
+pip install "viz_calc[image] @ git+https://github.com/elkronos/viz_calc" # + kaleido, for PNG/SVG of Plotly charts
 ```
 
 The core needs NumPy, pandas, Matplotlib and SciPy (Python ≥ 3.10). The

@@ -24,6 +24,7 @@ PUBLISH = WORKFLOWS / "publish.yml"
 DOCS = WORKFLOWS / "docs.yml"
 TAG_CHECK = "Check the release tag against the package version"  # a step of publish.yml
 RUNTIME_EXTRAS = ("network", "interactive", "pptx")  # "all" combines these; "dev" and "docs" are tooling
+IMAGE_EXTRA = "image"  # Plotly image files; kept apart from "all", whose plotly floor is below what it needs
 DISTRIBUTIONS = {"dateutil": "python-dateutil", "PIL": "pillow", "pptx": "python-pptx"}  # import name -> package
 REQUIREMENT = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*(\[[^\]]*\])?\s*(.*)")
 
@@ -225,6 +226,28 @@ def test_missing_optional_dependency_names_the_package_to_install(monkeypatch):
             require(module, extra)
         named = re.search(r"optional dependency '([^']+)'", str(info.value)).group(1)
         assert _name(named) in {_name(req) for req in extras[extra]}, f"require({module!r}, {extra!r}) names {named!r}"
+
+
+def test_image_extra_installs_a_kaleido_that_plotly_can_use():
+    # Plotly writes PNG, SVG and PDF files with Kaleido 1 or later, which works with plotly 6.1.1 or later; with
+    # plotly 5.15, the interactive extra's floor, Kaleido 1 warns and write_image raises. CI installs the extra
+    # in every job whose plotly allows it.
+    floors = _floors(_pyproject()["project"]["optional-dependencies"][IMAGE_EXTRA])
+    assert _version(floors["kaleido"]) >= (1,)
+    assert _version(floors["plotly"]) >= (6, 1, 1)
+    if CI.exists():
+        assert f"'dev,{IMAGE_EXTRA}'" in CI.read_text(encoding="utf-8")
+
+
+def test_ci_job_without_extras_checks_for_every_optional_package():
+    if not CI.exists():
+        pytest.skip("the CI workflow is not next to the tests")
+    found = re.search(r"found = \[m for m in \(([^)]*)\)", CI.read_text(encoding="utf-8"))
+    checked = set(re.findall(r"'([\w.]+)'", found.group(1)))
+    extras = _pyproject()["project"]["optional-dependencies"]
+    modules = {_name(package): module for module, package in DISTRIBUTIONS.items()}
+    optional = {modules.get(_name(req), _name(req)) for extra in (*RUNTIME_EXTRAS, IMAGE_EXTRA) for req in extras[extra]}
+    assert checked == optional
 
 
 def test_readme_images_load_from_the_package_page():

@@ -241,6 +241,15 @@ def test_showing_figures_says_how_to_close_them():
             plt.close(res.figure)
 
 
+def test_plotly_image_files_name_the_image_extra():
+    # Plotly writes PNG, SVG and PDF files with Kaleido, which only the image extra installs.
+    assert "``image`` extra" in _doc(vc.VizResult.save)
+    install = _section(_read("docs/getting-started.md"), "## Install")
+    assert re.search(r"^\| `image` \| kaleido\b.*\| PNG, SVG and PDF files of the Plotly charts", install, re.M)
+    assert "`plotly_get_chrome`" in install
+    assert '"viz_calc[image] @ git+https://github.com/elkronos/viz_calc"' in _read("README.md")
+
+
 def test_getting_started_describes_info_as_the_charts_fill_it():
     pattern = _section(_read("docs/getting-started.md"), "## The one pattern to learn")
     comment = next(ln for ln in pattern.splitlines() if ln.startswith("res.info"))
