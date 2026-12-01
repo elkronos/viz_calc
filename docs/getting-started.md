@@ -20,8 +20,8 @@ Optional extras:
 pip install "viz_calc[all] @ git+https://github.com/elkronos/viz_calc"
 ```
 
-The `image` extra is separate from `all` because Kaleido draws the image in
-Google Chrome, which it finds on the system (`plotly_get_chrome` downloads one).
+`all` leaves out the `image` extra. Kaleido draws the image in Google Chrome,
+which it finds on the system (`plotly_get_chrome` downloads one).
 
 Python 3.10+ with NumPy ≥ 1.24.1, pandas ≥ 2.0, Matplotlib ≥ 3.7 and SciPy ≥ 1.11.1.
 The package also lists python-dateutil ≥ 2.8.2 and Pillow, which pandas and
