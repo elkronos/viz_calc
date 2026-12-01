@@ -537,8 +537,8 @@
   column `("z", "score")` reported "column(s) must be numeric: ['z']". A column
   whose other levels are empty, such as `("g", "")` from `reset_index`, can be
   named by its first level in every chart, also next to full tuples, where
-  several charts failed with pandas' `KeyError`, let a pandas warning through
-  or wrote a Series as a label.
+  several charts failed inside pandas with a `KeyError` or `ValueError`, let a
+  pandas warning through or wrote a Series as a label.
 - `None` in a list of columns (`profile_boxes(categorical=[None])`,
   `correlogram(columns=[...])`, `pca(features=[...])`, ...) raises a
   `ValueError` that says it names no column, instead of a pandas `KeyError`

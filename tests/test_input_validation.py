@@ -560,7 +560,8 @@ COLUMN_FUNCTIONS = [n for n in vc.__all__ if _takes_columns(getattr(vc, n))] + [
     n for n, f in vars(st).items() if not n.startswith("_") and _takes_columns(f) and f.__module__ == st.__name__]
 
 #: The functions whose call by first level failed before they resolved such a name to its full label: pandas raised
-#: (KeyError, "truth value of a Series is ambiguous"), compare_correlations warned, bullet wrote a Series as a label.
+#: (KeyError, "truth value of a Series is ambiguous", "setting an array element with a sequence"), compare_correlations
+#: warned, bullet wrote a Series as a label.
 #: The others drew with the first level and keep the caller's name in their table, info and text.
 RESOLVED = ["dumbbell", "divergent_bar", "compare_correlations", "quadrant_plot", "raincloud", "donut_grid",
             "circular_bar", "funnel", "bullet", "timeseries_fill", "gantt", "duration_plot", "animated_bubble", "pca",
