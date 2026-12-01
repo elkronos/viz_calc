@@ -395,7 +395,7 @@ def _alternating(n=40):
 
 def test_tied_values_keep_label_or_row_order_under_sort():
     d = _alternating()
-    fives = [k for k, y in zip(d["k"], d["y"]) if y == 5]
+    fives = [k for k, y in zip(d["k"], d["y"], strict=True) if y == 5]
     assert vc.lollipop(d, x="k", y="y").table["k"].tolist()[:len(fives)] == fives
     shuffled = d.sample(frac=1, random_state=1)
     rows = shuffled.assign(a=0.0, b=shuffled["y"])
@@ -413,7 +413,7 @@ def test_profile_pages_keep_column_order_for_tied_pairs():
     d = pd.DataFrame({c: np.arange(40.0) for c in columns}).assign(g=["a", "b"] * 20)
     assert vc.profile_boxes(d, categorical=["g"]).table["numeric"].tolist() == columns
     table = vc.profile_scatters(d[columns[:8]]).table
-    assert list(zip(table["x"], table["y"])) == [(a, b) for i, a in enumerate(columns[:8]) for b in columns[i + 1:8]]
+    assert list(zip(table["x"], table["y"], strict=True)) == [(a, b) for i, a in enumerate(columns[:8]) for b in columns[i + 1:8]]
 
 
 def test_likert_ties_keep_the_order_of_items():
@@ -507,6 +507,21 @@ def test_long_levels_and_column_names_do_not_break_the_profile_pages():
     ticks = _ticks(bars.figure[0].axes[0])
     assert max(map(len, ticks)) <= 30 and any("\u2026" in t for t in ticks)
     assert all(len(ax.get_title(loc="left")) < 100 for f in boxes.figure for ax in f.axes)
+
+
+def test_long_bullet_labels_are_shortened_so_the_panels_lay_out():
+    # a 150-character label left tight_layout unable to fit the panels, with a UserWarning
+    long = "Share of customers who renewed their subscription within thirty days of the reminder " * 2
+    d = pd.DataFrame({"kpi": [long.strip(), "Profit"], "value": [70.0, 40.0], "target": [80.0, 50.0]})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = vc.bullet(d, label="kpi", value="value", target="target", bands=[50, 75, 100])
+    ticks = [_ticks(ax, "y")[0] for ax in res.axes]
+    assert ticks[1] == "Profit" and len(ticks[0]) == 30 and "\u2026" in ticks[0]
+    assert res.table["kpi"].tolist() == [long.strip(), "Profit"]  # the table keeps the full text
+    opening = "Share of customers who renewed within "
+    d["kpi"] = [opening + "thirty days", opening + "sixty days"]
+    assert len({_ticks(ax, "y")[0] for ax in vc.bullet(d, label="kpi", value="value").axes}) == 2
 
 
 def test_shortened_levels_and_column_names_still_read_apart():

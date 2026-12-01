@@ -93,6 +93,8 @@ def test_a_column_that_is_not_text_is_named_by_its_type(name, dates, kind):
     (["Jan 5", "Jan 6", "Feb 1"], "'Jan 5' (row 0)"),
     (["9am", "10am", "11am"], "'9am' (row 0)"),
     (["2024-01-05", "5 Jan", "2024-01-07"], "'5 Jan' (row 1)"),
+    (["12:30", "13:45", "09:00"], "'12:30' (row 0)"),  # every pandas read these as today
+    ([None, "9:30 PM", "10:00 AM"], "'9:30 PM' (row 1)"),
 ])
 def test_dates_without_a_year_raise_the_same_error_on_every_pandas(call, dates, first):
     # pandas 3 read them as year 1: calendar_heatmap, gantt and duration_plot drew year 0001, the others crashed
@@ -102,6 +104,14 @@ def test_dates_without_a_year_raise_the_same_error_on_every_pandas(call, dates, 
                                                        "write the year")):
             call(_frame(dates))
     assert not [w for w in caught if issubclass(w.category, UserWarning)]
+
+
+@pytest.mark.parametrize("fmt", ["%Y-%m-%d %H:%M", "%m/%d/%y %H:%M", "%d %B %Y"])
+def test_dates_of_today_written_with_their_year_read_as_dates(fmt):
+    today = pd.Timestamp.now().normalize()
+    dates = [(today + pd.Timedelta(hours=h)).strftime(fmt) for h in (9, 10)]
+    res = vc.gantt(pd.DataFrame({"t": ["a", "b"], "s": dates, "e": dates}), task="t", start="s", end="e")
+    assert res.table["s"].dt.normalize().tolist() == [today, today]
 
 
 def test_text_dates_that_pandas_reads_one_by_one_give_no_warning():
@@ -122,15 +132,177 @@ def test_iso_dates_in_year_1_name_their_year():
         assert out.dt.strftime("%Y-%m-%d").tolist() == ["0001-01-05", "0001-02-05"]
 
 
-# --- periods and dates outside 1677-2262 ----------------------------------------------------------------------------
+# --- numeric dates that read day or month first ----------------------------------------------------------------------
+
+
+_TEXT = {"object": lambda v: v, "category": lambda v: pd.Series(v).astype("category"),
+         "string": lambda v: pd.Series(v, dtype="string")}
+
+
+@pytest.mark.parametrize("form", list(_TEXT))
+@pytest.mark.parametrize("call", list(_DATE_CALLS.values()), ids=list(_DATE_CALLS))
+def test_numeric_dates_that_read_only_day_first_give_no_warning(call, form):
+    # pandas warned "Parsing dates in %d/%m/%Y format when dayfirst=False (the default) was specified"
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        res = call(_frame(_TEXT[form](["13/01/2021", "05/02/2021", None, "20/03/2021"])))
+    assert not [str(w.message) for w in caught if issubclass(w.category, UserWarning)]
+    dates = res.table.select_dtypes("datetime").iloc[:, 0].dropna().dt.strftime("%Y-%m-%d").tolist()
+    assert dates[0] in ("2021-01-01", "2021-01-13") and dates[-1].startswith("2021-03")
 
 
 @pytest.mark.parametrize("call", list(_DATE_CALLS.values()), ids=list(_DATE_CALLS))
-def test_a_period_column_is_named_with_the_way_to_convert_it(call):
-    # the message asked for "one consistent format, ideally ISO 8601"
-    with pytest.raises(ValueError, match=re.escape("column 'd' holds periods (period[M]), not dates; convert them "
-                                                   "first, e.g. data['d'].dt.to_timestamp()")):
-        call(_frame(pd.period_range("2024-01", periods=3, freq="M")))
+def test_numeric_dates_read_day_first_whatever_the_order_of_their_rows(call):
+    # with an ambiguous date first, pandas read month first and then failed on "13/01/2021"
+    early, late = call(_frame(["13/01/2021", "05/02/2021"])), call(_frame(["05/02/2021", "13/01/2021"]))
+    first = [r.table.select_dtypes("datetime").iloc[:, 0].dt.strftime("%Y-%m-%d").tolist() for r in (early, late)]
+    assert sorted(first[0]) == sorted(first[1])
+
+
+@pytest.mark.parametrize("form", list(_TEXT))
+@pytest.mark.parametrize("call", list(_DATE_CALLS.values()), ids=list(_DATE_CALLS))
+def test_numeric_dates_that_read_both_ways_in_different_orders_raise(call, form):
+    # pandas read them month first without a word: 2 January, 1 February, 1 March, not 1, 2 and 3 January
+    with pytest.raises(ValueError, match=re.escape("column 'd' holds dates that read both month first and day first, "
+                                                   "in different orders; use ISO 8601 (YYYY-MM-DD)")):
+        call(_frame(_TEXT[form](["01/02/2021", "02/01/2021", "03/01/2021"])))
+
+
+def test_numeric_dates_that_read_both_ways_in_one_order_are_read_month_first():
+    res = vc.period_bars(_frame(["01/01/2021", "02/01/2021", "03/01/2021"]), date="d", value="v")
+    assert [str(p) for p in res.table["period"]] == ["2021-01", "2021-02", "2021-03"]
+
+
+@pytest.mark.parametrize("dates", [["13/01/21", "05/02/21", "20/03/21"], ["05/02/21", "20/03/21", "13/01/21"]])
+@pytest.mark.parametrize("call", list(_DATE_CALLS.values()), ids=list(_DATE_CALLS))
+def test_numeric_dates_with_two_digit_years_that_read_only_day_first_are_read_day_first(call, dates):
+    # pandas finds no one format for them and reads each value on its own: "05/02/21" was 2 May next to 13 January,
+    # and the column then raised as if both readings fitted
+    res = call(_frame(dates))
+    read = sorted(res.table.select_dtypes("datetime").iloc[:, 0].dropna().dt.strftime("%Y-%m-%d"))
+    assert read[0] in ("2021-01-01", "2021-01-13") and read[-1].startswith("2021-03")
+    assert "2021-05" not in " ".join(read)
+
+
+def test_animated_bubble_plays_two_digit_day_first_dates_in_date_order():
+    d = pd.DataFrame({"t": ["05/02/21", "20/03/21", "13/01/21"], "x": 1.0, "y": 2.0, "s": 3.0})
+    assert vc.animated_bubble(d, time="t", x="x", y="y", size="s").info["frames"] == ["13/01/21", "05/02/21",
+                                                                                      "20/03/21"]
+
+
+@pytest.mark.parametrize("arrow", ["string[pyarrow]", "large_string"])
+def test_arrow_text_dates_follow_the_same_rules(arrow):
+    pa = pytest.importorskip("pyarrow")
+    dtype = pd.ArrowDtype(pa.large_string()) if arrow == "large_string" else arrow
+
+    def frame(values):
+        return _frame(pd.Series(values, dtype=dtype))
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        res = vc.period_bars(frame(["13/01/2021", "05/02/2021"]), date="d", value="v")
+    assert [str(p) for p in res.table["period"]] == ["2021-01", "2021-02"]
+    assert not [w for w in caught if issubclass(w.category, UserWarning)]
+    with pytest.raises(ValueError, match="read both month first and day first"):
+        vc.calendar_heatmap(frame(["01/02/2021", "02/01/2021", "03/01/2021"]), date="d", value="v")
+    with pytest.raises(ValueError, match=re.escape("holds dates without a year, such as '12:30' (row 0)")):
+        vc.gantt(frame(["12:30", "13:00"]).assign(t=["a", "b"], e=lambda x: x["d"]), task="t", start="d", end="e")
+    with pytest.raises(ValueError, match="time zone name that pandas does not recognise, 'EST'"):
+        vc.timeseries_fill(frame(["2021-01-01 10:00 EST", "2021-01-02 10:00 EST"]).assign(w=0.5), time="d",
+                           series=["v", "w"])
+
+
+# --- time zone names ------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("dates,first", [
+    (["2021-01-01 10:00 EST", "2021-01-02 10:00 EST"], "'2021-01-01 10:00 EST' (row 0)"),
+    ([None, "2021-01-01T10:00 CET", "2021-01-02T10:00 CET"], "'2021-01-01T10:00 CET' (row 1)"),
+])
+@pytest.mark.parametrize("call", list(_DATE_CALLS.values()), ids=list(_DATE_CALLS))
+def test_a_time_zone_name_pandas_does_not_recognise_raises_on_every_pandas(call, dates, first):
+    # pandas 2.0 to 2.3 dropped the zone with a warning, so the times were read as local; pandas 3 raises
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with pytest.raises(ValueError, match=re.escape(f"column 'd' could not be parsed as dates: {first} has a time "
+                                                       "zone name that pandas does not recognise")) as info:
+            call(_frame(dates))
+    assert info.value.__cause__ is not None
+    assert not caught
+
+
+def test_zone_names_pandas_recognises_still_read():
+    res = vc.gantt(pd.DataFrame({"t": ["a"], "s": ["2021-01-01 10:00 UTC"], "e": ["2021-01-01 12:00 UTC"]}),
+                   task="t", start="s", end="e")
+    assert res.table["duration_days"].tolist() == [2 / 24]
+
+
+# --- periods and dates outside 1677-2262 ----------------------------------------------------------------------------
+
+
+_MONTHS = pd.period_range("2024-01", periods=3, freq="M")
+_AS_PERIODS = {"period dtype": lambda p: pd.Series(p), "object": lambda p: pd.Series(list(p), dtype=object),
+               "category": lambda p: pd.Series(p).astype("category")}
+
+
+@pytest.mark.parametrize("form", list(_AS_PERIODS))
+def test_a_period_column_reads_as_the_start_of_each_period(form):
+    # every chart rejected Periods, at first with advice to use "one consistent format, ideally ISO 8601"
+    d = _frame(_AS_PERIODS[form](_MONTHS))
+    starts = ["2024-01-01", "2024-02-01", "2024-03-01"]
+    assert [str(p) for p in vc.period_bars(d, date="d", value="v").table["period"]] == ["2024-01", "2024-02", "2024-03"]
+    assert vc.calendar_heatmap(d, date="d", value="v").table["date"].dt.strftime("%Y-%m-%d").tolist() == starts
+    res = vc.timeseries_fill(d.assign(w=[2.0, 0.0, 1.0]), time="d", series=["v", "w"])
+    assert res.table["d"].dt.strftime("%Y-%m-%d").tolist() == starts and res.info["crossovers"] == 1
+
+
+@pytest.mark.parametrize("form", list(_AS_PERIODS))
+def test_period_ends_in_gantt_and_duration_plot_are_the_ends_of_their_periods(form):
+    # a task from the period 2024-01 to the period 2024-03 spans the three months
+    as_periods = _AS_PERIODS[form]
+    d = pd.DataFrame({"t": ["a", "b"], "s": as_periods(pd.PeriodIndex(["2024-01", "2024-02"], freq="M")),
+                      "e": as_periods(pd.PeriodIndex(["2024-03", "2024-02"], freq="M"))})
+    res = vc.gantt(d, task="t", start="s", end="e")
+    assert res.table["s"].dt.strftime("%Y-%m-%d").tolist() == ["2024-01-01", "2024-02-01"]
+    assert res.table["e"].dt.strftime("%Y-%m-%d").tolist() == ["2024-04-01", "2024-03-01"]
+    assert res.table["duration_days"].tolist() == [91.0, 29.0]
+    res = vc.duration_plot(d.assign(i=d["s"], j=d["s"]), label="t", start="s", end="e", inner_start="i", inner_end="j")
+    assert res.table["inner_days"].tolist() == [31.0, 29.0]  # the inner window is one whole month
+    assert res.table["inner_share"].round(4).tolist() == [round(31 / 91, 4), 1.0]
+
+
+@pytest.mark.parametrize("form", list(_AS_PERIODS))
+def test_an_end_period_before_its_start_period_raises(form):
+    # the period 2024-01 ends where 2024-02 starts, so a task from 2024-02 to 2024-01 was drawn as 0 days long
+    as_periods = _AS_PERIODS[form]
+    d = pd.DataFrame({"t": ["a", "b"], "s": as_periods(pd.PeriodIndex(["2024-01", "2024-02"], freq="M")),
+                      "e": as_periods(pd.PeriodIndex(["2024-03", "2024-01"], freq="M"))})
+    with pytest.raises(ValueError, match=re.escape("end is before start for task(s): ['b']")):
+        vc.gantt(d, task="t", start="s", end="e")
+    with pytest.raises(ValueError, match=re.escape("'e' is before 's' for row(s): ['b']")):
+        vc.duration_plot(d, label="t", start="s", end="e", inner_start="s", inner_end="e")
+    d["e"] = as_periods(pd.PeriodIndex(["2024-03", "2024-03"], freq="M"))
+    d["i"], d["j"] = d["e"], as_periods(pd.PeriodIndex(["2024-02", "2024-03"], freq="M"))
+    with pytest.raises(ValueError, match=re.escape("'j' is before 'i' for row(s): ['a']")):
+        vc.duration_plot(d, label="t", start="s", end="e", inner_start="i", inner_end="j")
+    one = vc.gantt(d.assign(e=d["s"]), task="t", start="s", end="e")  # a task within one period lasts that period
+    assert one.table["duration_days"].tolist() == [31.0, 29.0]
+
+
+def test_days_as_periods_count_both_ends():
+    d = pd.DataFrame({"t": ["a"], "s": pd.Series(pd.PeriodIndex(["2024-01-01"], freq="D")),
+                      "e": pd.Series(pd.PeriodIndex(["2024-01-03"], freq="D"))})
+    assert vc.gantt(d, task="t", start="s", end="e").table["duration_days"].tolist() == [3.0]
+
+
+def test_periods_beyond_the_range_of_pandas_2_are_named():
+    d = _frame(pd.period_range("1500-01", periods=3, freq="M"))
+    if not PANDAS_2:
+        assert vc.calendar_heatmap(d, date="d", value="v").table["date"].dt.year.tolist() == [1500] * 3
+        return
+    with pytest.raises(ValueError, match=re.escape(f"column 'd' holds periods from 1500-01 to 1500-03, but pandas "
+                                                   f"{pd.__version__} reads only dates from 1677-09-21 to 2262-04-11")):
+        vc.calendar_heatmap(d, date="d", value="v")
 
 
 @pytest.mark.parametrize("dates,periods,years", [
@@ -242,6 +414,21 @@ def test_rows_missing_a_start_or_an_end_are_kept_and_counted():
                            inner_end="work_end")
     assert res.info["missing_start_or_end"] == 2
     assert len(res.table) == 6 and res.table["outer_days"].isna().sum() == 2
+
+
+def test_duration_plot_draws_no_inner_bar_for_a_row_without_its_window():
+    # an inner bar was drawn on a row whose own start or end was missing, with no window around it
+    proj = datasets.projects()
+    proj.loc[0, "start"] = pd.NaT
+    proj.loc[2, "end"] = pd.NaT
+    res = vc.duration_plot(proj, label="task", start="start", end="end", inner_start="work_start",
+                           inner_end="work_end")
+    rows = {t.get_position()[1]: t.get_text() for t in res.axes.get_yticklabels()}
+    inner = {rows[round(p.get_y() + p.get_height() / 2)]: np.isfinite(p.get_width())
+             for p in res.axes.patches if p.get_zorder() == 3}  # the outer bars have zorder 2
+    assert {task for task, shown in inner.items() if shown} == set(proj["task"]) - {"Discovery", "Build API"}
+    assert res.info["missing_start_or_end"] == 2
+    assert res.table.set_index("task").loc[["Discovery", "Build API"], "inner_days"].notna().all()
 
 
 # --- date axes ------------------------------------------------------------------------------------------------------

@@ -34,10 +34,9 @@ from ._core import (
     foreground,
     get_ax,
     group_label,
-    group_mask,
     legend_label,
     level_label,
-    level_mask,
+    level_rows,
     palette,
     with_missing,
 )
@@ -203,10 +202,12 @@ def histogram(
     grid = np.linspace(edges[0], edges[-1], 256)
     width = np.diff(edges)
     rows, bars = [], []
-    for ax, f in zip(axes.flat, facets):
-        fdata = data if facet is None else data[group_mask(data[facet], f)]
-        for h, col in zip(hues, cols):
-            s = fdata[x] if hue is None else fdata[x][group_mask(fdata[hue], h)]
+    facet_rows = level_rows(data[facet], facets, missing=True) if facet is not None else [None]
+    for ax, f, r in zip(axes.flat, facets, facet_rows, strict=False):
+        fdata = data if facet is None else data.iloc[r]
+        hue_rows = level_rows(fdata[hue], hues, missing=True) if hue is not None else [None]
+        for h, col, hr in zip(hues, cols, hue_rows, strict=True):
+            s = fdata[x] if hue is None else fdata[x].iloc[hr]
             s = s.dropna().to_numpy(float)
             counts, _ = np.histogram(s, bins=edges)
             if stat == "density":
@@ -304,7 +305,8 @@ def ridgeplot(
     values = data[x].dropna().to_numpy(float)
     pad = 0.05 * np.ptp(values) if np.ptp(values) else 1.0
     grid = np.linspace(values.min() - pad, values.max() + pad, 400)
-    dens = {g: _kde(data[x][group_mask(data[group], g)].dropna().to_numpy(float), grid, bw_method) for g in groups}
+    group_rows = level_rows(data[group], groups, missing=True)
+    dens = {g: _kde(data[x].iloc[r].dropna().to_numpy(float), grid, bw_method) for g, r in zip(groups, group_rows, strict=True)}
     peak = max((d.max() for d in dens.values() if d is not None), default=1.0)
     cols = palette(len(named), colors) + [NEUTRAL] * (len(groups) - len(named))  # grey for the missing group
     fig, ax = get_ax(ax, figsize=(8, 0.7 * len(groups) + 2))
@@ -313,7 +315,7 @@ def ridgeplot(
     for i, g in enumerate(groups):
         base = (len(groups) - 1 - i) * step
         d = dens[g]
-        s = data[x][group_mask(data[group], g)]
+        s = data[x].iloc[group_rows[i]]
         if d is not None:
             y = base + d / peak
             ax.fill_between(grid, base, y, color=cols[i], alpha=0.8, zorder=2 * i + 1, lw=0)
@@ -375,8 +377,9 @@ def raincloud(
     rng = np.random.default_rng(seed)
     fig, ax = get_ax(ax, figsize=(8, 1.4 * len(groups) + 1.5))
     rows = []
+    group_rows = level_rows(data[x], groups)
     for i, g in enumerate(groups):
-        s = data[y][level_mask(data[x], g)].dropna().to_numpy(float)
+        s = data[y].iloc[group_rows[i]].dropna().to_numpy(float)
         pos = len(groups) - 1 - i
         if s.size:
             # Each group gets its own grid over its own range, so the density never suggests unseen values
@@ -394,7 +397,7 @@ def raincloud(
                 ax.boxplot(s, vert=False, **box)
             ax.scatter(s, pos - 0.22 + rng.uniform(-0.08, 0.08, s.size), s=10, color=cols[i], alpha=0.6, lw=0)
         rows.append({x: g, **_describe(pd.Series(s))})
-    ax.set_yticks([len(groups) - 1 - i for i in range(len(groups))], [f"{level_label(g)}\n(n={r['n']})" for g, r in zip(groups, rows)])
+    ax.set_yticks([len(groups) - 1 - i for i in range(len(groups))], [f"{level_label(g)}\n(n={r['n']})" for g, r in zip(groups, rows, strict=True)])
     abbreviate_axes(ax.xaxis)
     ax.set_xlabel(level_label(y))
     ax.set_ylabel(level_label(x))

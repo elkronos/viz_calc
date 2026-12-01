@@ -14,10 +14,14 @@ Optional extras:
 | `interactive` | plotly | `sankey`, `network_map(interactive=True)` |
 | `pptx` | python-pptx | `to_pptx` |
 | `all` | all of the above | |
+| `image` | kaleido, plotly 6.1.1 or later | PNG, SVG and PDF files of the Plotly charts (`res.save("flow.png")`) |
 
 ```bash
 pip install "viz_calc[all] @ git+https://github.com/elkronos/viz_calc"
 ```
+
+`all` leaves out the `image` extra. Kaleido draws the image in Google Chrome,
+which it finds on the system (`plotly_get_chrome` downloads one).
 
 Python 3.10+ with NumPy ≥ 1.24.1, pandas ≥ 2.0, Matplotlib ≥ 3.7 and SciPy ≥ 1.11.1.
 The package also lists python-dateutil ≥ 2.8.2 and Pillow, which pandas and
@@ -140,8 +144,8 @@ These functions have no `ax=` and always create their own figure:
 Category values, column names and the labels you pass are drawn as written.
 `profile_bars` and `profile_boxes` cut tick labels, and the column names in
 titles, that are longer than 30 characters to 30, with an ellipsis in place of
-the middle, unless two ticks of a chart would then read the same; `res.table`
-keeps the full text.
+the middle, unless two ticks of a chart would then read the same; `bullet`
+cuts its labels the same way, and `res.table` keeps the full text.
 Matplotlib reads text with a pair of `$` as mathtext, so a price band such as
 `$5-$10` would lose its dollar signs and `$a^$` would raise an error when the
 figure is drawn or saved. Wherever text a chart draws holds a `$`, mathtext is
@@ -354,11 +358,12 @@ same thing everywhere. The exceptions are listed here.
   MultiIndex columns repeat a tuple, where every column raises, since pandas 2
   does not select a single column from such a frame. A column labelled `None`
   cannot be used in any role, since `None` means "no column", and a list of
-  columns may not hold it. In a frame with MultiIndex columns, a column is
-  named by its full tuple label; a column whose other levels are empty, such
-  as ("g", "") from reset_index, can also be named by its first level. An
-  index level named like a column, as set_index("date", drop=False) leaves,
-  does not change the result.
+  columns may not hold it; `None` for a required role, such as `group` in
+  `stacked_percentages`, raises a TypeError that names the role. In a frame
+  with MultiIndex columns, a column is named by its full tuple label; a column
+  whose other levels are empty, such as ("g", "") from reset_index, can also
+  be named by its first level. An index level named like a column, as
+  set_index("date", drop=False) leaves, does not change the result.
 
 ## Example datasets
 

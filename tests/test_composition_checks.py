@@ -234,6 +234,74 @@ def test_waffle_computes_the_data_limits_from_the_corner_tiles_only(monkeypatch)
     assert res.axes.dataLim.bounds == bounds
 
 
+# --- upset counts and draws in time linear in its input -------------------------------------------------------------
+
+
+def _upset_reference(membership, min_size, max_intersections, sort_by):
+    """upset's table, counted element by element: size, then degree, then the positions of the member sets."""
+    names = list(membership.columns)
+    counts = {}
+    for row in membership.itertuples(index=False):
+        if any(row):
+            counts[tuple(row)] = counts.get(tuple(row), 0) + 1
+    rows = [(*pattern, size, sum(pattern)) for pattern, size in counts.items() if size >= min_size]
+    rows.sort(key=lambda r: (-r[-2], -r[-1], [i for i, on in enumerate(r[:-2]) if on]))
+    rows = rows[:max_intersections]
+    if sort_by == "degree":
+        rows.sort(key=lambda r: (r[-1], -r[-2]))
+    table = pd.DataFrame(rows, columns=[*names, "size", "degree"])
+    return table.astype(dict.fromkeys(names, bool) | {"size": "int64", "degree": "int64"})
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_upset_table_matches_an_element_by_element_count_with_tied_sizes(seed):
+    rng = np.random.default_rng(seed)
+    k = int(rng.integers(3, 7))
+    membership = pd.DataFrame(rng.random((60, k)) < rng.uniform(0.2, 0.7, k), columns=[f"s{i}" for i in range(k)])
+    as_dict = {c: [f"e{i}" for i in np.flatnonzero(membership[c])] for c in membership.columns}
+    assert _upset_reference(membership, 1, None, "size")["size"].duplicated().any()  # ties to break
+    for kwargs in ({}, {"max_intersections": None}, {"max_intersections": 3, "sort_by": "degree"},
+                   {"min_size": 2, "max_intersections": None, "sort_by": "degree"}):
+        expected = _upset_reference(membership, kwargs.get("min_size", 1), kwargs.get("max_intersections", 20),
+                                    kwargs.get("sort_by", "size"))
+        pd.testing.assert_frame_equal(vc.upset(membership, **kwargs).table, expected)
+        pd.testing.assert_frame_equal(vc.upset(as_dict, **kwargs).table, expected)
+        plt.close("all")
+
+
+def test_upset_reads_membership_without_a_call_per_value(monkeypatch):
+    # pd.notna on each cell and pd.isna on each member took about 10 microseconds per member (8 to 12 s for 1M)
+    calls = []
+    for name in ("notna", "isna"):
+        func = getattr(pd, name)
+        monkeypatch.setattr(pd, name, lambda value, func=func: (calls.append(value), func(value))[1])
+    frame = pd.DataFrame({"A": [True, False] * 200, "B": [1.0, np.nan, 0.0, 1.0] * 100})
+    assert vc.upset(frame).table["size"].sum() == 300
+    assert vc.upset({c: [f"e{i}" for i in np.flatnonzero(frame[c] == 1)] for c in frame}).table["size"].sum() == 300
+    assert len(calls) < 50
+
+
+def test_upset_autoscales_the_dot_matrix_once(monkeypatch):
+    # Each scatter call autoscaled the matrix, which reads the sticky edges of every earlier artist: with 3,729
+    # intersections the call took 31 s
+    from matplotlib.axes import Axes
+
+    scaled = []
+    autoscale_view = Axes.autoscale_view
+
+    def spy(ax, *args, **kwargs):
+        if ax.get_autoscalex_on() or ax.get_autoscaley_on():
+            scaled.append(ax)
+        return autoscale_view(ax, *args, **kwargs)
+
+    monkeypatch.setattr(Axes, "autoscale_view", spy)
+    membership = pd.DataFrame(np.arange(400)[:, None] >> np.arange(7) & 1 == 1, columns=list("abcdefg"))
+    res = vc.upset(membership, max_intersections=None)
+    assert len(res.table) == 127
+    assert len(scaled) < 20  # one per scatter call, 256, when every column autoscales
+    assert res.axes[1].get_xlim() == res.axes[0].get_xlim() == pytest.approx((-6.63, 132.63))
+
+
 # --- percent_grid level, bullet bands, stacked_percentages columns --------------------------------------------------
 
 
@@ -290,3 +358,10 @@ def test_deprecated_category_order_alias_warns_at_the_callers_line():
         vc.stacked_percentages(datasets.trial(), group="site", category="arm",
                                category_order_=["control", "low dose", "high dose"])
     assert record[0].filename == __file__
+
+
+def test_deprecated_category_order_alias_names_the_release_that_removes_it():
+    with pytest.warns(FutureWarning) as record:
+        vc.stacked_percentages(datasets.trial(), group="site", category="arm",
+                               category_order_=["control", "low dose", "high dose"])
+    assert str(record[0].message) == "category_order_ is deprecated and will be removed in 2.0; use category_order"

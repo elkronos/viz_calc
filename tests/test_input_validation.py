@@ -1,9 +1,11 @@
 """Input checks shared by the charts: column roles, infinite and missing values, read-only columns, sums."""
 
 import contextlib
+import inspect
 import re
 import types
 import warnings
+from datetime import datetime
 from decimal import Decimal
 from fractions import Fraction
 from io import BytesIO
@@ -16,7 +18,7 @@ import pytest
 import viz_calc as vc
 from viz_calc import _core, datasets
 from viz_calc import stats as st
-from viz_calc._core import check_finite, level_mask, safe_sum
+from viz_calc._core import check_finite, group_mask, level_mask, level_rows, safe_sum
 
 SMALL = pd.DataFrame({"k": list("abcd"), "o": list("xxyy"), "a": [3.0, 5, 2, 8], "b": [4.0, 6, 3, 9]})
 
@@ -240,6 +242,90 @@ def test_level_mask_matches_rows_as_equality_does():
     frozen = np.array(["a", "b", "a"], dtype=object)
     frozen.flags.writeable = False
     assert level_mask(pd.Series(frozen, copy=False), "a").tolist() == [True, False, True]
+
+
+@pytest.mark.parametrize("values", [
+    pd.Series([np.datetime64("2024-01-01"), pd.Timestamp("2024-01-01"), np.datetime64("2024-01-02"), None],
+              dtype=object),
+    pd.Series([1, True, 1.0, 0, False, "1", None, np.nan], dtype=object),
+    pd.Series(np.array([0.1, 0.2, np.nan, 0.1], dtype="float32")),
+    pd.Series(pd.Categorical(["b", None, "a", "b"], categories=["c", "b", "a"])),
+    pd.Series([1, None, 2, 1], dtype="Int64"),
+    pd.Series(pd.to_datetime(["2024-01-01", None, "2024-01-02"])).dt.tz_localize("UTC"),
+    pd.Series([(1, 2), (3, 4)], dtype=object),  # pandas compares a tuple element by element with two rows
+    # equal across types, but not all with each other: the datetime64 differs from the datetime of that day
+    pd.Series([np.datetime64("2024-01-01"), pd.Timestamp("2024-01-01"), datetime(2024, 1, 1), None], dtype=object),
+    pd.Series([datetime(2024, 1, 1), pd.Timestamp("2024-01-01"), np.datetime64("2024-01-01"), None], dtype=object),
+    pd.Series([np.float32(0.5), 0.5, 0.50000001], dtype=object),  # NumPy 2 compares 0.50000001 in float32
+])
+def test_level_rows_selects_the_rows_group_mask_selects(values):
+    levels = [*values.dropna().drop_duplicates(), 1, "b", 0.1, np.float32(0.1), pd.Timestamp("2024-01-02"), (1, 2),
+              None]
+
+    def rows(select):
+        out = []
+        for level in levels:  # level by level, so that one level that raises leaves the others compared
+            try:
+                out.append(select(level).tolist())
+            except ValueError as exc:  # a tuple of another length than the column, or NumPy comparing a tuple
+                out.append(str(exc))
+        return out
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)  # NumPy 1.x: "elementwise comparison failed"
+        expected = rows(lambda level: np.flatnonzero(group_mask(values, level).to_numpy(dtype=bool, na_value=False)))
+        assert rows(lambda level: level_rows(values, [level], missing=True)[0]) == expected
+        selected = [(level, r) for level, r in zip(levels, expected, strict=True) if not isinstance(r, str)]
+        assert [r.tolist() for r in level_rows(values, [level for level, _ in selected], missing=True)] == [
+            r for _, r in selected]
+
+
+class _CountedLevel(str):
+    """A group name that counts how often it is compared for equality."""
+
+    compared = 0
+
+    def __eq__(self, other):
+        type(self).compared += 1
+        return str.__eq__(self, other)
+
+    __hash__ = str.__hash__
+
+
+def _animate(res):
+    for i in range(len(res.info["frames"])):
+        res.info["animation"]._func(i)
+    return res
+
+
+@pytest.mark.parametrize("call", [
+    lambda d: vc.estimation_plot(d, x="g", y="y", n_resamples=20),
+    lambda d: vc.benchmark_bar(d, x="g", y="y"),
+    lambda d: vc.centered_bar(d, x="g", y="y", threshold=0),
+    lambda d: vc.percent_grid(d, column="ok", facet="g"),
+    lambda d: vc.compare_correlations(d, group="g", columns=["y", "y2"]),
+    lambda d: vc.histogram(d, x="y", facet="g", hue="h"),
+    lambda d: vc.histogram(d, x="y", hue="g"),
+    lambda d: vc.ridgeplot(d, x="y", group="g"),
+    lambda d: vc.raincloud(d, x="g", y="y"),
+    lambda d: vc.profile_boxes(d[["g", "y"]], max_levels=40),
+    lambda d: vc.pca_plot(d, features=["y", "y2", "y3"], group="g"),
+    lambda d: _animate(vc.animated_bubble(d, time="g", x="y", y="y2", size="y3", color="h")),
+    lambda d: _animate(vc.animated_bubble(d.assign(t=np.arange(len(d)) % 3), time="t", x="y", y="y2", size="y3",
+                                          color="g")),
+])
+def test_charts_split_rows_by_group_in_one_pass(call):
+    # Selecting each group with data[x] == g compared every row with every group: 79 s for 1,000 groups of 1M rows
+    rng = np.random.default_rng(0)
+    names = [_CountedLevel(f"group {i}") for i in range(6)]
+    n = 1200
+    d = pd.DataFrame({"g": pd.Series([names[i] for i in np.arange(n) % 6], dtype=object), "y": rng.normal(size=n),
+                      "y2": rng.normal(size=n), "y3": rng.gamma(2, 1, n), "ok": rng.random(n) < 0.5,
+                      "h": rng.choice(["p", "q"], n)})
+    _CountedLevel.compared = 0
+    call(d)
+    assert _CountedLevel.compared < n  # about 5 x 1,200 when each group is compared with every row
+    plt.close("all")
 
 
 # --- animated_bubble skips bubbles it cannot draw ------------------------------------------------------------------
@@ -892,6 +978,29 @@ TUPLE_CALLS = {
 }
 
 
+def _required(func):
+    """The arguments of *func* without a default, past the data."""
+    return [p.name for p in list(inspect.signature(func).parameters.values())[1:] if p.default is p.empty]
+
+
+@pytest.mark.parametrize("name", [n for n in vc.__all__ if n not in ("palette", "pca", "to_pptx", "VizResult")
+                                  and callable(getattr(vc, n)) and _required(getattr(vc, n))])
+def test_none_for_a_required_argument_names_it(name):
+    # e.g. stacked_percentages(group=None) failed inside pandas with "KeyError: None"
+    func, required = getattr(vc, name), _required(getattr(vc, name))
+    for role in required:
+        with pytest.raises(TypeError, match=rf"^{role} is required and cannot be None"):
+            func(SMALL, **{**dict.fromkeys(required, "x"), role: None})
+
+
+def test_none_stays_not_given_for_optional_roles():
+    survey = datasets.survey()
+    with pytest.raises(TypeError, match="^category is required"):
+        vc.stacked_percentages(survey, "team", None)
+    res = vc.stacked_percentages(survey, "team", "remote", group_order=None, category_order=None, colors=None)
+    assert set(res.table["team"]) == set(survey["team"])
+
+
 @pytest.mark.parametrize("name", list(TUPLE_CALLS))
 def test_tuple_column_labels_work_like_plain_ones(name):
     source, call = TUPLE_CALLS[name]
@@ -960,7 +1069,7 @@ def test_lower_precision_values_a_few_spacings_below_the_mean_stay_below(dtype, 
 def test_lollipop_compares_float32_values_with_threshold_in_their_precision(stat, dtype):
     d = pd.DataFrame({"g": ["a"] * 4 + ["b"] * 4, "v": pd.array([0.7] * 4 + [0.5] * 4, dtype=dtype)})
     res = vc.lollipop(d, x="g", y="v", stat=stat, threshold=0.7)
-    assert dict(zip(res.table["g"], res.axes.collections[-1].get_alpha())) == {"a": 1.0, "b": 0.3}
+    assert dict(zip(res.table["g"], res.axes.collections[-1].get_alpha(), strict=True)) == {"a": 1.0, "b": 0.3}
 
 
 # --- seeds and dataset sizes ----------------------------------------------------------------------------------------
@@ -1046,8 +1155,8 @@ def test_integers_far_from_zero_are_compared_with_their_mean_exactly(dtype):
     d = pd.DataFrame({"g": list("ab") * 5, "v": pd.array(offsets + 2**53, dtype=dtype), "a": np.arange(10.0) % 4})
     assert vc.centered_bar(d, x="g", y="v").table["n_above"].tolist() == [1, 2]
     table = vc.quadrant_plot(d, x="v", y="a").table  # raised "every point of 'v' is on one side of its mean"
-    assert dict(zip(table["quadrant"], table["n"])) == {"high x, high y": 1, "low x, high y": 3,
-                                                        "low x, low y": 4, "high x, low y": 2}
+    assert dict(zip(table["quadrant"], table["n"], strict=True)) == {"high x, high y": 1, "low x, high y": 3,
+                                                                     "low x, low y": 4, "high x, low y": 2}
 
 
 # --- tuples as group values ---------------------------------------------------------------------------------------

@@ -99,9 +99,10 @@ def _md_table(text: str, start: int, stop: int) -> list[dict[str, str]]:
     out = []
     for cells in body:
         row = {}
-        for h, c in zip(header, cells):
+        for h, c in zip(header, cells, strict=True):
             if h in SPLIT:
-                for col, part in zip(SPLIT[h], re.split(r" to |–|, | \[|\]", c)):
+                # "0.41 [0.12, 0.70]" splits into three parts and the empty text after "]"
+                for col, part in zip(SPLIT[h], re.split(r" to |–|, | \[|\]", c), strict=False):
                     row[col] = part
             else:
                 row[ALIASES.get(h, h)] = c
@@ -171,7 +172,7 @@ def test_documented_table_matches_code(page, call, source, keys, ordered):
     assert not unknown, f"{page}: table after {call} has column(s) {unknown} that res.{source} does not have"
     index = actual.assign(_key=actual[keys].astype(str).agg("|".join, axis=1)).set_index("_key")
     doc_keys = ["|".join(r[k] for k in keys) for r in doc_rows]
-    for key, row in zip(doc_keys, doc_rows):
+    for key, row in zip(doc_keys, doc_rows, strict=True):
         assert key in index.index, f"{page}: row {key!r} is not in res.{source}"
         _assert_row(row, index.loc[key], f"{page} [{key}]")
     if ordered:
@@ -197,6 +198,20 @@ def test_upset_walkthrough_counts_the_intersections_it_leaves_out():
     claim = (f"here {len(shown)} of the {len(every)} intersections, holding {shown['size'].sum()} of the "
              f"{every['size'].sum()} people")
     assert claim in text, claim
+    assert f'res.info["hidden_intersections"]` counts the {len(every) - len(shown)} left out' in text
+
+
+def test_time_walkthrough_zone_example_raises_and_its_offset_reads():
+    # the advice to write "10:00-05:00" was itself a time without a date, which raises
+    text = " ".join(_read("docs/walkthroughs/time-and-projects.md").split())
+    named, offset = re.search(r'does not recognise \(`"([^"]+)"`\).*?write the UTC offset \(`"([^"]+)"`\)', text).groups()
+
+    def frame(value):
+        return pd.DataFrame({"t": ["a"], "s": [value], "e": [value]})
+
+    with pytest.raises(ValueError, match=f"{named!r} \\(row 0\\) has a time zone name that pandas does not recognise"):
+        vc.gantt(frame(named), task="t", start="s", end="e")
+    assert vc.gantt(frame(offset), task="t", start="s", end="e").table["duration_days"].tolist() == [0.0]
 
 
 def test_compare_correlations_every_pair_row():
@@ -243,6 +258,15 @@ def test_showing_figures_says_how_to_close_them():
         assert set(plt.get_fignums()) == open_before
         with pytest.raises(TypeError):
             plt.close(res.figure)
+
+
+def test_plotly_image_files_name_the_image_extra():
+    # Plotly writes PNG, SVG and PDF files with Kaleido, which only the image extra installs.
+    assert "``image`` extra" in _doc(vc.VizResult.save)
+    install = _section(_read("docs/getting-started.md"), "## Install")
+    assert re.search(r"^\| `image` \| kaleido\b.*\| PNG, SVG and PDF files of the Plotly charts", install, re.M)
+    assert "`plotly_get_chrome`" in install
+    assert '"viz_calc[image] @ git+https://github.com/elkronos/viz_calc"' in _read("README.md")
 
 
 def test_getting_started_describes_info_as_the_charts_fill_it():
@@ -352,6 +376,11 @@ def test_text_in_charts_names_the_profile_label_cut():
         assert [len(t.get_text()) for t in ax.get_xticklabels()] == [30, 30, 5]
         assert "c" * 15 + "\u2026" + "c" * 14 + "  (" in ax.get_title(loc="left")
     assert bars.table["column"].iloc[0] == boxes.table["categorical"].iloc[0] == name
+    assert "`bullet` cuts its labels the same way" in " ".join(section.split())
+    kpis = pd.DataFrame({"kpi": ["A" * 40 + "x", "A" * 40 + "y", "short"], "value": [1.0, 2.0, 3.0]})
+    panels = vc.bullet(kpis, label="kpi", value="value")
+    assert [len(ax.get_yticklabels()[0].get_text()) for ax in panels.axes] == [30, 30, 5]
+    assert panels.table["kpi"].tolist() == kpis["kpi"].tolist()
 
 
 def test_conventions_note_matches_signatures():
@@ -458,7 +487,7 @@ def test_api_reference_lists_have_one_paragraph_per_entry():
             continue
         section = re.split(r"\n\n\w+\n-+\n", doc.split("References\n----------\n")[1])[0].splitlines()
         assert citation.match(section[0]), f"{name}: References does not start with an entry"
-        joined = [line for before, line in zip(section, section[1:]) if citation.match(line) and before]
+        joined = [line for before, line in zip(section, section[1:], strict=False) if citation.match(line) and before]
         assert not joined, f"{name}: no blank line before the reference {joined[0]!r}"
 
 
@@ -581,7 +610,7 @@ def test_every_matplotlib_chart_has_an_image_in_the_docs():
     pages = [ROOT / "README.md", *sorted((ROOT / "docs").rglob("*.md"))]
     shown = {name for page in pages for name in re.findall(r"images/(\w+)\.png", page.read_text(encoding="utf-8"))}
     assert all((ROOT / "docs" / "images" / f"{name}.png").is_file() for name in shown)
-    # sankey draws only a Plotly figure, and a static Plotly image needs kaleido, which is not a dependency
+    # sankey draws only a Plotly figure, and a static Plotly image needs the image extra and Chrome
     assert [name for name in CHARTS if name not in shown] == ["sankey"]
 
 
@@ -663,6 +692,15 @@ def test_docs_and_docstrings_avoid_em_dashes_and_rhetorical_summaries():
         assert not re.search(r"\?|\bnot\b", summary), f"{name}: question or contrast in the summary {summary!r}"
     headings = re.findall(r"^#+ .*$", _read("docs/index.md"), re.M)
     assert not [h for h in headings if h.endswith("?")], headings
+
+
+def test_site_and_package_descriptions_say_what_the_package_does():
+    # the site's meta description and the package index's summary; no em dash and no rating of the package
+    site = re.search(r'^site_description: "(.*)"$', _read("mkdocs.yml"), re.M)
+    package = re.search(r'^description = "(.*)"$', _read("pyproject.toml"), re.M)
+    wording = "Visual calculators: charts for pandas data that return the numbers behind them, computed with cited methods."
+    assert site and site[1] == wording
+    assert package and package[1] == wording
 
 
 def test_only_the_migration_page_and_changelog_tell_the_history():

@@ -338,6 +338,16 @@ def test_save_of_pages_returns_one_path_per_page_of_this_result(tmp_path):
     assert (tmp_path / "boxes_3.png").exists()  # left from the longer save, as the docstring says
 
 
+def test_plotly_result_saves_image_files_with_the_image_extra(tmp_path):
+    pytest.importorskip("plotly")
+    pytest.importorskip("kaleido")  # the image extra
+    res = vc.sankey(pd.DataFrame({"a": ["x", "x"], "b": ["y", "z"], "v": [1, 2]}), source="a", target="b", value="v")
+    assert res.save(tmp_path / "flow.png") == str(tmp_path / "flow.png")
+    assert (tmp_path / "flow.png").read_bytes().startswith(b"\x89PNG\r\n\x1a\n")
+    assert res.save(str(tmp_path / "flow"), format="svg") == str(tmp_path / "flow.svg")
+    assert b"<svg" in (tmp_path / "flow.svg").read_bytes()[:300]
+
+
 # --- to_pptx --------------------------------------------------------------------------------------------------------
 
 
@@ -352,6 +362,16 @@ def test_to_pptx_returns_a_stream_target_as_given_and_a_path_as_text(tmp_path):
     buf = BytesIO()
     assert vc.to_pptx(res, buf) is buf and buf.getvalue().startswith(b"PK")
     assert vc.to_pptx(res, tmp_path / "deck.pptx") == str(tmp_path / "deck.pptx")
+
+
+def test_to_pptx_adds_pptx_to_a_path_without_an_extension(tmp_path):
+    pptx = pytest.importorskip("pptx")
+    res = vc.waffle(datasets.survey(), category="team")
+    assert vc.to_pptx(res, str(tmp_path / "deck")) == str(tmp_path / "deck.pptx")
+    assert vc.to_pptx(res, tmp_path / "talk") == str(tmp_path / "talk.pptx")
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["deck.pptx", "talk.pptx"]
+    assert len(pptx.Presentation(str(tmp_path / "deck.pptx")).slides) == 1
+    assert vc.to_pptx(res, str(tmp_path / "deck.potx")) == str(tmp_path / "deck.potx")  # an extension is kept
 
 
 def test_to_pptx_shows_any_title_as_text_and_sets_every_line_in_24_pt():

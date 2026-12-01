@@ -506,8 +506,15 @@ def test_directed_network_draws_arrows():
     assert len(fig.layout.annotations) == 2 and all(a.showarrow for a in fig.layout.annotations)
 
 
-def test_day_first_dates_raise_instead_of_being_guessed():
+def test_day_first_dates_are_read_day_first_only_when_no_other_reading_fits():
+    # read day first, as only that reading fits every value; this raised when the ambiguous date came first
     df = pd.DataFrame({"when": ["01/02/2024", "15/02/2024", "28/02/2024"], "v": [1.0, 2.0, 3.0]})
+    days = [str(p) for p in vc.period_bars(df, date="when", value="v", freq="day").table["period"]]
+    assert days[0] == "2024-02-01" and days[-1] == "2024-02-28"
+    df["when"] = ["01/02/2024", "02/01/2024", "03/01/2024"]  # both readings fit, in different orders: a guess
+    with pytest.raises(ValueError, match="read both month first and day first, in different orders"):
+        vc.period_bars(df, date="when", value="v")
+    df["when"] = ["01/13/2024", "15/02/2024", "28/02/2024"]  # neither reading fits every value
     with pytest.raises(ValueError, match="consistent format"):
         vc.period_bars(df, date="when", value="v")
 
@@ -687,7 +694,7 @@ def test_bullet_bands_start_at_the_axis_start():
 
 def test_quadrant_point_exactly_on_decimal_mean_is_high():
     df = pd.DataFrame({"x": [0.1, 0.2, 0.3], "y": [1.2, 2.2, 3.2]})
-    shares = dict(zip(*vc.quadrant_plot(df, "x", "y").table[["quadrant", "n"]].T.values))
+    shares = dict(zip(*vc.quadrant_plot(df, "x", "y").table[["quadrant", "n"]].T.values, strict=True))
     assert shares["high x, high y"] == 2 and shares["low x, low y"] == 1
 
 
