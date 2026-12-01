@@ -189,6 +189,34 @@ def test_arrow_text_dates_follow_the_same_rules(arrow):
         vc.calendar_heatmap(frame(["01/02/2021", "02/01/2021", "03/01/2021"]), date="d", value="v")
     with pytest.raises(ValueError, match=re.escape("holds dates without a year, such as '12:30' (row 0)")):
         vc.gantt(frame(["12:30", "13:00"]).assign(t=["a", "b"], e=lambda x: x["d"]), task="t", start="d", end="e")
+    with pytest.raises(ValueError, match="time zone name that pandas does not recognise, 'EST'"):
+        vc.timeseries_fill(frame(["2021-01-01 10:00 EST", "2021-01-02 10:00 EST"]).assign(w=0.5), time="d",
+                           series=["v", "w"])
+
+
+# --- time zone names ------------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("dates,first", [
+    (["2021-01-01 10:00 EST", "2021-01-02 10:00 EST"], "'2021-01-01 10:00 EST' (row 0)"),
+    ([None, "2021-01-01T10:00 CET", "2021-01-02T10:00 CET"], "'2021-01-01T10:00 CET' (row 1)"),
+])
+@pytest.mark.parametrize("call", list(_DATE_CALLS.values()), ids=list(_DATE_CALLS))
+def test_a_time_zone_name_pandas_does_not_recognise_raises_on_every_pandas(call, dates, first):
+    # pandas 2.0 to 2.3 dropped the zone with a warning, so the times were read as local; pandas 3 raises
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with pytest.raises(ValueError, match=re.escape(f"column 'd' could not be parsed as dates: {first} has a time "
+                                                       "zone name that pandas does not recognise")) as info:
+            call(_frame(dates))
+    assert info.value.__cause__ is not None
+    assert not caught
+
+
+def test_zone_names_pandas_recognises_still_read():
+    res = vc.gantt(pd.DataFrame({"t": ["a"], "s": ["2021-01-01 10:00 UTC"], "e": ["2021-01-01 12:00 UTC"]}),
+                   task="t", start="s", end="e")
+    assert res.table["duration_days"].tolist() == [2 / 24]
 
 
 # --- periods and dates outside 1677-2262 ----------------------------------------------------------------------------

@@ -173,6 +173,22 @@ def _unparsed(s: pd.Series, values: Any, name: str, dayfirst: bool) -> str:
             "use one consistent format, ideally ISO 8601 (YYYY-MM-DD or YYYY-MM-DD HH:MM[+HH:MM])")
 
 
+# The warning pandas 2.1 to 2.3 give for a zone name they drop ("EST"), and the error pandas 3 raises for it
+_UNKNOWN_ZONE = re.compile(r'Parsed string "(.*)" included an un-?recognized timezone "(.*?)"')
+
+
+def _unknown_zone(s: pd.Series, exc: Exception, name: str) -> str:
+    """The error for a column with a time zone name pandas does not recognise, naming its first such value."""
+    found = _UNKNOWN_ZONE.search(str(exc))  # pandas 2.0 (dateutil's warning) names only the zone: "tzname EST ..."
+    zone = found[2] if found else str(exc).split()[1]
+    raw = s.to_numpy(dtype=object)
+    row = next((i for i, v in enumerate(raw) if isinstance(v, str) and (v == found[1] if found else zone in v.split())),
+               None)
+    value = "a value" if row is None else f"{_plain(raw[row])!r} (row {_plain(s.index[row])!r})"
+    return (f"column {name!r} could not be parsed as dates: {value} has a time zone name that pandas does not "
+            f"recognise, {zone!r}; write its UTC offset instead, as in 2021-01-01 10:00-05:00")
+
+
 def _first(values: Any) -> Any:
     """The first non-missing value of *values* (a Series or an Index), or ``None``."""
     for v in values:  # most columns have one in their first row
@@ -257,8 +273,9 @@ def _dates(s: pd.Series, name: str, keep_tz: bool = False, dayfirst: bool | None
 
     A column that does not parse raises a ``ValueError`` naming its first
     value that fails, with its row label, and why it fails. Text dates
-    without a year (``"1/2"``, ``"Jan 5"``) and times without a date
-    (``"12:30"``, ``"9am"``) raise on every pandas version.
+    without a year (``"1/2"``, ``"Jan 5"``), times without a date
+    (``"12:30"``, ``"9am"``) and time zone names pandas does not recognise
+    (``"EST"``) raise on every pandas version.
     """
     errors: list[Exception] = []  # what each failed reading raised; the final error chains the last one
 
@@ -272,8 +289,16 @@ def _dates(s: pd.Series, name: str, keep_tz: bool = False, dayfirst: bool | None
                 warnings.filterwarnings("ignore", "Could not infer format", UserWarning)
                 # which way round pandas read numeric dates: the check of both readings below replaces this note
                 warnings.filterwarnings("ignore", "Parsing dates in .* format when dayfirst", UserWarning)
+                # a time zone name that pandas 2 drops with a warning fails, as on pandas 3
+                warnings.filterwarnings("error", _UNKNOWN_ZONE.pattern, FutureWarning)
+                warnings.filterwarnings("error", category=dateparser.UnknownTimezoneWarning)
                 out = pd.to_datetime(values, **kwargs)
-        except (ValueError, TypeError, OverflowError) as exc:
+        except (ValueError, TypeError, OverflowError, dateparser.UnknownTimezoneWarning) as exc:
+            errors.append(exc)
+            return None
+        except FutureWarning as exc:
+            if not _UNKNOWN_ZONE.search(str(exc)):  # another warning made an error by the caller's filters
+                raise
             errors.append(exc)
             return None
         return out if pd.api.types.is_datetime64_any_dtype(out) else None
@@ -310,6 +335,10 @@ def _dates(s: pd.Series, name: str, keep_tz: bool = False, dayfirst: bool | None
     if out is None:
         utc = attempt(s, format="ISO8601", utc=True)  # ISO strings with different UTC offsets
         if utc is None:
+            zone = next((e for e in errors if isinstance(e, dateparser.UnknownTimezoneWarning)
+                         or _UNKNOWN_ZONE.search(str(e))), None)
+            if zone is not None:
+                raise ValueError(_unknown_zone(s, zone, name)) from zone
             raise ValueError(_unparsed(s, values, name, bool(dayfirst))) from (errors[-1] if errors else None)
         if keep_tz:
             out = utc
