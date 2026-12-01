@@ -88,7 +88,7 @@ def test_docs_state_the_last_edge_slack_rule_and_the_small_weight_rescaling():
     doc = " ".join(vc.network_map.__doc__.split())
     assert "real extra hop" not in doc
     assert "The cap applies to the last edge only" in doc
-    assert "below 2**-256" in doc
+    assert "below ``2**-256``" in doc
     changelog = " ".join((ROOT / "CHANGELOG.md").read_text(encoding="utf-8").split())
     assert "never merging a real extra hop" not in changelog
 
