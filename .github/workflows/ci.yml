@@ -65,7 +65,7 @@ jobs:
             pip install -e . "pytest>=7"
           else
             if [ -n "${{ matrix.deps }}" ]; then pip install ${{ matrix.deps }}; fi
-            # Every job lints with this ruff release, the floor of the dev extra in pyproject.toml.
+            # The jobs that lint install this ruff release, the floor of the dev extra in pyproject.toml.
             pip install -e ".[dev]" ruff==0.17.5 ${{ matrix.deps }}
           fi
       - name: Check that no optional dependency is installed

@@ -1129,10 +1129,10 @@
 - The pandas 2.2 CI job installs pyarrow 17.0.0 and the Python 3.12 job the
   newest pyarrow, so the 32 tests of Arrow-backed columns run in CI; every job
   skipped them.
-- CI lints with ruff 0.17.5 in every job, and the dev extra requires
-  `ruff>=0.17.5` instead of `ruff>=0.4`. Every ruff from 0.4 to 0.12 reported 15
-  or 16 errors on `main`, and the unpinned ruff could turn CI red without a code
-  change.
+- CI lints with ruff 0.17.5 in every test job that installs the dev extra, and
+  the dev extra requires `ruff>=0.17.5` instead of `ruff>=0.4`. Every ruff from
+  0.4 to 0.12 reported 15 or 16 errors on `main`, and the unpinned ruff could
+  turn CI red without a code change.
 - The docs extra requires `mkdocs-material<10`, next to the existing `mkdocs<2`.
   Material for MkDocs 9 gets no fixes after 5 May 2027, so a change of docs
   toolchain happens on purpose.
