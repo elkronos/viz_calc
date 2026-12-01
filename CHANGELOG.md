@@ -1089,10 +1089,10 @@
   panels; it showed 6, the first page of a two-page call. `sankey` draws only a
   Plotly figure and still has no image.
 - The docs and docstrings follow the project's voice rules: the
-  Freedman–Diaconis rule is "resistant to outliers", the pages and docstrings
-  have no em dashes, emoji, bold for emphasis or rhetorical summary lines; the
-  walkthroughs, the methodology page and the docstrings describe what the code
-  does and leave the old scripts' history to the migration page.
+  Freedman–Diaconis rule is "resistant to outliers", and the pages and
+  docstrings have no em dashes, emoji, bold for emphasis or rhetorical summary
+  lines; the walkthroughs, the methodology page and the docstrings describe
+  what the code does and leave the old scripts' history to the migration page.
 
 ### Development
 - CI also runs every Monday against the newest dependency releases, and can be
