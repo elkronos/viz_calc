@@ -196,6 +196,19 @@ def test_upset_walkthrough_counts_the_intersections_it_leaves_out():
     assert f'res.info["hidden_intersections"]` counts the {len(every) - len(shown)} left out' in text
 
 
+def test_time_walkthrough_zone_example_raises_and_its_offset_reads():
+    # the advice to write "10:00-05:00" was itself a time without a date, which raises
+    text = " ".join(_read("docs/walkthroughs/time-and-projects.md").split())
+    named, offset = re.search(r'does not recognise \(`"([^"]+)"`\).*?write the UTC offset \(`"([^"]+)"`\)', text).groups()
+
+    def frame(value):
+        return pd.DataFrame({"t": ["a"], "s": [value], "e": [value]})
+
+    with pytest.raises(ValueError, match=f"{named!r} \\(row 0\\) has a time zone name that pandas does not recognise"):
+        vc.gantt(frame(named), task="t", start="s", end="e")
+    assert vc.gantt(frame(offset), task="t", start="s", end="e").table["duration_days"].tolist() == [0.0]
+
+
 def test_compare_correlations_every_pair_row():
     # "| beta | gamma | *every pair* | | | within ±0.23 | | 1.00 |"
     t = vc.compare_correlations(datasets.measurements(), group="group").table

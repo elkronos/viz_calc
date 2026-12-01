@@ -18,20 +18,20 @@ end of its period (the start of the next one): a task from the period
 `2024-01` to the period `2024-03` lasts 91 days. `timeseries_fill`, `gantt`
 and `duration_plot` keep time zones, so text that mixes values with and
 without a UTC offset raises a `ValueError` instead of guessing the missing
-offsets. A time zone name that pandas does not recognise (`"10:00 EST"`)
-raises a `ValueError` on every pandas version; write the UTC offset
-(`"10:00-05:00"`). Numeric dates such as `"05/01/2021"` are read month
-first, or day first when only that reading fits every value; when both
-readings fit but put the dates in different orders (`"01/02/2021"`,
-`"02/01/2021"`, `"03/01/2021"`), the column raises a `ValueError` instead
-of being guessed. Text dates must name their year: `"1/2"`, `"Jan 5"` or a
-time without a date such as `"12:30"` raises a `ValueError` on every pandas
-version (pandas 3 would read `"1/2"` as year 1, and every version reads
-`"12:30"` as today). A column that does not parse raises one naming its
-first bad value and that value's row. With pandas 2, text dates and
-periods must fall between 1677-09-21 and 2262-04-11, and `period_bars` and
-`calendar_heatmap` raise for periods or years beyond that range even in a
-`datetime64[s]` column; pandas 3 draws them.
+offsets. A time zone name that pandas does not recognise
+(`"2024-03-15 10:00 EST"`) raises a `ValueError` on every pandas version;
+write the UTC offset (`"2024-03-15 10:00-05:00"`). Numeric dates such as
+`"05/01/2021"` are read month first, or day first when only that reading
+fits every value; when both readings fit but put the dates in different
+orders (`"01/02/2021"`, `"02/01/2021"`, `"03/01/2021"`), the column raises
+a `ValueError` instead of being guessed. Text dates must name their year:
+`"1/2"`, `"Jan 5"` or a time without a date such as `"12:30"` raises a
+`ValueError` on every pandas version (pandas 3 would read `"1/2"` as year 1,
+and every version reads `"12:30"` as today). A column that does not parse
+raises one naming its first bad value and that value's row. With pandas 2,
+text dates and periods must fall between 1677-09-21 and 2262-04-11, and
+`period_bars` and `calendar_heatmap` raise for periods or years beyond that
+range even in a `datetime64[s]` column; pandas 3 draws them.
 
 ## 1. Calendar periods with a trend
 

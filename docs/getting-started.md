@@ -349,9 +349,10 @@ same thing everywhere. The exceptions are listed here.
   a chart does not use are ignored. A column labelled `None` cannot be used
   in any role, since `None` means "no column", and a list of columns may not
   hold it; `None` for a required role, such as `group` in
-  `stacked_percentages`, raises a TypeError that names the role. In a frame with MultiIndex columns, a column is named by its full
-  tuple label. An index level named like a column, as
-  set_index("date", drop=False) leaves, does not change the result.
+  `stacked_percentages`, raises a TypeError that names the role. In a frame
+  with MultiIndex columns, a column is named by its full tuple label. An
+  index level named like a column, as set_index("date", drop=False) leaves,
+  does not change the result.
 
 ## Example datasets
 
