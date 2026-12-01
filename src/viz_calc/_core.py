@@ -345,6 +345,22 @@ def float_eps(values: Any) -> float:
     return float(np.finfo(float).eps)
 
 
+def integer_mean_ceiling(values: pd.Series) -> int | None:
+    """The smallest integer at or above the mean of *values*, found exactly; ``None`` unless they are integers.
+
+    An integer is at or above the mean exactly when it is at or above this
+    ceiling. In float64 with a tolerance for rounding, neighbouring integers
+    fall on the same side of the mean once the tolerance reaches 1 (from
+    about 2**50), and float64 cannot hold every integer above 2**53.
+    Missing values are skipped.
+    """
+    dtype = getattr(values.dtype, "numpy_dtype", values.dtype)
+    if not (isinstance(dtype, np.dtype) and dtype.kind in "iu"):
+        return None
+    v = values.dropna().tolist()
+    return -(-sum(v) // len(v)) if v else None
+
+
 def stored_threshold(threshold: float, values: Any) -> float:
     """*threshold* rounded to the float type of *values*, as pandas compares ``values >= threshold``.
 

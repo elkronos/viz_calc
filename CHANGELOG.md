@@ -306,6 +306,13 @@
   offset next to a small spread, such as the int64 values 2⁵³ + 0 to 15 or
   10¹⁵ + 0 to 15. The trend line is now fitted on values centred on their
   midrange, which gives the same line up to rounding.
+- `centered_bar(threshold="mean")` and `quadrant_plot(center="mean")` compared
+  integers far from zero with a float64 mean and a rounding tolerance that spans
+  whole units from about 2⁵⁰: `centered_bar` counted all of 2⁵⁰ + 0, 1 and 2 at
+  or above their mean 2⁵⁰ + 1, and for int64 values from 2⁵³ to 2⁵³ + 30 it
+  counted every value at or above the mean and `quadrant_plot` raised "every
+  point of 'v' is on one side of its mean". Integer columns, nullable and
+  unsigned ones too, are now compared with their mean exactly.
 - `histogram(alpha=)`, `ridgeplot(overlap=)` and `to_pptx(dpi=)` accepted a
   `Decimal`, `Fraction` or 0-d array in their range check and then failed inside
   Matplotlib or in arithmetic with a `TypeError`. They now use the checked

@@ -40,6 +40,7 @@ from ._core import (
     foreground,
     get_ax,
     group_key,
+    integer_mean_ceiling,
     level_label,
     level_mask,
     level_percent,
@@ -776,7 +777,7 @@ def centered_bar(
         values that differ from it only by floating-point rounding count as
         on it (so at-or-above). For float32 or float16 values that includes
         the rounding of their storage, so they are counted as the same values
-        in float64 are.
+        in float64 are. Integer values are compared with the mean exactly.
     level
         Confidence level of the Wilson intervals, strictly between 0 and 1
         (``0.95``, not ``95``).
@@ -796,10 +797,14 @@ def centered_bar(
     groups = category_order(data[x], order)
     drawn = data[y][_drawn_rows(data[x], groups)]
     thr, tol = _threshold(drawn, threshold)
+    # Integers are compared with their mean exactly: from about 2**50 the rounding tolerance spans whole units
+    ceiling = integer_mean_ceiling(drawn) if threshold == "mean" else None
     rows = []
     for g in groups:
-        s = data[y][level_mask(data[x], g)].dropna().to_numpy(float)
-        n, k = int(s.size), int((s >= thr - tol).sum())
+        values = data[y][level_mask(data[x], g)].dropna()
+        s = values.to_numpy(float)
+        n = int(s.size)
+        k = int((s >= thr - tol).sum()) if ceiling is None else sum(t >= ceiling for t in values.tolist())
         lo, hi = st.wilson_ci(k, n, level)
         rows.append({x: g, "n": n, "n_above": k, "p_above": k / n if n else np.nan,
                      "ci_low": float(lo), "ci_high": float(hi), "p_below": (n - k) / n if n else np.nan})

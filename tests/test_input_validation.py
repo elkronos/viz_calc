@@ -1032,6 +1032,23 @@ def test_unscaled_pca_of_constant_features_raises(call, value):
     assert vc.pca(one_varies, MEASURES, scale=False)["explained_variance_ratio"].iloc[0] == 1.0
 
 
+# --- integers far from zero against their mean ----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("dtype", ["int64", "Int64", "uint64"])
+def test_integers_far_from_zero_are_compared_with_their_mean_exactly(dtype):
+    # From 2**50 the float64 rounding tolerance around a mean spans whole units, and above 2**53 float64 cannot hold
+    # every integer, so every value counted as at or above the mean.
+    d = pd.DataFrame({"g": ["a"] * 3, "y": pd.array(np.array([0, 1, 2]) + 2**50, dtype=dtype)})
+    assert vc.centered_bar(d, x="g", y="y").table["n_above"].tolist() == [2]
+    offsets = np.array([0, 1, 2, 3, 4, 5, 6, 7, 8, 30])  # mean 6.6 above 2**53: 7, 8 and 30 are at or above it
+    d = pd.DataFrame({"g": list("ab") * 5, "v": pd.array(offsets + 2**53, dtype=dtype), "a": np.arange(10.0) % 4})
+    assert vc.centered_bar(d, x="g", y="v").table["n_above"].tolist() == [1, 2]
+    table = vc.quadrant_plot(d, x="v", y="a").table  # raised "every point of 'v' is on one side of its mean"
+    assert dict(zip(table["quadrant"], table["n"])) == {"high x, high y": 1, "low x, high y": 3,
+                                                        "low x, low y": 4, "high x, low y": 2}
+
+
 # --- upset input forms ----------------------------------------------------------------------------------------------
 
 

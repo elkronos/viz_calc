@@ -35,6 +35,7 @@ from ._core import (
     float_eps,
     foreground,
     get_ax,
+    integer_mean_ceiling,
     is_number_column,
     level_label,
     level_mask,
@@ -342,7 +343,7 @@ def quadrant_plot(
         that are balanced on each axis when the data are skewed. Points at the
         centre count as "high", including values that differ from the mean
         only by floating-point rounding, that of float32 or float16 storage
-        included.
+        included. Integer columns are compared with their mean exactly.
     label
         Optional column whose values annotate each point; a point with a
         missing label gets none. It may be *x* or *y* itself.
@@ -372,6 +373,12 @@ def quadrant_plot(
     # error can move a point that sits exactly on the mean across the line.
     # Points at the centre count as "high"; the tolerance follows the precision the values are stored in.
     right, top = _at_or_above(xr, rx, center, float_eps(d[x])), _at_or_above(yr, ry, center, float_eps(d[y]))
+    if center == "mean":  # integers are compared with their mean exactly, as float64 cannot hold them above 2**53
+        ceil_x, ceil_y = integer_mean_ceiling(d[x]), integer_mean_ceiling(d[y])
+        if ceil_x is not None:
+            right = np.array([t >= ceil_x for t in d[x].tolist()])
+        if ceil_y is not None:
+            top = np.array([t >= ceil_y for t in d[y].tolist()])
     for name, side in ((x, right), (y, top)):
         if side.all() or not side.any():
             hint = " (heavy ties); try center='mean'" if center == "median" else ""
