@@ -8,6 +8,7 @@ import numbers
 import warnings
 from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal
+from fractions import Fraction
 from typing import Any, Literal
 
 import matplotlib.pyplot as plt
@@ -46,6 +47,7 @@ from ._core import (
     column_items,
     column_label,
     column_list,
+    float_eps,
     foreground,
     get_ax,
     group_key,
@@ -60,6 +62,7 @@ from ._core import (
     new_column,
     numpy_values,
     palette,
+    percent_text,
     plain_index,
     safe_sum,
     select_columns,
@@ -201,7 +204,7 @@ def waffle(
     # Rescale by a power of two (exact, as largest_remainder does) so the sum cannot overflow, e.g. near 1e308.
     scaled = np.ldexp(values.astype(float), -int(np.frexp(float(values.max()))[1]))
     share = scaled / scaled.sum() * 100
-    ax.legend(handles=[Patch(color=c, label=f"{name}: {abbreviate(v)} ({p:.1f}%)")
+    ax.legend(handles=[Patch(color=c, label=f"{name}: {abbreviate(v)} ({percent_text(p, 1)}%)")
                        for name, c, v, p in zip(names, cols, values, share, strict=True)],
               frameon=False, loc="upper left", bbox_to_anchor=(1.01, 1))
     ax.set_title(f"1 tile ≈ {100 / n_tiles:.2g}% of total", loc="left", fontsize="small", color=NEUTRAL)
@@ -301,7 +304,8 @@ def percent_grid(
         ax.set_aspect("equal")
         ax.axis("off")
         head = f"{group_label(f)}: " if facet is not None else ""
-        stat = f"{p:.1%}\n{level_percent(level)} CI {float(lo):.1%}–{float(hi):.1%}, n={n}" if n else "no data (n=0)"
+        share, low, high = (percent_text(100 * float(v), 1) for v in (p, lo, hi))
+        stat = f"{share}%\n{level_percent(level)} CI {low}%–{high}%, n={n}" if n else "no data (n=0)"
         ax.set_title(f"{head}{stat}", fontsize="medium")
         rows.append({"facet": f, "n": n, "successes": k, "percent": 100 * p,
                      "ci_low": 100 * float(lo), "ci_high": 100 * float(hi)})
@@ -381,7 +385,7 @@ def stacked_percentages(
         vals = pct[c].to_numpy()
         bars = (ax.barh(pos, vals, left=base, color=col, label=legend_label(c), edgecolor="white")
                 if horizontal else ax.bar(pos, vals, bottom=base, color=col, label=legend_label(c), edgecolor="white"))
-        center_labels(ax, bars, [f"{v:.0f}%" if _labelled(v, min_label) else "" for v in vals], fontsize=8,
+        center_labels(ax, bars, [f"{percent_text(v)}%" if _labelled(v, min_label) else "" for v in vals], fontsize=8,
                       color=text_color(col))
         base += vals
     ticks = [f"{group_label(g)}\n(n={n})" for g, n in zip(groups, counts.sum(axis=1), strict=True)]
@@ -469,7 +473,7 @@ def donut_grid(
             for w, sh, c in zip(wedges, share, cols, strict=True):
                 if _labelled(sh, min_label):
                     ang = np.deg2rad((w.theta1 + w.theta2) / 2)
-                    ax.text(0.8 * np.cos(ang), 0.8 * np.sin(ang), f"{sh:.0f}%", ha="center", va="center", fontsize=8,
+                    ax.text(0.8 * np.cos(ang), 0.8 * np.sin(ang), f"{percent_text(sh)}%", ha="center", va="center", fontsize=8,
                             color=text_color(c))
         ax.text(0, 0, abbreviate(total), ha="center", va="center", fontsize=11, weight="bold")
         ax.set_title(level_label(idx), fontsize="medium")
@@ -678,6 +682,31 @@ def circular_bar(
     return VizResult(fig, ax, ordered)
 
 
+def _running_totals(changes: np.ndarray, eps: float) -> np.ndarray:
+    """The running totals of finite *changes*, correctly rounded, and 0 where only rounding error is left.
+
+    0.1 + 0.2 - 0.3 is 2.8e-17 even in exact arithmetic, as none of the three
+    is stored exactly, so a bridge that closes at zero would end in a
+    "5.6e-17" bar. A stored value is off by at most half of *eps* (the
+    epsilon of its type) times its size, and a whole number the type can hold
+    exactly not at all. Once the total has closed at zero, it starts again
+    from there, so a small step after large ones that cancel is kept.
+    """
+    ends, total, noise = [], Fraction(0), 0.0
+    for change in changes.tolist():
+        total += Fraction(change)
+        if not (change.is_integer() and abs(change) <= 2 / eps):
+            noise += eps / 2 * abs(change)
+        # A total as large as the step that led to it is that step, not a remainder of it.
+        if abs(total) <= noise and abs(total) < abs(change) or not total:
+            total, noise = Fraction(0), 0.0
+        try:
+            ends.append(float(total))
+        except OverflowError:  # a total beyond the largest float
+            return np.cumsum(changes)
+    return np.array(ends)
+
+
 @cleanup_on_error
 def waterfall(
     data: pd.DataFrame,
@@ -746,7 +775,8 @@ def waterfall(
     else:
         vals = column.to_numpy(dtype=float)
         changes = np.r_[vals[0], np.diff(vals)] if values_are == "levels" else vals.copy()
-        ends = np.cumsum(changes)
+        # The levels themselves, as adding up their differences would miss them by rounding error
+        ends = vals.copy() if values_are == "levels" else _running_totals(changes, float_eps(column))
     if values_are == "levels" and start_label is None:
         start_label = group_label(labels[0])
     if start_label is not None:
@@ -838,12 +868,8 @@ def funnel(
     def pct(x: float) -> str:  # a rate after a zero stage is undefined
         if np.isnan(x):
             return "–"
-        if 0 < x < 1:  # a non-zero rate never reads 0%
-            return f"{abbreviate(x)}%"
-        digits = 0  # whole percent, but a rate just off 100% never reads 100%
-        while x != 100 and float(f"{x:.{digits}f}") == 100:
-            digits += 1
-        return f"{x:.{digits}f}%"
+        # a non-zero rate never reads 0%, nor one just off 100% reads 100%
+        return f"{abbreviate(x) if 0 < x < 1 else percent_text(x)}%"
 
     for p, row in zip(pos, t.itertuples(index=False), strict=True):
         vv, pf, pp = row[1], row[2], row[3]
@@ -959,7 +985,8 @@ def bullet(
     else:
         fig, axes = get_ax(ax)[0], np.array([ax])  # get_ax checks that ax is Cartesian
     rows, names = [], []
-    for i, (ax, (_, row)) in enumerate(zip(axes, data.iterrows(), strict=True)):
+    # By column: a row of a frame that holds only numbers is a row of floats, which would label 2024 as "2024.0"
+    for i, (ax, row_label) in enumerate(zip(axes, _scalars(data[label]), strict=True)):
         limits = [lim for lim in limit_rows[i].tolist() if not math.isnan(lim)]  # a missing limit: no band
         points = limits + [vals[i]] + ([targets[i]] if target is not None else [])
         top, bottom = max([0.0] + points), min([0.0] + points)  # the zero baseline is always in view
@@ -982,11 +1009,11 @@ def bullet(
         ax.set_xlim(bottom - (pad if bottom < 0 else 0), top + pad)
         if bottom < 0:
             ax.axvline(0, color="black" if 0 <= reach else ink, lw=0.8)
-        names.append(level_label(row[label]))
+        names.append(level_label(row_label))
         abbreviate_axes(ax.xaxis)
         ax.set_ylim(-0.5, 0.5)
         ax.spines[["top", "right", "left"]].set_visible(False)
-        rec = {label: row[label], "value": None}
+        rec = {label: row_label, "value": None}
         if target is not None:
             rec.update(target=None, pct_of_target=vals[i] / targets[i] * 100 if targets[i] else np.nan)
         rows.append(rec)

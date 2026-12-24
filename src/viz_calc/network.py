@@ -25,6 +25,7 @@ from ._core import (
     check_dataframe,
     check_distinct,
     check_has_values,
+    check_labels,
     check_numeric,
     check_seed,
     cleanup_on_error,
@@ -470,6 +471,7 @@ def network_map(
             edge_weight[(u, v)] = total
     wkey = weight if weighted else None
     nodes = list(G.nodes())
+    check_labels(None, nodes, where=f"in {source!r} and {target!r}")  # 1 and "1" would be two nodes, one name
     table = pd.DataFrame({"node": nodes})
     table["degree"] = [G.degree(n) for n in nodes]
     table["strength"] = [G.degree(n, weight=wkey) for n in nodes]
@@ -661,6 +663,7 @@ def sankey(
     # safe_sum: integer totals that cannot wrap around, float16 summed in float64, an error for overflowing totals
     flows = safe_sum(data[value], [data[source], data[target]]).reset_index()
     nodes = list(pd.unique(pd.concat([flows[source], flows[target]])))
+    check_labels(None, nodes, where=f"in {source!r} and {target!r}")  # 1 and "1" would be two nodes, one name
     index = {n: i for i, n in enumerate(nodes)}
     with plt.rc_context({"axes.facecolor": "white"}):  # Plotly's background, whatever the Matplotlib style
         cols = palette(len(nodes))

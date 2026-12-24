@@ -342,6 +342,14 @@ def check_numeric(data: pd.DataFrame, *columns: str) -> None:
         raise TypeError(f"column(s) must hold real numbers, not complex: {complex_}")
 
 
+def count_levels(values: pd.Series) -> int | None:
+    """The number of distinct non-missing *values*, or ``None`` for values such as lists, which cannot be counted."""
+    try:
+        return values.nunique()
+    except (TypeError, NotImplementedError):  # unhashable objects; Arrow lists
+        return None
+
+
 def is_number_column(values: pd.Series) -> bool:
     """Whether *values* holds real numbers other than booleans, the kind of column a chart picks by default."""
     return (pd.api.types.is_numeric_dtype(values) and not pd.api.types.is_bool_dtype(values)
@@ -1145,21 +1153,22 @@ def _sorted(levels: Sequence[Any]) -> list[Any]:
     return result
 
 
-def check_labels(name: Any, levels: Sequence[Any], missing: bool = False) -> None:
+def check_labels(name: Any, levels: Sequence[Any], missing: bool = False, where: str | None = None) -> None:
     """Raise if two of *levels* of the column *name* would be labelled alike.
 
     Such levels, for example ``1`` and ``"1"``, could not be told apart on
     the chart. With ``missing=True`` the column's missing values are drawn as
     a group named "(missing)", so a level labelled "(missing)" is rejected
-    too.
+    too. *where* says where the levels come from when that is not one column.
     """
     seen: dict[str, Any] = {}
     for level in levels:
         text = group_label(level)
         if text in seen:
-            hint = (f"convert the column to one type first, e.g. data[{_plain(name)!r}].astype(str)"
-                    if type(seen[text]) is not type(level) else "rename one of them")
-            raise ValueError(f"levels {_plain(seen[text])!r} and {_plain(level)!r} of column {_plain(name)!r} would "
+            hint = ("rename one of them" if type(seen[text]) is type(level) else "rename one of them, or give them one type if they mean the same" if where
+                    else f"convert the column to one type first, e.g. data[{_plain(name)!r}].astype(str)")
+            raise ValueError(f"levels {_plain(seen[text])!r} and {_plain(level)!r} "
+                             f"{where or f'of column {_plain(name)!r}'} would "
                              f"both be labelled {text!r}; {hint}")
         seen[text] = level
     if missing and "(missing)" in seen:
@@ -1347,6 +1356,15 @@ def _plain(value: Any) -> Any:
 _CONTROL = {c: "\ufffd" for c in (*range(0x20), 0x7F) if c not in (0x09, 0x0A)}
 
 
+def iso_day(value: pd.Timestamp) -> str:
+    """The day of *value* as ``2024-01-05``.
+
+    ``strftime`` writes the year 500 as ``500`` on some systems, and raises
+    for the years past 9999 that pandas 3 reads.
+    """
+    return f"{'-' * (value.year < 0)}{abs(value.year):04d}-{value.month:02d}-{value.day:02d}"
+
+
 def level_label(value: Any) -> str:
     """Text for a category level or a column label.
 
@@ -1363,7 +1381,7 @@ def level_label(value: Any) -> str:
     if isinstance(value, pd.Timestamp):
         wall = value.tz_localize(None)  # local clock time; normalizing in the zone could land on a skipped midnight
         if wall == wall.normalize():
-            return value.strftime("%Y-%m-%d")
+            return iso_day(value)
     return str(value).translate(_CONTROL)
 
 
@@ -1477,6 +1495,19 @@ def fixed(value: float, decimals: int = 2, plus: bool = False) -> str:
     """
     text = f"{value:{'+' if plus else ''}.{decimals}f}"
     return text.lstrip("+-") if float(text) == 0 else text
+
+
+def percent_text(percent: float, decimals: int = 0) -> str:
+    """*percent* with *decimals* decimals, or more where that would round it to 0 or to 100 without it being that.
+
+    ``99.6`` reads ``99.6``, not ``100``, and ``0.02`` with one decimal
+    reads ``0.02``, not ``0.0``. Within 1e-9 of 0 or 100 it counts as that,
+    as rounding error can leave a full share just below 100.
+    """
+    digits = decimals
+    while min(abs(percent), abs(percent - 100)) > 1e-9 and float(f"{percent:.{digits}f}") in (0, 100):
+        digits += 1
+    return f"{percent:.{digits}f}"
 
 
 def exact_mean(values: Any) -> float:

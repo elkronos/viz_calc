@@ -58,7 +58,8 @@ def pca(data: pd.DataFrame, features: Sequence[str], scale: bool = True) -> dict
     there is no variance to analyse, which raises ``ValueError`` too. A
     feature holding an infinite value raises ``ValueError`` either way.
     Component signs are fixed so that the largest-magnitude loading of each
-    component is positive, making results reproducible.
+    component is positive (the first of equally large ones, in the order of
+    *features*), making results reproducible.
 
     Returns a dict with ``scores`` (DataFrame, index aligned to *data*),
     ``loadings`` (features × components), ``explained_variance_ratio`` and
@@ -102,7 +103,11 @@ def pca(data: pd.DataFrame, features: Sequence[str], scale: bool = True) -> dict
     elif constant.all():  # no variance at all: every explained-variance ratio would be 0/0
         raise ValueError(f"every feature is constant, so there is no variance to analyse: {features}")
     U, S, Vt = np.linalg.svd(Z, full_matrices=False)
-    signs = np.sign(Vt[np.arange(len(Vt)), np.abs(Vt).argmax(axis=1)])
+    size = np.abs(Vt)
+    # The first of the loadings that tie for the largest: two standardized features always load equally (0.707), and
+    # rounding, which depends on the row order, would pick one of them and with it the sign.
+    lead = (size >= size.max(axis=1, keepdims=True) * (1 - 1e-9)).argmax(axis=1)
+    signs = np.sign(Vt[np.arange(len(Vt)), lead])
     Vt *= signs[:, None]
     U *= signs[None, :]
     eig = S**2 / (len(X) - 1)

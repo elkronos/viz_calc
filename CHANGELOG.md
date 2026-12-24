@@ -424,6 +424,16 @@
   no extra installed it. Kaleido draws the image in Google Chrome, which it
   finds on the system (`plotly_get_chrome` downloads one). The extra is not part
   of `all`, whose plotly floor is 5.15.
+- `mean_ci`, `welch_test`, `bootstrap_ci` and the other `viz_calc.stats`
+  functions that take data values raise a `TypeError` for text among them
+  (`["1", "2"]`), as they did for a lone string. Text that looked like a number
+  was converted without a word; convert it first, for example with
+  `pd.to_numeric()`.
+- `network_map` and `sankey` raise a `ValueError` for two nodes that read alike,
+  such as `1` and `"1"`, and `likert` for two such levels. The charts that group
+  by a column already did.
+- `profile_bars` and `profile_boxes` leave out columns of lists or dicts, which
+  have no countable levels, and raise a `TypeError` for one named explicitly.
 
 ### Fixed
 - `datasets.sales()` and `calendar_heatmap` read `DatetimeIndex.day_of_week`
@@ -1101,6 +1111,29 @@
   to 0.04 s (0.15 to 0.17 s for Timestamps), with the same messages and errors.
   Lists holding other values, such as pandas offsets, which equal a `Timedelta`
   but hash apart, are still compared pair by pair.
+- `estimation_plot` failed with "'yerr' must not contain negative values" when a
+  bootstrap interval did not contain the estimate, which happens at low levels.
+  The interval is now drawn where it lies.
+- `waterfall` draws exact running totals: changes of 0.1, 0.2 and -0.3 ended at
+  5.6e-17 instead of 0. With `values_are="levels"` the bars end at the levels
+  given instead of a sum of their differences.
+- `percent_grid`, `stacked_percentages`, `donut_grid`, `waffle`,
+  `quadrant_plot` and `likert` no longer round a share to 0% or 100% that is
+  neither: 996 of 1,000 rows read "99.6%" in `stacked_percentages`, not "100%",
+  and 4,999 of 5,000 read "99.98%" in `percent_grid`, not "100.0%".
+- `likert` finds the answers by value, so `True` and `1` are the same level. A
+  boolean column with `levels=[0, 1]`, or 0/1 answers with
+  `levels=[False, True]`, showed 0% for every level.
+- `bullet` with integer labels in a table of numbers wrote them as floats
+  ("2023.0"), and so did the ticks of `benchmark_bar` and `centered_bar` for an
+  integer group next to a fractional one.
+- The signs of `pca` no longer depend on the order of the rows when two loadings
+  tie for the largest.
+- `mean_ci`, standard deviations, z-scores and density curves keep their digits
+  for values far from zero: near 1e15 a standard deviation could be off by
+  several percent, and by more for values only a few units apart.
+- Day labels write years before 1000 with four digits on every platform, and
+  the frames of `animated_bubble` can lie past the year 9999.
 
 ### Documentation
 - The `to_pptx` docstring and the walkthroughs point to the install section

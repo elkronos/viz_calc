@@ -33,6 +33,7 @@ from ._core import (
     column_items,
     column_label,
     column_list,
+    count_levels,
     fixed,
     is_number_column,
     level_label,
@@ -47,17 +48,29 @@ __all__ = ["profile_bars", "profile_boxes", "profile_scatters", "to_pptx"]
 
 
 def _split(data: pd.DataFrame, max_levels: int) -> tuple[list[str], list[str]]:
-    """Columns treated as categorical (few levels) and as continuous numeric; empty columns are neither."""
+    """Columns treated as categorical (few levels) and as continuous numeric; empty columns are neither.
+
+    Nor are columns of values that cannot be counted, such as lists.
+    """
     cat, num = [], []
     for c, s in column_items(data):
         if not s.notna().any():
             continue
-        is_num = is_number_column(s)
-        if is_num and s.nunique() > max_levels:
+        levels = count_levels(s)
+        if levels is None:
+            continue
+        if is_number_column(s) and levels > max_levels:
             num.append(c)
-        elif s.nunique() <= max_levels:
+        elif levels <= max_levels:
             cat.append(c)
     return cat, num
+
+
+def _check_countable(data: pd.DataFrame, columns: Sequence[str]) -> None:
+    """Raise if a column of *columns* holds values such as lists, whose levels cannot be counted."""
+    bad = [c for c in columns if count_levels(data[c]) is None]
+    if bad:
+        raise TypeError(f"column(s) {bad} hold values that cannot be counted, such as lists or dicts")
 
 
 def _pages(n: int, per_page: int, ncols: int):
@@ -110,7 +123,8 @@ def profile_bars(
 ) -> VizResult:
     """Bar chart of value counts for every low-cardinality column.
 
-    A column is included when it has at most *max_levels* distinct values.
+    A column is included when it has at most *max_levels* distinct values;
+    one of values that cannot be counted, such as lists, is left out.
     Missing values (``None``, ``NaN``, ``NaT`` and ``pd.NA`` alike) are
     counted as one bar of their own, last, so they are not hidden. Levels
     are in category order for a ``Categorical`` (unused categories are left
@@ -128,10 +142,12 @@ def profile_bars(
     if color is not None:  # None leaves the colour to Matplotlib
         check_color("color", color)
     if cols is None:
-        cols = [c for c, s in column_items(data) if s.nunique() <= max_levels]
+        cols = [c for c, s in column_items(data) if (n := count_levels(s)) is not None and n <= max_levels]
         check_dataframe(data, cols)  # a column picked by default may have a repeated label
     if not cols:
         raise ValueError(f"no columns with at most {max_levels} distinct values")
+    if columns is not None:
+        _check_countable(data, cols)
     figs, rows = [], []
     for start, fig, axes in _pages(len(cols), per_page, ncols):
         for ax, c in zip(axes, cols[start:], strict=False):
@@ -177,7 +193,8 @@ def profile_boxes(
     columns have more. The table ranks pairs by eta-squared (the share of the
     numeric column's variance explained by the grouping), so the strongest
     associations can be looked at first; pairs with the same eta-squared keep
-    the order of the columns. Columns with no values are left out; a pair
+    the order of the columns. Columns with no values, or with values that
+    cannot be counted, such as lists, are left out; a pair
     given explicitly that has no complete rows gets ``n=0``, a missing
     eta-squared and an empty panel. A constant numeric column has no
     variance to explain, so its eta-squared is missing too. *categorical* and
@@ -199,6 +216,8 @@ def profile_boxes(
     if shared:
         raise ValueError(f"categorical and numeric must be different columns; both name {shared}")
     check_dataframe(data, [*cat, *num])
+    if categorical is not None:
+        _check_countable(data, cat)
     check_numeric(data, *num)
     check_finite(data, *num)
     pairs = [(c, n) for c in cat for n in num if c != n]

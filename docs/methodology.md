@@ -60,11 +60,13 @@ do not overflow or underflow. When all values sit far from zero
 next to their spread (a spread below $2^{-20}$ of their magnitude, as with an
 offset of $10^{12}$ on data spread over tens), deviations from the rounded
 mean lose the values' low digits; at an offset of $2^{53}$ the mean is off by
-about as much as the values differ. Welch's test, *g*, Pearson's *r*,
-eta-squared, PCA (per feature) and the default bootstrap statistics then
-first subtract the value nearest zero, which is exact there, so an offset
-that leaves the values exact does not change them. Other data are not
-shifted.
+about as much as the values differ. The mean CI, Welch's test, *g*,
+Pearson's *r*, eta-squared, PCA (per feature), the density curves, the
+standardized scores of `quadrant_plot` and the default bootstrap statistics
+then first subtract the value nearest zero, which is exact there, so an
+offset that leaves the values exact does not change the results (a mean and
+its limits are rounded once, when the offset is added back). Other data are
+not shifted.
 
 ### Bootstrap confidence intervals
 Bias-corrected and accelerated (BCa) intervals (Efron, 1987) from
@@ -212,6 +214,7 @@ rounding noise, as for a column of 0.1).
 ### Principal component analysis
 SVD of the centred (and by default standardized) data matrix; eigenvalues
 $= s^2/(n-1)$; component signs fixed so the largest loading is positive
+(the first feature's, when several tie for the largest)
 (Jolliffe & Cadima, 2016). Ellipses are drawn from the eigen-decomposition
 of each group's covariance. The "data" ellipse is the normal-theory ellipse
 at the group's mean and covariance, with radius

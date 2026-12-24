@@ -65,18 +65,18 @@ __all__ = [
 _TEMPORAL = (date, time, timedelta, pd.Period, np.datetime64, np.timedelta64)
 
 
-def _is_temporal(x: Any) -> bool:
-    """Whether *x*, an array or a pandas object, holds a date, a time of day or a duration.
+def _holds(x: Any, kinds: tuple[type, ...]) -> bool:
+    """Whether *x*, an array or a pandas object, holds a value of one of *kinds*, such as text or :data:`_TEMPORAL`.
 
-    Its dtype decides, so a datetime column with only missing values counts.
+    Its dtype decides, so a datetime column with only missing values holds dates.
     Among objects ``pd.NaT`` is a missing value like ``None``.
     """
     if isinstance(x, pd.DataFrame):
-        return any(_is_temporal(x.iloc[:, i]) for i in range(x.shape[1]))
+        return any(_holds(x.iloc[:, i], kinds) for i in range(x.shape[1]))
     dtype = getattr(x.dtype, "categories", x).dtype  # a Categorical by its categories
     if not (isinstance(dtype, np.dtype) and dtype.kind == "O"):
-        return issubclass(dtype.type, _TEMPORAL)
-    return any(isinstance(v, _TEMPORAL) and v is not pd.NaT for v in np.asarray(x, dtype=object).flat)
+        return issubclass(dtype.type, kinds)
+    return any(isinstance(v, kinds) and v is not pd.NaT for v in np.asarray(x, dtype=object).flat)
 
 
 def _as_float(x: Any, name: str = "values") -> np.ndarray:
@@ -87,7 +87,8 @@ def _as_float(x: Any, name: str = "values") -> np.ndarray:
     would drop, and dates and durations, which it would turn into counts of
     a unit that depends on their dtype; the errors name the argument *name*. An iterable that is
     neither a sequence nor array-like, such as a generator or
-    ``dict.values()``, is read into a list first.
+    ``dict.values()``, is read into a list first. Text among the values
+    (``["1", "2"]``) is rejected like a lone string.
     """
     if isinstance(x, (str, bytes)):
         raise TypeError(f"{name} must be numbers, not the {type(x).__name__} {_plain(x)!r}")
@@ -96,7 +97,10 @@ def _as_float(x: Any, name: str = "values") -> np.ndarray:
     if np.iscomplexobj(x):
         raise TypeError(f"{name} must be real numbers, not complex")
     is_pandas = isinstance(x, (pd.Series, pd.Index, pd.DataFrame, pd.api.extensions.ExtensionArray))
-    if _is_temporal(x if is_pandas else np.asarray(x)):
+    arr = x if is_pandas else np.asarray(x)
+    if _holds(arr, (str, bytes)):
+        raise TypeError(f"{name} must be numbers, not text; convert the text first, such as with pd.to_numeric()")
+    if _holds(arr, _TEMPORAL):
         raise TypeError(f"{name} must be numbers, not dates or durations; convert them first, such as a duration to "
                         "seconds with total_seconds()")
     if is_pandas:
@@ -192,6 +196,7 @@ def _sd(x: np.ndarray) -> float:
     """
     if x.size < 2:
         return np.nan
+    x = x - _offset(x)  # exact; keeps the digits of values far from zero
     s = _unit_scale(x)
     return float(np.sqrt(_var(x / s)) * s)
 
@@ -282,15 +287,17 @@ def mean_ci(x: Sequence[float], level: float = 0.95) -> tuple[float, float, floa
     n = x.size
     if n == 0:
         return (np.nan, np.nan, np.nan)
+    c = _offset(x)
+    x = x - c  # exact, and added back to the mean and the limits; see _offset
     s = _unit_scale(x)
     x = x / s  # exact; see _unit_scale
-    m = _mean(x) * s
+    m = _mean(x) * s + c
     if n < 2:
         return (m, np.nan, np.nan)
     t = _st.t.ppf(1 - (1 - level) / 2, n - 1)
     half = t * np.sqrt(_var(x)) / np.sqrt(n)
     with np.errstate(over="ignore"):  # a limit beyond the largest float is infinite
-        return (m, float((_mean(x) - half) * s), float((_mean(x) + half) * s))
+        return (m, float((_mean(x) - half) * s + c), float((_mean(x) + half) * s + c))
 
 
 def welch_test(a: Sequence[float], b: Sequence[float], level: float = 0.95) -> dict[str, float]:

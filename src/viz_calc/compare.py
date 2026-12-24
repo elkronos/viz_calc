@@ -57,6 +57,7 @@ from ._core import (
     level_rows,
     new_column,
     palette,
+    percent_text,
     safe_sum,
     select_columns,
     slot_colors,
@@ -319,7 +320,11 @@ def estimation_plot(
         if dens is not None:
             grid, width = dens
             ax_diff.fill_betweenx(grid, i, i + width * 0.35, color=cols[i], alpha=0.35, lw=0)
-        ax_diff.errorbar(i, est, yerr=[[est - lo], [hi - est]], fmt="o", color=foreground(ax_diff), ms=6, lw=2)
+        if est < lo or est > hi:  # a bootstrap interval at a low level can miss the estimate; errorbar rejects that
+            ax_diff.vlines(i, lo, hi, color=foreground(ax_diff), lw=2)
+            ax_diff.plot(i, est, "o", color=foreground(ax_diff), ms=6)
+        else:
+            ax_diff.errorbar(i, est, yerr=[[est - lo], [hi - est]], fmt="o", color=foreground(ax_diff), ms=6, lw=2)
         h = st.hedges_g(ref, samples[g], level)
         comps.append({"group": g, "reference": reference, "difference": est, "ci_low": lo, "ci_high": hi,
                       "welch_ci_low": w["ci_low"], "welch_ci_high": w["ci_high"],
@@ -462,7 +467,9 @@ def benchmark_bar(
                      "ci_low": lo, "ci_high": hi, "status": status})
     table = pd.DataFrame(rows)
     if sort:
-        table = table.sort_values("mean", ascending=False, ignore_index=True, kind="stable")  # ties keep order
+        table = table.sort_values("mean", ascending=False, kind="stable")  # ties keep order
+        groups, group_rows = [groups[i] for i in table.index], [group_rows[i] for i in table.index]
+        table = table.reset_index(drop=True)
 
     if error == "ci":
         err = np.vstack([table["mean"] - table["ci_low"], table["ci_high"] - table["mean"]])
@@ -479,11 +486,11 @@ def benchmark_bar(
         ax.errorbar(pos, table["mean"], yerr=err, fmt="none", ecolor=foreground(ax), capsize=4, lw=1.2, zorder=3)
     if show_points:
         rng = np.random.default_rng(0)
-        for p, r in zip(pos, level_rows(data[x], list(table[x])), strict=True):
+        for p, r in zip(pos, group_rows, strict=True):
             s = data[y].iloc[r].dropna().to_numpy(float)
             ax.scatter(p + _jitter(s.size, 0.18, rng), s, s=8, color=foreground(ax), alpha=0.35, lw=0, zorder=4)
     ax.axhline(thr, color=foreground(ax), ls="--", lw=1, zorder=5)
-    ax.set_xticks(pos, [level_label(g) for g in table[x]])
+    ax.set_xticks(pos, [level_label(g) for g in groups])  # not from the table, which holds 1 next to 2.5 as 1.0
     ax.set_xlabel(column_label(x))
     ax.set_ylabel(f"Mean {column_label(y)}")
     abbreviate_axes(ax.yaxis)
@@ -798,12 +805,7 @@ def _share_label(p: float) -> str:
     if np.isnan(p):
         return ""
     x = 100 * p
-    if 0 < x < 1:
-        return f"{abbreviate(x)}%"
-    digits = 0  # whole percent, but a share just short of 100% never reads 100%
-    while x != 100 and float(f"{x:.{digits}f}") == 100:
-        digits += 1
-    return f"{x:.{digits}f}%"
+    return f"{abbreviate(x) if 0 < x < 1 else percent_text(x)}%"
 
 
 @cleanup_on_error
@@ -889,7 +891,7 @@ def centered_bar(
     ax.axhline(0, color=foreground(ax), lw=0.8)
     ax.set_ylim(-1.05, 1.05)
     ax.yaxis.set_major_formatter(FuncFormatter(_abs_share))
-    ax.set_xticks(pos, [level_label(g) for g in table[x]])
+    ax.set_xticks(pos, [level_label(g) for g in groups])  # as in benchmark_bar
     ax.set_xlabel(column_label(x))
     ax.set_ylabel(f"Share of {column_label(y)}")
     ax.set_title(f"Share of {column_label(y)} above/below {shown} (error bars: {level_percent(level)} Wilson CI)", loc="left")
@@ -924,7 +926,8 @@ def likert(
         Columns to plot, each holding responses from *levels*.
     levels
         Response options ordered from most negative to most positive, each
-        listed once. The
+        listed once. Two levels that read alike, such as ``1`` and ``"1"``,
+        raise an error. The
         names ``"item"``, ``"n"`` and ``"net"`` are taken by the table's own
         columns, so levels with those names must be renamed.
     colors
@@ -950,6 +953,7 @@ def likert(
     repeated = [lv for i, lv in enumerate(levels) if may_repeat(lv) and lv in levels[:i]]
     if repeated:
         raise ValueError(f"levels repeats response option(s): {_plain(list(dict.fromkeys(repeated)))}")
+    check_labels(None, levels, where="in levels=")
     reserved = [lv for lv in levels if isinstance(lv, str) and lv in ("item", "n", "net")]
     if reserved:
         raise ValueError(f"rename level(s) {reserved}: 'item', 'n' and 'net' are the names of the table's own columns")
@@ -971,7 +975,11 @@ def likert(
     rows = []
     for item in items:
         s = data[item].dropna()
-        shares = s.value_counts(normalize=True).reindex(levels, fill_value=0.0) * 100
+        # Looked up by equality, as the check above does: reindex finds no 0 or 1 in a bool index, nor the reverse
+        found: dict[Any, float] = {}
+        for value, share in s.value_counts(normalize=True).items():
+            found[_level_key(value)] = found.get(_level_key(value), 0.0) + share
+        shares = pd.Series([found.get(lv, 0.0) * 100 for lv in levels], index=pd.Index(levels, tupleize_cols=False))
         rows.append({"item": item, "n": int(s.size), **shares.to_dict(),
                      "net": shares.iloc[k - half:].sum() - shares.iloc[:half].sum()})
     table = pd.DataFrame(rows)
@@ -987,7 +995,7 @@ def likert(
         width = table[lvl].to_numpy(float)
         bars = ax.barh(ypos, width, left=left, color=col, label=legend_label(lvl), edgecolor="white", lw=0.5)
         if labels:
-            center_labels(ax, bars, [f"{w:.0f}" if w >= 6 else "" for w in width], fontsize=8, color=text_color(col))
+            center_labels(ax, bars, [percent_text(w) if w >= 6 else "" for w in width], fontsize=8, color=text_color(col))
         left += width
     ax.axvline(0, color=foreground(ax), lw=0.8)
     ax.set_yticks(ypos, [f"{column_label(i)} (n={n})" for i, n in zip(table["item"], table["n"], strict=True)])
