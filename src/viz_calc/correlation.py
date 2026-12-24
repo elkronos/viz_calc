@@ -43,6 +43,7 @@ from ._core import (
     is_number_column,
     level_label,
     level_rows,
+    percent_text,
     select_columns,
     text_color,
     with_full_labels,
@@ -320,10 +321,12 @@ def compare_correlations(
 
 def _zscores(values: np.ndarray, center: float) -> tuple[np.ndarray, float]:
     """z-scores of *values* and of *center* on the same scale, safe at any magnitude."""
+    c = st._offset(values)  # an exact shift, so values far from zero keep their digits
+    values, center = values - c, center - c
     s = st._unit_scale(values)  # an exact power of two, so the variance can neither overflow nor underflow
-    v, c = values / s, center / s
+    v = values / s
     mean, sd = v.mean(), v.std(ddof=1)
-    return (v - mean) / sd, (c - mean) / sd
+    return (v - mean) / sd, (center / s - mean) / sd
 
 
 @cleanup_on_error
@@ -433,7 +436,7 @@ def quadrant_plot(
     if annotate:
         box = foreground(ax, "white")
         for (name, m, tx, ty, ha, va) in spec:
-            ax.text(tx, ty, f"{name}\n{100 * m.mean():.1f}%", transform=ax.transAxes, ha=ha, va=va, fontsize=9,
+            ax.text(tx, ty, f"{name}\n{percent_text(100 * m.mean(), 1)}%", transform=ax.transAxes, ha=ha, va=va, fontsize=9,
                     color=NEUTRAL, bbox={"facecolor": box, "edgecolor": "none", "alpha": 0.8, "pad": 1.5})
 
     cor = st.correlation_test(d[x], d[y], method)

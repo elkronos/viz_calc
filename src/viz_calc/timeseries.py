@@ -44,6 +44,7 @@ from ._core import (
     foreground,
     get_ax,
     group_mean,
+    iso_day,
     legend_label,
     level_codes,
     level_finder,
@@ -1083,16 +1084,17 @@ def _stamps(frames: list[Any]) -> list[str]:
         except (TypeError, ValueError):  # e.g. several time zones in an object column: plain text below
             ts = None
         if ts is not None:
-            fmt = "%Y-%m-%d"
+            fmt = ""
             if (ts.microsecond != 0).any() or (ts.nanosecond != 0).any():
-                fmt += " %H:%M:%S.%f"
+                fmt = " %H:%M:%S.%f"
             elif (ts.second != 0).any():
-                fmt += " %H:%M:%S"
+                fmt = " %H:%M:%S"
             elif (ts.hour != 0).any() or (ts.minute != 0).any():
-                fmt += " %H:%M"
-            if ts.tz is not None:
-                fmt += " %Z"
-            return [t.strftime(fmt).rstrip() for t in ts]
+                fmt = " %H:%M"
+            # A Timestamp past the year 9999 has no strftime; its time of day does.
+            names = [t.tzname() or "" for t in ts]  # None without a zone, or for an offset without a name
+            return [iso_day(t) + (t.time().strftime(fmt) if fmt else "") + (name and f" {name}")
+                    for t, name in zip(ts, names, strict=True)]
     return [str(int(f)) if isinstance(f, (float, np.floating)) and float(f).is_integer() else level_label(f)
             for f in frames]
 

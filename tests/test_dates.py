@@ -129,7 +129,8 @@ def test_iso_dates_in_year_1_name_their_year():
     except ValueError as exc:  # pandas 2 reads no dates before 1677
         assert "is outside the dates pandas" in str(exc)
     else:
-        assert out.dt.strftime("%Y-%m-%d").tolist() == ["0001-01-05", "0001-02-05"]
+        # not strftime, whose %Y writes the year 1 as "1" on some systems
+        assert [(d.year, d.month, d.day) for d in out] == [(1, 1, 5), (1, 2, 5)]
 
 
 # --- numeric dates that read day or month first ----------------------------------------------------------------------

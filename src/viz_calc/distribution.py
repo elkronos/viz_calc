@@ -82,6 +82,8 @@ def _kde(values: np.ndarray, grid: np.ndarray, bw_method: Any = None) -> np.ndar
     values = values[np.isfinite(values)]
     if values.size < 2 or np.ptp(values) == 0:
         return None
+    c = st._offset(values)  # an exact shift, so values far from zero keep their digits
+    values, grid = values - c, grid - c
     s = st._unit_scale(values)  # an exact power of two, so the KDE's covariance neither overflows nor underflows
     return gaussian_kde(values / s, bw_method=bw_method)(grid / s) / s
 
