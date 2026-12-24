@@ -394,14 +394,62 @@ def _ci_workflow() -> str:
     return CI.read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("system", ["windows", "macos"])
-def test_ci_tests_the_newest_releases_on_windows_and_macos(system):
-    entry = _ci_entry(system)
-    assert entry["os"] == f"{system}-latest" and entry["python"] == "3.13"
+def test_ci_tests_the_newest_releases_on_windows():
+    entry = _ci_entry("windows")
+    assert entry["os"] == "windows-latest" and entry["python"] == "3.13"
     assert "deps" not in entry and "extras" not in entry, "the job pins releases or leaves out extras"
     test = _jobs(_ci_workflow())["test"]
     assert "    runs-on: ${{ matrix.os || 'ubuntu-latest' }}\n" in test
     assert re.search(r"^    defaults:\n      run:\n        shell: bash\b", test, re.M), "the Install script is bash"
+
+
+def test_macos_has_a_workflow_that_neither_ci_nor_docs_waits_for():
+    # GitHub fails a run when no macOS machine is free, and a failed CI run stops the Docs workflow.
+    workflows = _workflows()
+    on_macos = {name for name, text in workflows.items() if re.search(r"^[^#\n]*\bmacos-", text, re.M)}
+    assert on_macos == {"macos.yml"}
+    on = re.search(r"^on:\n((?:  .*\n)+)", workflows["macos.yml"], re.M).group(1)
+    assert "  push:\n    branches: [main]\n" in on and "  pull_request:\n" in on
+    jobs = _jobs(workflows["macos.yml"])
+    assert len(jobs) == 1
+    job = jobs["test"]
+    assert "    name: test (3.13, macos)\n    runs-on: macos-latest\n" in job
+    assert 'pip install -e ".[dev,image]"' in job and re.search(r"^ +run: pytest$", job, re.M)
+    assert "continue-on-error" not in job, "a failed test on macOS would not show"
+
+
+@pytest.mark.parametrize(("conclusion", "attempt", "retries"), [
+    ("failure", 1, True), ("failure", 4, True), ("failure", 5, False), ("cancelled", 1, False), ("success", 1, False)])
+def test_macos_retry_stops_after_five_attempts(conclusion, attempt, retries):
+    workflow = _workflows()["macos-retry.yml"]
+    assert "    workflows: [macOS]\n    types: [completed]\n" in workflow
+    run = {"github.event.workflow_run.conclusion": conclusion, "github.event.workflow_run.run_attempt": attempt}
+    assert _evaluate(_condition(_jobs(workflow)["retry"]), run) is retries
+
+
+@pytest.mark.parametrize(("job", "retried"), [
+    ({"conclusion": "cancelled", "runner_name": "", "steps": []}, True),  # what GitHub reports without a machine
+    ({"conclusion": "cancelled", "runner_name": None, "steps": []}, True),
+    ({"conclusion": "failure", "runner_name": "GitHub Actions 7", "steps": [{"conclusion": "failure"}]}, False),
+])
+def test_macos_retry_starts_only_runs_that_got_no_machine(tmp_path, job, retried):
+    if os.name == "nt" or not all(map(shutil.which, ("bash", "jq"))):
+        pytest.skip("needs bash and jq")
+    script = _step_script(_workflows()["macos-retry.yml"], "Start the run again if no machine took its job")
+    # Stands in for the gh command: a POST is recorded, and a read applies the --jq filter to the jobs.
+    (tmp_path / "jobs.json").write_text(json.dumps({"jobs": [job]}), encoding="utf-8")
+    gh = tmp_path / "gh"
+    gh.write_text('#!/bin/bash\nif [ "$2" = -X ]; then echo "$3 $4" >> "$HERE/posts"; '
+                  'else echo "$2" >> "$HERE/reads"; jq "$4" "$HERE/jobs.json"; fi\n', encoding="utf-8")
+    gh.chmod(0o755)
+    env = {**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}", "HERE": str(tmp_path),
+           "GITHUB_REPOSITORY": "o/r", "RUN": "12", "ATTEMPT": "2"}
+    subprocess.run(["bash", "-e", "-c", script], env=env, check=True, capture_output=True)
+    assert (tmp_path / "reads").read_text(encoding="utf-8") == "repos/o/r/actions/runs/12/attempts/2/jobs\n"
+    posts = tmp_path / "posts"
+    assert posts.exists() is retried
+    if retried:
+        assert posts.read_text(encoding="utf-8") == "POST repos/o/r/actions/runs/12/rerun-failed-jobs\n"
 
 
 def test_ci_builds_the_docs_site_for_pull_requests():

@@ -1386,9 +1386,15 @@
   `group_mask` selects; and that the repeat checks compare only entries that
   hash alike, still find repeats that NumPy or pandas compares equal although
   they hash apart, and raise only where comparing the entries raises.
-- CI runs the test suite on Windows and macOS (checks `test (3.13, windows)` and
-  `test (3.13, macos)`) with the newest releases and every extra. The test job's
-  steps run in bash on all three systems, Git Bash on Windows.
+- CI runs the test suite on Windows (check `test (3.13, windows)`) with the
+  newest releases and every extra. The test job's steps run in bash on both
+  systems, Git Bash on Windows.
+- A macOS workflow runs the test suite on macOS (check `test (3.13, macos)`)
+  with the newest releases and every extra. When GitHub has no macOS machine
+  free it cancels the job and fails the run, so the job is not part of CI: CI
+  stays green, and the Docs workflow publishes. The macOS retry workflow starts
+  such a run again, up to five attempts in all. A test that fails on macOS still
+  fails the macOS check and is not retried.
 - CI builds the documentation with `mkdocs build --strict` for every change,
   pull requests included (check `docs`). The Docs workflow builds the site only
   after CI passes on `main`.
@@ -1422,11 +1428,12 @@
   module, that star imports and `help()` list the public API, that each public
   name is the object its module defines, the `image` extra's floors and docs,
   PNG and SVG export with kaleido installed, the Windows, macOS, docs, gallery
-  and pre-release jobs, the gallery comparison against eight kinds of change in
-  a scratch repository, that the gallery draws the same image under another
-  matplotlibrc, that an older Docs run leaves the newer site in place, that a
-  Docs run that cannot read the head of `main` publishes nothing, and that CI's
-  check of the built wheel imports every module.
+  and pre-release jobs, that macOS is outside CI and that only a macOS run
+  without a machine is started again, the gallery comparison against eight kinds
+  of change in a scratch repository, that the gallery draws the same image under
+  another matplotlibrc, that an older Docs run leaves the newer site in place,
+  that a Docs run that cannot read the head of `main` publishes nothing, and
+  that CI's check of the built wheel imports every module.
 
 ## 1.1.0
 
