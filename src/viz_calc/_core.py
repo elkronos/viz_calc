@@ -31,8 +31,6 @@ from matplotlib.text import Text
 from matplotlib.ticker import FixedFormatter, FuncFormatter, ScalarFormatter
 from matplotlib.transforms import Bbox
 
-# Okabe & Ito (2008) "Color Universal Design" palette. The eight colours stay
-# distinguishable under the common forms of colour-vision deficiency.
 OKABE_ITO: tuple[str, ...] = (
     "#0072B2",  # blue
     "#E69F00",  # orange
@@ -43,6 +41,12 @@ OKABE_ITO: tuple[str, ...] = (
     "#F0E442",  # yellow
     "#000000",  # black
 )
+"""Okabe & Ito (2008) "Color Universal Design" palette, the default for categories.
+
+The eight colours stay distinguishable under the common forms of
+colour-vision deficiency. ``palette`` uses them, in this order, for up to
+eight categories.
+"""
 
 #: Neutral grey used for context marks (reference lines, raw data, gridlines).
 NEUTRAL = "#7f7f7f"
@@ -76,8 +80,9 @@ class VizResult:
         A tidy ``DataFrame`` holding the values that were drawn.
     info
         Extra results: tables (``DataFrame`` and ``Series``), test
-        statistics, the settings used, and objects such as the graph of
-        ``network_map`` or the animation of ``animated_bubble``.
+        statistics, objects such as the graph of ``network_map`` or the
+        animation of ``animated_bubble`` and, for some charts, the settings
+        used. A chart with nothing beyond its table returns an empty dict.
 
     A result can be pickled, figure included (for a cache or a process
     pool), with two exceptions: ``animated_bubble``'s ``info["animation"]``,
@@ -1526,15 +1531,23 @@ class AbbrevFormatter(ScalarFormatter):
         return "" if self._mode is not None else super().get_offset()
 
 
+_DISTRIBUTIONS = {"pptx": "python-pptx"}  # import name -> the package that installs it, where they differ
+
+
 def require(module: str, extra: str) -> Any:
-    """Import an optional dependency or explain how to install it."""
+    """Import an optional dependency or explain how to install it.
+
+    The message names the package to install (plotly, python-pptx), not the module imported
+    (plotly.graph_objects, pptx).
+    """
     import importlib
 
     try:
         return importlib.import_module(module)
     except ImportError as exc:  # pragma: no cover - depends on environment
+        top = module.split(".")[0]
         raise ImportError(
-            f"This function needs the optional dependency '{module}'. "
+            f"This function needs the optional dependency '{_DISTRIBUTIONS.get(top, top)}'. "
             f"Install it with: {install_hint(extra)}"
         ) from exc
 

@@ -148,7 +148,7 @@ def correlogram(
     exploratory screening). Missing values are dropped pairwise, and each
     pair's ``n`` is reported. Spearman p-values for pairs with at most 9
     complete observations are exact permutation p-values (see
-    :func:`viz_calc.stats.correlation_test`), so a tiny pair cannot be starred
+    [`correlation_test`][viz_calc.stats.correlation_test]), so a tiny pair cannot be starred
     on the strength of the large-sample approximation.
 
     A diverging, perceptually balanced colormap centred on zero is used so
@@ -167,7 +167,9 @@ def correlogram(
     References
     ----------
     Holm, S. (1979). *Scandinavian Journal of Statistics*, 6(2), 65–70.
+
     Benjamini, Y., & Hochberg, Y. (1995). *JRSS B*, 57(1), 289–300.
+
     Crameri, F., Shephard, G. E., & Heron, P. J. (2020). The misuse of colour
     in science communication. *Nature Communications*, 11, 5444.
     """
@@ -226,7 +228,7 @@ def compare_correlations(
     decimals: int = 2,
     cmap: str = "PuOr_r",
 ) -> VizResult:
-    """Do correlations differ between groups? Fisher r-to-z tests, not eyeballing.
+    """Test whether correlations differ between groups with Fisher r-to-z tests.
 
     For every pair of groups, draws the matrix of *differences*
     ``r(group B) − r(group A)`` and stars cells where Fisher's z-test for two
@@ -248,6 +250,7 @@ def compare_correlations(
     References
     ----------
     Fisher, R. A. (1921). *Metron*, 1, 3–32.
+
     Cohen, J., Cohen, P., West, S. G., & Aiken, L. S. (2003). *Applied Multiple
     Regression/Correlation Analysis for the Behavioral Sciences* (3rd ed.).
     """

@@ -18,11 +18,11 @@ res.save("effect.png")
 
 ![Estimation plot](images/estimation_plot.png)
 
-## Why another plotting package?
+## What viz_calc adds
 
 Matplotlib, seaborn and Plotly already draw charts well. viz_calc focuses on
-what they leave to you: **getting the statistics behind a chart right, and
-handing them back.**
+what they leave to you: getting the statistics behind a chart right, and
+handing them back.
 
 | Common practice | What viz_calc does instead |
 |---|---|
@@ -33,7 +33,7 @@ handing them back.**
 | Wald ± interval for a percentage | Wilson score interval, which stays valid for small *n* and extreme rates |
 | Rounding each waffle share independently | Largest-remainder apportionment: the grid is always exactly full |
 | Venn diagrams (≤ 3 sets) | UpSet plots for any number of sets |
-| Bubble sizes and axes rescaled every animation frame | Bubble **area** ∝ value on one scale, fixed axes for the whole animation |
+| Bubble sizes and axes rescaled every animation frame | Bubble area ∝ value on one scale, fixed axes for the whole animation |
 | Rainbow/jet palettes | Okabe–Ito colour-blind-safe palette and perceptually uniform colormaps |
 
 Each choice is explained, with references, on the [Methodology](methodology.md) page.
@@ -68,9 +68,10 @@ python-dateutil and Pillow, which pandas and Matplotlib already install.
 
 ## Where to go next
 
-* [Getting started](getting-started.md) — the five-minute tour.
-* Walkthroughs — task-oriented guides with interpretation, starting with
+* [Getting started](getting-started.md): the five-minute tour.
+* Walkthroughs: task-oriented guides with interpretation, starting with
   [comparing groups](walkthroughs/comparing-groups.md).
-* [Gallery](gallery.md) — charts with the code that made them (`sankey`,
-  `animated_bubble`, `profile_bars` and `profile_scatters` are covered in the
-  walkthroughs instead).
+* [Gallery](gallery.md): charts with the code that made them (`sankey`,
+  an interactive Plotly chart, is covered in the
+  [multivariate walkthrough](walkthroughs/multivariate-and-networks.md#4-flows)
+  instead).

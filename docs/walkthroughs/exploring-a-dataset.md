@@ -12,7 +12,7 @@ df = datasets.measurements()   # 'group' and 'grade' are categorical; four numer
 ```
 
 The three `profile_*` functions return pages of small multiples. `res.figure`
-is a **list** of figures (12 panels per page by default), and `res.table`
+is a list of figures (12 panels per page by default), and `res.table`
 summarizes every panel, so you can sort, filter or export it.
 
 ## 1. Value counts for every low-cardinality column
@@ -21,6 +21,8 @@ summarizes every panel, so you can sort, filter or export it.
 res = vc.profile_bars(df, max_levels=10)
 res.table.head()
 ```
+
+![Profile bars](../images/profile_bars.png)
 
 A column is included when it has at most `max_levels` distinct values.
 Missing values get their own "(missing)" bar rather than disappearing.
@@ -48,10 +50,9 @@ of the numeric column's variance explained by the grouping. `group`
 separates the specimens almost completely on depth; `grade` explains
 practically nothing.
 
-The original `all_boxes` script chose columns by whether their *maximum
-value* was below 100 and paired numeric columns with each other. The
-function now pairs categorical (few levels) with numeric (many levels)
-columns, which is what a box plot compares.
+A column with at most `max_levels` distinct values counts as categorical
+and any other numeric column as numeric, so each categorical column is
+paired with each numeric one, which is what a box plot compares.
 
 ## 3. Every numeric pair, strongest correlation first
 
@@ -59,6 +60,8 @@ columns, which is what a box plot compares.
 res = vc.profile_scatters(df, method="pearson", p_adjust="holm")
 res.table[["x", "y", "r", "ci_low", "ci_high", "p_adjusted"]]
 ```
+
+![Profile scatters](../images/profile_scatters.png)
 
 | x | y | r | ci_low | ci_high | p_adjusted |
 |---|---|---|---|---|---|
@@ -83,6 +86,4 @@ vc.to_pptx([vc.profile_bars(df), vc.profile_boxes(df), res],
 
 `to_pptx` (needs the `pptx` extra, see
 [Install](../getting-started.md#install)) puts one figure per 16:9
-slide, scaled to fit without distortion. The original scripts stretched each
-image into a fixed 4.5 × 4.5 inch square and paused for keyboard input between
-plots.
+slide, scaled to fit without distortion.

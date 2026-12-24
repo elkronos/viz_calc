@@ -79,7 +79,7 @@ res.table[["item", "n", "net"]]
 table runs from least to most agreement; the chart puts the most agreed-with
 item at the top.
 
-`levels` must list **every** response option from most negative to most
+`levels` must list every response option from most negative to most
 positive. Unlisted responses raise an error instead of being silently
 dropped.
 
@@ -89,8 +89,7 @@ dropped.
   group's *n* in the label, because percentages hide group size.
 * `waffle(df, category=)` gives a 10×10 grid (configurable). Tiles are
   allocated by the largest-remainder method, so the grid is always exactly
-  full. Rounding each share independently can over- or under-fill it; the
-  original script crashed when that happened.
+  full; rounding each share independently can over- or under-fill it.
 
 ```python
 res = vc.waffle(survey, category="team")
@@ -106,7 +105,10 @@ res.table   # Engineering 115 (38.3%, 39 tiles), Sales 67 (22 tiles), Data 66 (2
 ## 5. Overlapping memberships
 
 For "who uses which features", Venn diagrams stop working beyond three sets.
-`upset` shows every **exclusive** intersection as a column (Lex et al., 2014):
+`upset` draws each exclusive intersection (the people in exactly those sets)
+as a column, largest first (Lex et al., 2014). `max_intersections` keeps the
+largest ones: here 15 of the 26 intersections, holding 309 of the 328 people
+who use at least one feature. `res.table` lists the columns drawn.
 
 ```python
 res = vc.upset(datasets.memberships(), max_intersections=15)
@@ -114,5 +116,5 @@ res = vc.upset(datasets.memberships(), max_intersections=15)
 
 ![UpSet](../images/upset.png)
 
-The largest group is people who use **only** Search (88), then Search +
+The largest group is people who use only Search (88), then Search +
 Sharing (47). The bars at the bottom left give each set's total size.
