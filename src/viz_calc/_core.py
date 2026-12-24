@@ -240,6 +240,84 @@ def check_unique_labels(data: pd.DataFrame, columns: Iterable[Any], name: str = 
                          "columns; rename one of them")
 
 
+def full_label(columns: pd.Index, label: Any) -> Any:
+    """The full label of the MultiIndex column that *label* names by its first levels, such as ``("g", "")`` for
+    ``"g"`` as reset_index leaves it; any other *label* as given.
+
+    Only a column whose other levels are empty is named this way, as
+    check_unique_labels allows, and only where pandas selects that column
+    by its full label as one column (pandas 2 does not in columns that
+    repeat a tuple, so there *label* stays as given).
+    """
+    if (not isinstance(columns, pd.MultiIndex) or label is None
+            or isinstance(label, tuple) and len(label) == columns.nlevels):
+        return label
+    try:
+        with _no_lexsort_warning(columns):
+            loc = columns.get_loc(label)
+            found = [columns[loc]] if isinstance(loc, (int, np.integer)) else list(columns[loc])
+            depth = len(label) if isinstance(label, tuple) else 1
+            if len(found) != 1 or not all(part == "" for part in found[0][depth:]):
+                return label
+            whole = columns.get_loc(found[0])
+    except (KeyError, TypeError, ValueError, pd.errors.InvalidIndexError):  # not a label of one column
+        return label
+    return found[0] if isinstance(whole, (int, np.integer)) else label
+
+
+def with_full_labels(*names: str, lists: Sequence[str] = ()) -> Callable[[Callable[P, R]], Callable[P, R]]:
+    """Decorator for a function that takes column names of its *data*: each argument in *names* (one column) and
+    each entry of the arguments in *lists* (lists of columns) is passed on as its :func:`full_label`.
+
+    A column such as ``("g", "")`` from reset_index can then be named
+    ``"g"``, and the function runs as when it is given ``("g", "")``: its
+    selections, table and text are the same. Arguments that name no such
+    column are passed on as given, and so is a list with an entry that is
+    no label of *data*, such as bullet's numeric band limits.
+
+    The functions whose call by first level failed inside pandas, warned,
+    or wrote a Series as a label use it. The others select such a name as
+    pandas does and keep the caller's name in their table and text.
+    """
+    def decorate(func: Callable[P, R]) -> Callable[P, R]:
+        signature = inspect.signature(func)
+
+        @functools.wraps(func)
+        def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+            try:
+                bound = signature.bind(*args, **kwargs)
+            except TypeError:
+                return func(*args, **kwargs)  # Python's own error for the call
+            data = bound.arguments.get("data")
+            if not isinstance(data, pd.DataFrame) or not isinstance(data.columns, pd.MultiIndex):
+                return func(*args, **kwargs)
+            for name in names:
+                if name in bound.arguments:
+                    bound.arguments[name] = full_label(data.columns, bound.arguments[name])
+            for name in lists:
+                given = bound.arguments.get(name)
+                if given is None or isinstance(given, (str, bytes)):
+                    continue
+                try:
+                    entries = list(given)
+                except TypeError:  # not a list; the function raises its own error for it
+                    continue
+                if iter(given) is given:  # an iterator is spent once listed
+                    bound.arguments[name] = entries
+                try:
+                    with _no_lexsort_warning(data.columns):
+                        labels_only = all(c in data.columns for c in entries)
+                except TypeError:  # an unhashable entry
+                    labels_only = False
+                if labels_only:
+                    bound.arguments[name] = [full_label(data.columns, c) for c in entries]
+            return func(*bound.args, **bound.kwargs)
+
+        return wrapper
+
+    return decorate
+
+
 def check_numeric(data: pd.DataFrame, *columns: str) -> None:
     """Raise unless every column in *columns* has a numeric dtype of real numbers.
 
@@ -358,8 +436,19 @@ def integer_mean_ceiling(values: pd.Series) -> int | None:
     dtype = getattr(values.dtype, "numpy_dtype", values.dtype)
     if not (isinstance(dtype, np.dtype) and dtype.kind in "iu"):
         return None
-    v = values.dropna().tolist()
-    return -(-sum(v) // len(v)) if v else None
+    v = values.dropna().to_numpy(dtype=np.int64 if dtype.kind == "i" else np.uint64)
+    if not v.size:
+        return None
+    high, low = np.divmod(v, v.dtype.type(2**32))  # exact sums: each part's sum fits in 64 bits
+    total = int(high.sum(dtype=v.dtype)) * 2**32 + int(low.sum(dtype=v.dtype))
+    return -(-total // v.size)
+
+
+def at_or_above_integer(values: pd.Series, ceiling: int) -> np.ndarray:
+    """Whether each of the integer *values* is at or above *ceiling*, compared exactly; missing values are False."""
+    dtype = getattr(values.dtype, "numpy_dtype", values.dtype)
+    v = values.to_numpy(dtype=np.int64 if dtype.kind == "i" else np.uint64, na_value=0)
+    return (v >= v.dtype.type(ceiling)) & values.notna().to_numpy()
 
 
 def stored_threshold(threshold: float, values: Any) -> float:
@@ -476,6 +565,16 @@ def select_columns(data: pd.DataFrame, columns: Iterable[Any]) -> pd.DataFrame:
         if (positions >= 0).all():
             return data.iloc[:, positions]
     return data[columns]
+
+
+def new_column(table: pd.DataFrame, name: str) -> Any:
+    """The key that adds the column *name* to *table*: a full-length tuple when its columns are a MultiIndex.
+
+    pandas 3.1 deprecates adding a column to MultiIndex columns by a shorter key.
+    """
+    if isinstance(table.columns, pd.MultiIndex):
+        return (name, *[""] * (table.columns.nlevels - 1))
+    return name
 
 
 #: Tick formatters that show text from the data, such as the labels given to ``set_xticks``.

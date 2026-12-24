@@ -39,6 +39,7 @@ from ._core import (
     level_label,
     level_mask,
     palette,
+    with_full_labels,
     with_missing,
 )
 
@@ -327,6 +328,7 @@ def ridgeplot(
 
 
 @cleanup_on_error
+@with_full_labels("x", "y")
 def raincloud(
     data: pd.DataFrame,
     x: str,
