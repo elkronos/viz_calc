@@ -46,7 +46,7 @@ def test_duration_plot_rejects_a_date_column_named_like_its_output():
     (["leader", "a", "b"], "leader", ["a", "b"]),
 ])
 def test_timeseries_fill_rejects_a_column_named_like_its_output(columns, time, series):
-    d = pd.DataFrame(dict(zip(columns, [[1, 2, 3, 4], [1, 3, 2, 5.0], [2, 2, 2, 2.0]])))
+    d = pd.DataFrame(dict(zip(columns, [[1, 2, 3, 4], [1, 3, 2, 5.0], [2, 2, 2, 2.0]], strict=True)))
     with pytest.raises(ValueError, match="the table uses \\['difference', 'leader'\\]"):
         vc.timeseries_fill(d, time=time, series=series)
 

@@ -24,6 +24,7 @@ PUBLISH = WORKFLOWS / "publish.yml"
 DOCS = WORKFLOWS / "docs.yml"
 TAG_CHECK = "Check the release tag against the package version"  # a step of publish.yml
 RUNTIME_EXTRAS = ("network", "interactive", "pptx")  # "all" combines these; "dev" and "docs" are tooling
+IMAGE_EXTRA = "image"  # Plotly image files; kept apart from "all", whose plotly floor is below what it needs
 DISTRIBUTIONS = {"dateutil": "python-dateutil", "PIL": "pillow", "pptx": "python-pptx"}  # import name -> package
 REQUIREMENT = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*(\[[^\]]*\])?\s*(.*)")
 
@@ -165,6 +166,22 @@ def test_ci_builds_checks_and_imports_the_distributions():
     assert re.search(r"pip\" install dist/\*\.whl", text)
 
 
+def test_ci_import_of_the_wheel_loads_every_module():
+    # `import viz_calc` leaves each module until one of its names is first used, so the check of the installed
+    # wheel imports the public names, which loads every module and the packages it imports.
+    import viz_calc
+
+    script = _step_script(_ci_workflow(), "Install the wheel and import it")
+    code = re.search(r'/bin/python" -c "([^"]+)"', script).group(1)
+    package = Path(viz_calc.__file__).resolve().parent
+    env = {**os.environ, "MPLBACKEND": "Agg",
+           "PYTHONPATH": os.pathsep.join(filter(None, [str(package.parent), os.environ.get("PYTHONPATH")]))}
+    out = subprocess.run([sys.executable, "-c", f"{code}\nimport sys\nprint(sorted(m for m in sys.modules "
+                          "if m.split('.')[0] == 'viz_calc'))"], env=env, capture_output=True, text=True, check=True)
+    modules = ["viz_calc", *(f"viz_calc.{path.stem}" for path in package.glob("*.py") if path.stem != "__init__")]
+    assert out.stdout.splitlines()[-1] == str(sorted(modules))
+
+
 def test_build_backend_floor_writes_the_license_fields():
     # hatchling before 1.26 rejects the list form of project.license-files, and 1.26 writes the legacy
     # License field. 1.27 is the first release that writes License-Expression and License-File.
@@ -207,6 +224,18 @@ def test_every_third_party_import_is_a_declared_dependency():
     assert not undeclared, f"imported but not in pyproject.toml dependencies or extras: {undeclared}"
 
 
+def test_every_zip_call_says_whether_its_inputs_must_line_up():
+    # zip() without strict= drops the tail of the longer input silently. ruff's B905 is on, so each call passes
+    # strict=True, or strict=False where it relies on truncation (a grid with spare axes, a page of panels).
+    data = _pyproject()
+    assert "B905" not in data["tool"]["ruff"]["lint"]["ignore"]
+    loose = [f"{path.name}:{node.lineno}" for path in sorted((ROOT / "src" / "viz_calc").rglob("*.py"))
+             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+             if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "zip"
+             and not any(keyword.arg == "strict" for keyword in node.keywords)]
+    assert not loose, f"zip() without strict=: {loose}"
+
+
 def _require_calls() -> set[tuple[str, str]]:
     """(module, extra) for each ``require("module", "extra")`` call in the package source."""
     calls = set()
@@ -232,6 +261,28 @@ def test_missing_optional_dependency_names_the_package_to_install(monkeypatch):
             require(module, extra)
         named = re.search(r"optional dependency '([^']+)'", str(info.value)).group(1)
         assert _name(named) in {_name(req) for req in extras[extra]}, f"require({module!r}, {extra!r}) names {named!r}"
+
+
+def test_image_extra_installs_a_kaleido_that_plotly_can_use():
+    # Plotly writes PNG, SVG and PDF files with Kaleido 1 or later, which works with plotly 6.1.1 or later; with
+    # plotly 5.15, the interactive extra's floor, Kaleido 1 warns and write_image raises. CI installs the extra
+    # in every job whose plotly allows it.
+    floors = _floors(_pyproject()["project"]["optional-dependencies"][IMAGE_EXTRA])
+    assert _version(floors["kaleido"]) >= (1,)
+    assert _version(floors["plotly"]) >= (6, 1, 1)
+    if CI.exists():
+        assert f"'dev,{IMAGE_EXTRA}'" in CI.read_text(encoding="utf-8")
+
+
+def test_ci_job_without_extras_checks_for_every_optional_package():
+    if not CI.exists():
+        pytest.skip("the CI workflow is not next to the tests")
+    found = re.search(r"found = \[m for m in \(([^)]*)\)", CI.read_text(encoding="utf-8"))
+    checked = set(re.findall(r"'([\w.]+)'", found.group(1)))
+    extras = _pyproject()["project"]["optional-dependencies"]
+    modules = {_name(package): module for module, package in DISTRIBUTIONS.items()}
+    optional = {modules.get(_name(req), _name(req)) for extra in (*RUNTIME_EXTRAS, IMAGE_EXTRA) for req in extras[extra]}
+    assert checked == optional
 
 
 def test_readme_images_load_from_the_package_page():
@@ -337,6 +388,140 @@ def test_jobs_that_install_the_checkout_cache_pip_downloads():
                 assert re.search(r"^ +cache: pip$", lines, re.M), f"{name}: job {job} does not cache pip downloads"
 
 
+def _ci_workflow() -> str:
+    if not CI.exists():
+        pytest.skip("the CI workflow is not next to the tests")
+    return CI.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("system", ["windows", "macos"])
+def test_ci_tests_the_newest_releases_on_windows_and_macos(system):
+    entry = _ci_entry(system)
+    assert entry["os"] == f"{system}-latest" and entry["python"] == "3.13"
+    assert "deps" not in entry and "extras" not in entry, "the job pins releases or leaves out extras"
+    test = _jobs(_ci_workflow())["test"]
+    assert "    runs-on: ${{ matrix.os || 'ubuntu-latest' }}\n" in test
+    assert re.search(r"^    defaults:\n      run:\n        shell: bash\b", test, re.M), "the Install script is bash"
+
+
+def test_ci_builds_the_docs_site_for_pull_requests():
+    # The Docs workflow builds the site only after CI passes on main, so CI builds it for every pull request.
+    workflow = _ci_workflow()
+    assert re.search(r"^on:\n(?:  .*\n)*  pull_request:", workflow, re.M)
+    builds = [lines for lines in _jobs(workflow).values() if re.search(r"^ +run: mkdocs build --strict$", lines, re.M)]
+    assert len(builds) == 1
+    assert 'pip install -e ".[docs]"' in builds[0]
+    assert not re.search(r"^    if:", builds[0], re.M)
+
+
+@pytest.mark.parametrize(("event", "runs"), [
+    ("schedule", True), ("workflow_dispatch", True), ("push", False), ("pull_request", False)])
+def test_ci_tests_pre_releases_weekly_without_failing_the_run(event, runs):
+    workflow = _ci_workflow()
+    assert re.search(r'^  schedule:\n    - cron: "[0-9]+ [0-9]+ \* \* [0-6]"$', workflow, re.M), "no weekly schedule"
+    jobs = [lines for lines in _jobs(workflow).values() if re.search(r"pip install --pre -e", lines)]
+    assert len(jobs) == 1
+    assert re.search(r"^    continue-on-error: true$", jobs[0], re.M)
+    assert re.search(r"^ +run: pytest$", jobs[0], re.M)
+    assert _evaluate(_condition(jobs[0]), {"github.event_name": event}) is runs
+
+
+def _gallery_job() -> str:
+    jobs = [lines for lines in _jobs(_ci_workflow()).values() if "- name: Compare with the committed gallery" in lines]
+    assert len(jobs) == 1, "no CI job compares the gallery with the committed images"
+    return jobs[0]
+
+
+def test_ci_gallery_check_installs_the_matplotlib_that_drew_the_images():
+    from PIL import Image
+
+    job = _gallery_job()
+    assert re.search(r"^ +run: python examples/gallery\.py$", job, re.M)
+    pins = dict(re.findall(r"\b([\w-]+)==([0-9][0-9.]*)", job))
+    assert {"numpy", "pandas", "matplotlib", "scipy", "networkx"} <= set(pins)
+    images = sorted((ROOT / "docs" / "images").glob("*.png"))
+    assert images
+    for path in images:  # Matplotlib names itself in every PNG it writes
+        with Image.open(path) as image:
+            assert image.info.get("Software") == f"Matplotlib version{pins['matplotlib']}, https://matplotlib.org/", path.name
+
+
+def _write_png(path: Path, pixels) -> None:
+    from PIL import Image
+
+    Image.fromarray(pixels.astype("uint8"), "RGBA").save(path, compress_level=9)
+
+
+@pytest.mark.parametrize(("change", "flagged"), [
+    ("none", []),
+    ("saved again", []),  # the same pixels with other compression and metadata
+    ("rounding", []),  # antialiased edge pixels one or two levels apart
+    ("drawn", ["docs/images/chart.png"]),
+    ("recoloured", ["docs/images/chart.png"]),  # a colour ten levels off
+    ("resized", ["docs/images/chart.png"]),
+    ("page", ["docs/gallery.md"]),
+    ("added", ["docs/images/extra.png"]),
+    ("removed", ["docs/images/chart.png"]),
+])
+def test_ci_gallery_check_finds_drawn_changes_and_ignores_rounding(tmp_path, change, flagged):
+    import numpy as np
+    from PIL import Image
+
+    git = shutil.which("git")
+    if git is None:
+        pytest.skip("git is not installed")
+    script = re.search(r"<<'EOF'\n(.*?)^EOF$", _step_script(_gallery_job(), "Compare with the committed gallery"),
+                       re.S | re.M).group(1)
+    env = {**os.environ, "HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1"}
+
+    def run(*args: str) -> None:
+        subprocess.run([git, "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=tmp_path, env=env,
+                       check=True, capture_output=True)
+
+    images = tmp_path / "docs" / "images"
+    images.mkdir(parents=True)
+    pixels = np.zeros((40, 60, 4), dtype=int)
+    pixels[..., 3] = 255
+    pixels[10:30, 10:50, :3] = 200
+    pixels[10:30, 9, :3] = 90  # an antialiased edge
+    _write_png(images / "chart.png", pixels)
+    (tmp_path / "docs" / "gallery.md").write_text("# Gallery\n", encoding="utf-8")
+    run("init", "-q")
+    run("add", "-A")
+    run("commit", "-q", "-m", "Draw the gallery")
+    if change == "saved again":
+        Image.fromarray(pixels.astype("uint8"), "RGBA").save(images / "chart.png", compress_level=1,
+                                                             pnginfo=_png_text("Software", "another writer"))
+    elif change == "rounding":
+        pixels[10:30, 9, :3] += np.resize([1, -2, 2, -1], (20, 3))
+        _write_png(images / "chart.png", pixels)
+    elif change == "drawn":
+        pixels[15:18, 20:23, :3] = 0
+        _write_png(images / "chart.png", pixels)
+    elif change == "recoloured":
+        pixels[10:30, 10:50, 0] -= 10
+        _write_png(images / "chart.png", pixels)
+    elif change == "resized":
+        _write_png(images / "chart.png", pixels[:, :-1])
+    elif change == "page":
+        (tmp_path / "docs" / "gallery.md").write_text("# Gallery\n\nA new chart.\n", encoding="utf-8")
+    elif change == "added":
+        _write_png(images / "extra.png", pixels)
+    elif change == "removed":
+        (images / "chart.png").unlink()
+    result = subprocess.run([sys.executable, "-c", script], cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert result.returncode == (1 if flagged else 0), result.stdout + result.stderr
+    assert re.findall(r"^::error file=(\S+)::", result.stdout, re.M) == flagged
+
+
+def _png_text(key: str, value: str):
+    from PIL import PngImagePlugin
+
+    info = PngImagePlugin.PngInfo()
+    info.add_text(key, value)
+    return info
+
+
 def _publish_workflow() -> str:
     if not WORKFLOWS.is_dir():
         pytest.skip("the workflows are not next to the tests")
@@ -357,7 +542,7 @@ def _needs(job: str) -> list[str]:
 
 def _step_script(workflow: str, name: str) -> str:
     """The ``run`` script of the workflow step with this name."""
-    step = re.search(rf"^( +)- name: {re.escape(name)}\n((?:\1  .*\n)*)", workflow, re.M)
+    step = re.search(rf"^( +)- name: {re.escape(name)}\n((?:\1  .*\n|\n)*)", workflow, re.M)  # a script may hold blank lines
     assert step, f"no step is named {name!r}"
     run = re.search(r"^( +)run: \|\n((?:\1  .*\n|\n)*)", step.group(2), re.M)
     assert run, f"the step {name!r} has no run script"
@@ -504,3 +689,64 @@ def test_docs_deploy_replaces_gh_pages_with_one_commit(tmp_path):
         "|elkronos <130187349+elkronos@users.noreply.github.com>|elkronos|Publish docs for 0123456"]
     assert remote_git("ls-tree", "--name-only", "gh-pages").split() == [".nojekyll", "index.html"]
     assert remote_git("show", "gh-pages:index.html") == "new"
+
+
+def test_docs_deploy_leaves_a_newer_site_in_place(tmp_path):
+    # CI for an older commit can finish after CI for a newer one. The older run then publishes nothing, so the
+    # site it built cannot replace the newer one until the next push.
+    workflow = _docs_workflow()
+    bash, git = shutil.which("bash"), shutil.which("git")
+    if bash is None or git is None:
+        pytest.skip("bash or git is not installed")
+    remote = tmp_path / "remote.git"
+    subprocess.run([git, "init", "-q", "--bare", str(remote)], check=True)
+    env = {**os.environ, "HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1", "GITHUB_REPOSITORY": "owner/repo",
+           "TOKEN": "t0ken", "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": f"url.{remote.as_uri()}.insteadOf",
+           "GIT_CONFIG_VALUE_0": "https://x-access-token:t0ken@github.com/owner/repo.git"}
+
+    def git_in(where: Path, *args: str) -> str:
+        return subprocess.run([git, "-C", str(where), "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                              env=env, capture_output=True, text=True, check=True).stdout.strip()
+
+    source = tmp_path / "source"
+    git_in(tmp_path, "init", "-q", "-b", "main", str(source))
+    commits = []
+    for message in ("Older change", "Newer change"):
+        git_in(source, "commit", "-q", "--allow-empty", "-m", message)
+        commits.append(git_in(source, "rev-parse", "HEAD"))
+    git_in(source, "push", "-q", str(remote), "main")
+    script = _step_script(workflow, "Publish to gh-pages")
+    for sha, page in zip(reversed(commits), ("newer", "older"), strict=True):  # the newer run finishes first
+        (tmp_path / page / "site").mkdir(parents=True)
+        (tmp_path / page / "site" / "index.html").write_text(page, encoding="utf-8")
+        result = subprocess.run([bash, "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
+                                cwd=tmp_path / page, env={**env, "SHA": sha}, capture_output=True, text=True)
+        assert result.returncode == 0, result.stdout + result.stderr
+    assert f"::notice::main is at {commits[1][:7]} now" in result.stdout
+    assert git_in(remote, "log", "--format=%s", "gh-pages").splitlines() == [f"Publish docs for {commits[1][:7]}"]
+    assert git_in(remote, "show", "gh-pages:index.html") == "newer"
+
+
+def test_docs_deploy_publishes_nothing_when_it_cannot_read_main(tmp_path):
+    # GitHub runs a step that names no shell with bash -e, without pipefail. When the head of main cannot be
+    # read, the step stops instead of publishing a site that may be older than the published one.
+    workflow = _docs_workflow()
+    bash, git = shutil.which("bash"), shutil.which("git")
+    if bash is None or git is None:
+        pytest.skip("bash or git is not installed")
+    remote = tmp_path / "remote.git"
+    subprocess.run([git, "init", "-q", "--bare", str(remote)], check=True)
+    url = "https://x-access-token:t0ken@github.com/owner/repo.git"
+    # ls-remote reads a repository that does not exist, and the push goes to the local one.
+    env = {**os.environ, "HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1", "GITHUB_REPOSITORY": "owner/repo",
+           "SHA": "0123456789abcdef0123456789abcdef01234567", "TOKEN": "t0ken", "GIT_CONFIG_COUNT": "2",
+           "GIT_CONFIG_KEY_0": f"url.{(tmp_path / 'missing.git').as_uri()}.insteadOf", "GIT_CONFIG_VALUE_0": url,
+           "GIT_CONFIG_KEY_1": f"url.{remote.as_uri()}.pushInsteadOf", "GIT_CONFIG_VALUE_1": url}
+    (tmp_path / "site").mkdir()
+    (tmp_path / "site" / "index.html").write_text("older", encoding="utf-8")
+    result = subprocess.run([bash, "-e", "-c", _step_script(workflow, "Publish to gh-pages")], cwd=tmp_path, env=env,
+                            capture_output=True, text=True)
+    assert result.returncode != 0, result.stdout + result.stderr
+    branches = subprocess.run([git, "--git-dir", str(remote), "branch", "--list"], capture_output=True, text=True,
+                              check=True).stdout
+    assert branches == ""

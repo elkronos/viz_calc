@@ -167,6 +167,18 @@ def test_animated_bubble_accepts_float_area_and_delay():
     assert res.info["area_scale"] == pytest.approx(100)
 
 
+def test_animated_bubble_finds_the_rows_of_a_frame_when_it_draws_it(monkeypatch):
+    from viz_calc import _core
+    seen = []
+    real = _core.level_mask
+    monkeypatch.setattr(_core, "level_mask", lambda v, lv: seen.append(lv) or real(v, lv))
+    d = pd.DataFrame({"t": [f"f{i % 50:02d}" for i in range(200)], "x": 1.0, "y": 1.0, "s": 1.0})
+    res = vc.animated_bubble(d, time="t", x="x", y="y", size="s")
+    assert seen == ["f00"]
+    res.info["animation"]._func(7)
+    assert seen == ["f00", "f07"]
+
+
 # --- all-missing columns --------------------------------------------------------------------------------------------
 
 
@@ -275,7 +287,7 @@ def test_gantt_categorical_group_with_unused_categories_does_not_warn():
         warnings.simplefilter("error")  # pandas 3 warned (Pandas4Warning) about the unused category
         res = vc.gantt(proj, task="task", start="start", end="end", group="team", sort=False)
     legend = {t.get_text(): to_hex(h.get_facecolor())
-              for t, h in zip(res.axes.get_legend().get_texts(), res.axes.get_legend().legend_handles)}
+              for t, h in zip(res.axes.get_legend().get_texts(), res.axes.get_legend().legend_handles, strict=True)}
     assert list(legend) == ["Ops", "QA", "Engineering", "Design", "Research", "(missing)"]  # category order, used only
     bars = [to_hex(p.get_facecolor()) for p in res.axes.patches]
     expected = ["(missing)" if pd.isna(t) else t for t in proj["team"]]
@@ -363,7 +375,7 @@ def _table_after(text, marker):
         if not ln.startswith("|"):
             break
         rows.append([c.strip() for c in ln.strip("|").split("|")])
-    return [dict(zip(rows[0], r)) for r in rows[2:]]
+    return [dict(zip(rows[0], r, strict=True)) for r in rows[2:]]
 
 
 def test_time_walkthrough_needs_no_ipython_and_shows_what_the_code_prints(tmp_path, monkeypatch):
@@ -382,7 +394,7 @@ def test_time_walkthrough_needs_no_ipython_and_shows_what_the_code_prints(tmp_pa
     shown = _table_after(text, "vc.period_bars(")
     actual = results["period_bars"].table
     assert len(shown) == 3
-    for row, (_, got) in zip(shown, actual.iterrows()):
+    for row, (_, got) in zip(shown, actual.iterrows(), strict=False):
         assert row["period"] == str(got["period"])
         assert [row[c] for c in ("value", "n", "trend")] == [f"{got[c]:,.0f}" for c in ("value", "n", "trend")]
 
@@ -392,6 +404,6 @@ def test_time_walkthrough_needs_no_ipython_and_shows_what_the_code_prints(tmp_pa
     shown = _table_after(text, "vc.animated_bubble(")
     actual = results["animated_bubble"].table
     assert [r["year"] for r in shown] == [str(y) for y in actual["year"]]  # every frame, in playing order
-    for row, (_, got) in zip(shown, actual.iterrows()):
+    for row, (_, got) in zip(shown, actual.iterrows(), strict=True):
         assert [row[c] for c in ("gdp", "life_exp", "population")] == [
             f"{got[c]:.1f}" for c in ("gdp", "life_exp", "population")]

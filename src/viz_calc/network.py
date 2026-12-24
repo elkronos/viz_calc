@@ -238,7 +238,7 @@ def _weighted_betweenness(G, distance: dict, rel_tol: float = 1e-10, rounding: f
             position = np.empty(n, dtype=np.intp)
             position[found] = np.arange(len(found))
             hits = hits[np.argsort(position[tail[hits]], kind="stable")]  # preds[w] in the order found has them
-            for v, w in zip(tail[hits].tolist(), head[hits].tolist()):
+            for v, w in zip(tail[hits].tolist(), head[hits].tolist(), strict=True):
                 if preds[w]:
                     preds[w].append(v)
                 else:
@@ -317,7 +317,7 @@ def _weighted_betweenness(G, distance: dict, rel_tol: float = 1e-10, rounding: f
                     if len({r for *_, r in near}) > 1:  # candidates that really differ: keep the exactly shortest
                         totals = [_exact_distance(v, exact_preds, value) + q for v, q, _ in near]
                         value[w] = min(totals)
-                        near = [c for c, t in zip(near, totals) if t == value[w]]
+                        near = [c for c, t in zip(near, totals, strict=True) if t == value[w]]
                     exact_preds[w] = [(v, q) for v, q, _ in near]
                     preds[w] = [v for v, _, _ in near]
                     residue[w] = near[0][2]
@@ -338,7 +338,7 @@ def _weighted_betweenness(G, distance: dict, rel_tol: float = 1e-10, rounding: f
             if w != s:
                 bc[w] += delta[w]
     scale = 1 / ((n - 1) * (n - 2)) if n > 2 else 0.0
-    return {v: b * scale for v, b in zip(nodes, bc)}
+    return {v: b * scale for v, b in zip(nodes, bc, strict=True)}
 
 
 @cleanup_on_error
@@ -449,7 +449,7 @@ def network_map(
     exact_values = _exact_weights(raw[keep]) if weighted else None
     values = exact_values if exact_values is not None else [float(x) for x in wts[keep]]
     merged: dict = {}
-    for u, v, w in zip(src[keep], tgt[keep], values):
+    for u, v, w in zip(src[keep], tgt[keep], values, strict=True):
         key = (u, v) if directed else frozenset((u, v))
         if key in merged:
             merged[key][2].append(w)
@@ -559,8 +559,8 @@ def network_map(
     if interactive:
         go = require("plotly.graph_objects", "interactive")
         fig = go.Figure()
-        marker_px = dict(zip(nodes, np.sqrt(sizes) * 1.3))
-        for (u, v), wdt in zip(G.edges(), widths):
+        marker_px = dict(zip(nodes, np.sqrt(sizes) * 1.3, strict=True))
+        for (u, v), wdt in zip(G.edges(), widths, strict=True):
             if directed:  # an arrow annotation, stopping at the target marker's rim
                 (x0, y0), (x1, y1) = pos[u], pos[v]
                 if G.has_edge(v, u) and u != v:  # shift reciprocal arrows to their own side so both show
@@ -607,8 +607,8 @@ def network_map(
     if labels:
         texts = nx.draw_networkx_labels(G, pos, labels={n: level_label(n) for n in nodes}, ax=ax, font_size=8)
         # A label that fits inside its node is read against the node's colour; a wider one mostly against the face.
-        diameter = dict(zip(nodes, np.sqrt(sizes) * fig.dpi / 72))  # node_size is an area in points²
-        fill = dict(zip(nodes, node_colors))
+        diameter = dict(zip(nodes, np.sqrt(sizes) * fig.dpi / 72, strict=True))  # node_size is an area in points²
+        fill = dict(zip(nodes, node_colors, strict=True))
         for node, t in texts.items():
             t.set_color(text_color(fill[node]) if t.get_window_extent().width <= diameter[node] else foreground(ax))
     if communities and ncomm > 1:

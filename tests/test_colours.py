@@ -143,7 +143,7 @@ def test_upset_bars_and_dots_stay_visible_under_a_dark_style(dark_style):
     dots = [c.get_facecolors()[0] for c in ax_mat.collections]
     members, others = dots[1::2], dots[0::2]  # each column draws every set's dot, then the members' on top
     assert all(_contrast(c, face) >= 3 for c in members)
-    assert all(_contrast(o, face) < _contrast(m, face) for o, m in zip(others, members))
+    assert all(_contrast(o, face) < _contrast(m, face) for o, m in zip(others, members, strict=True))
     assert all(_contrast(line.get_color(), face) >= 3 for line in ax_mat.get_lines())
     custom = vc.upset(datasets.memberships(), color="tab:red")
     assert to_hex(custom.axes[0].patches[0].get_facecolor()) == to_hex("tab:red")
@@ -255,7 +255,7 @@ def test_centered_bar_labels_read_on_their_bar(colors):
     res = vc.centered_bar(datasets.trial(), x="arm", y="score", threshold=55, colors=colors)
     ax = res.axes
     assert len(ax.texts) == len(ax.patches) == 6  # one centred label per bar, in bar order
-    for t, bar in zip(ax.texts, ax.patches):
+    for t, bar in zip(ax.texts, ax.patches, strict=True):
         assert _contrast(t.get_color(), bar.get_facecolor()) >= 4.5, (t.get_text(), to_hex(t.get_color()))
 
 

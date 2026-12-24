@@ -43,7 +43,7 @@ def test_betweenness_adds_each_edge_length_once_per_source(exact):
     from viz_calc import network
 
     G = nx.connected_watts_strogatz_graph(40, 6, 0.3, seed=1)
-    weights = dict(zip(G.edges(), np.random.default_rng(3).integers(1, 5, G.number_of_edges()).tolist()))
+    weights = dict(zip(G.edges(), np.random.default_rng(3).integers(1, 5, G.number_of_edges()).tolist(), strict=True))
     floats = {e: 1 / k for (u, v), k in weights.items() for e in [(u, v), (v, u)]}
     lengths = {e: Fraction(1, k) for (u, v), k in weights.items() for e in [(u, v), (v, u)]}
     kw = {"exact": lengths} if exact else {"rounding": 1e-12}
@@ -96,7 +96,7 @@ def test_exact_betweenness_matches_rational_networkx(directed):
         else:
             rows = [(i, j) for i in range(14) for j in range(14) if (i != j if directed else i < j) and rng.random() < 0.2]
         ws = rng.choice([1, 2, 3, 4, 6, 12], len(rows)) if trial % 2 else rng.integers(1, 10**6, len(rows))
-        rows = [(str(u), str(v), int(w)) for (u, v), w in zip(rows, ws)]
+        rows = [(str(u), str(v), int(w)) for (u, v), w in zip(rows, ws, strict=True)]
         e = pd.DataFrame(rows, columns=["s", "t", "w"])
         truth = _truth(rows, directed)
         res, bc = _bc(e, directed=directed)

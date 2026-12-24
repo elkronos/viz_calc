@@ -108,7 +108,9 @@ For "who uses which features", Venn diagrams stop working beyond three sets.
 `upset` draws each exclusive intersection (the people in exactly those sets)
 as a column, largest first (Lex et al., 2014). `max_intersections` keeps the
 largest ones: here 15 of the 26 intersections, holding 309 of the 328 people
-who use at least one feature. `res.table` lists the columns drawn.
+who use at least one feature. A note above the bars says so, `res.table`
+lists the columns drawn and `res.info["hidden_intersections"]` counts the 11
+left out.
 
 ```python
 res = vc.upset(datasets.memberships(), max_intersections=15)
