@@ -363,8 +363,10 @@ same thing everywhere. The exceptions are listed here.
   raises a TypeError that names the role. In a frame with MultiIndex columns,
   a column is named by its full tuple label; a column whose other levels are
   empty, such as ("g", "") from reset_index, can also be named by its first
-  level, in every chart and next to full tuples. An index level named like a
-  column, as set_index("date", drop=False) leaves, does not change the result.
+  level, in every chart and next to full tuples. The chart's text shows it as
+  g either way, and a call that gives both names gives one column twice. An
+  index level named like a column, as set_index("date", drop=False) leaves,
+  does not change the result.
 
 ## Example datasets
 

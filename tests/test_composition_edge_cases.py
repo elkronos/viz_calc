@@ -1,6 +1,7 @@
 """Part-to-whole charts: edge cases (nullable and Categorical columns, missing values, reserved names)."""
 
 import io
+import warnings
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -328,3 +329,23 @@ def test_upset_says_how_many_intersections_it_leaves_out():
     by_size = vc.upset(sets, min_size=20, max_intersections=None)  # min_size leaves intersections out too
     assert by_size.info["hidden_intersections"] == 26 - len(by_size.table) > 0
     assert by_size.axes[0].get_title(loc="right") == f"{len(by_size.table)} of 26 intersections shown"
+
+
+def _every_intersection(k):
+    return pd.DataFrame([[bool(i >> b & 1) for b in range(k)] for i in range(1, 2**k)],
+                        columns=[f"s{b}" for b in range(k)])
+
+
+def test_upset_warns_before_it_draws_hundreds_of_intersections():
+    with pytest.warns(UserWarning, match=r"drawing 255 intersections in a figure 118 inches wide; set "
+                                         "max_intersections or raise min_size") as caught:
+        res = vc.upset(_every_intersection(8), max_intersections=None)
+    assert len(res.table) == 255
+    assert caught[0].filename == __file__
+
+
+@pytest.mark.parametrize("k, limit", [(7, None), (8, 201), (8, 20)])
+def test_upset_does_not_warn_below_200_or_when_a_limit_is_given(k, limit):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        vc.upset(_every_intersection(k), max_intersections=limit)

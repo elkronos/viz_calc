@@ -422,3 +422,58 @@ def test_profile_boxes_eta_squared_does_not_change_with_an_exact_offset(offset):
     eta = vc.profile_boxes(d, categorical=["g"], numeric=["v"]).table["eta_squared"].item()
     shifted = vc.profile_boxes(d.assign(v=d["v"] + offset), categorical=["g"], numeric=["v"]).table
     assert shifted["eta_squared"].item() == pytest.approx(eta, rel=1e-12)
+
+
+_DAYS = pd.to_datetime(["2024-01-01", "2024-01-03", "2024-01-04", "2024-01-09"])
+_TEMPORAL = {
+    "datetime column": pd.Series(_DAYS),
+    "datetimes with a time zone": pd.Series(_DAYS.tz_localize("UTC")),
+    "timedelta column": pd.Series(_DAYS - _DAYS[0]),
+    "datetime index": _DAYS,
+    "datetime64 array": _DAYS.to_numpy(),
+    "timedelta64 array": (_DAYS - _DAYS[0]).to_numpy(),
+    "period column": pd.Series(_DAYS.to_period("D")),
+    "categorical dates": pd.Series(_DAYS).astype("category"),
+    "frame": pd.DataFrame({"a": [1.0, 2.0, 3.0, 4.0], "b": _DAYS}),
+    "list of datetimes": [d.to_pydatetime() for d in _DAYS],
+    "list of dates": [d.date() for d in _DAYS],
+    "list of timedeltas": list(_DAYS - _DAYS[0]),
+    "list of datetime64": list(_DAYS.to_numpy()),
+    "object column": pd.Series(list(_DAYS), dtype=object),
+    "datetime64 NaT among numbers": [1.0, 2.0, np.datetime64("NaT"), 4.0],
+    "only missing datetimes": pd.Series([pd.NaT] * 4),
+}
+_NUMBERS = [1.0, 2.0, 4.0, 3.0]
+
+
+@pytest.mark.parametrize("values", _TEMPORAL.values(), ids=_TEMPORAL.keys())
+@pytest.mark.parametrize("call, name", [
+    (lambda v: st.mean_ci(v), "x"),
+    (lambda v: st.welch_test(_NUMBERS, v), "b"),
+    (lambda v: st.hedges_g(v, _NUMBERS), "a"),
+    (lambda v: st.bootstrap_ci(v, n_resamples=50), "samples"),
+    (lambda v: st.correlation_test(_NUMBERS, v), "y"),
+    (lambda v: st.histogram_bins(v), "x"),
+    (lambda v: st.wilson_ci(v, 100), "successes"),
+    (lambda v: st.adjust_pvalues(v), "p"),
+    (lambda v: st.compare_correlations_test(v, 100, 0.1, 100), "r1"),
+    (lambda v: st.largest_remainder(v, 10), "values"),
+], ids=["mean_ci", "welch_test", "hedges_g", "bootstrap_ci", "correlation_test", "histogram_bins", "wilson_ci",
+        "adjust_pvalues", "compare_correlations_test", "largest_remainder"])
+def test_statistics_reject_dates_and_durations(call, name, values):
+    # mean_ci of a datetime column gave a mean of 1.7e15 microseconds on pandas 3 and 1.7e18 nanoseconds on pandas 2
+    with pytest.raises(TypeError, match=f"^{name} must be numbers, not dates or durations"):
+        call(values)
+
+
+def test_statistics_reject_arrow_dates_and_durations():
+    pa = pytest.importorskip("pyarrow")
+    for kind in (pa.timestamp("us"), pa.date32(), pa.duration("s"), pa.time64("us")):
+        values = pd.Series(pd.array(pa.array([1, 2, 3], type=pa.int32() if kind == pa.date32() else pa.int64())
+                                    .cast(kind), dtype=pd.ArrowDtype(kind)))
+        with pytest.raises(TypeError, match="^x must be numbers, not dates or durations"):
+            st.mean_ci(values)
+
+
+def test_statistics_still_read_nat_as_missing_among_numbers():
+    assert st.mean_ci([1.0, 2.0, pd.NaT, 3.0]) == st.mean_ci([1.0, 2.0, 3.0])

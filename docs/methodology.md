@@ -11,7 +11,9 @@ worked examples.
 `viz_calc.stats` function) is treated exactly like `NaN`:
 missing values are dropped (pairwise for correlations). Every `level=` is a
 proportion strictly between 0 and 1 (`0.95`, not `95`); anything else raises
-a `ValueError` instead of producing `NaN` intervals.
+a `ValueError` instead of producing `NaN` intervals. The `viz_calc.stats`
+functions take numbers only: text, complex values, dates and durations raise a
+`TypeError`.
 
 Group means that a chart draws or compares (`lollipop`, `radar`,
 `period_bars` and `calendar_heatmap` with `stat="mean"`, repeated time stamps

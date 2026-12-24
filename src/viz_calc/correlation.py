@@ -32,6 +32,7 @@ from ._core import (
     check_numeric,
     cleanup_on_error,
     column_items,
+    column_label,
     column_list,
     exact_mean,
     fixed,
@@ -57,7 +58,7 @@ def _numeric_columns(data: pd.DataFrame, columns: Sequence[str] | None) -> list[
     if columns is None:
         columns = [c for c, s in column_items(data) if is_number_column(s)]
     else:
-        columns = column_list("columns", columns, distinct=True)
+        columns = column_list("columns", columns, distinct=True, data=data)
     check_dataframe(data, columns)
     check_numeric(data, *columns)
     if len(columns) < 2:
@@ -109,8 +110,8 @@ def _draw_matrix(ax: Axes, mat: np.ndarray, labels: list[str], triangle: str, vl
         mask = np.tril(np.ones((k, k), bool))
     sub = np.ma.array(mat, mask=mask)[np.ix_(rows, cols)]
     im = ax.imshow(sub, cmap=cmap, vmin=-vlim, vmax=vlim)
-    ax.set_xticks(range(len(cols)), [level_label(labels[c]) for c in cols], rotation=45, ha="right")
-    ax.set_yticks(range(len(rows)), [level_label(labels[r]) for r in rows])
+    ax.set_xticks(range(len(cols)), [column_label(labels[c]) for c in cols], rotation=45, ha="right")
+    ax.set_yticks(range(len(rows)), [column_label(labels[r]) for r in rows])
     ax.set_xticks(np.arange(-0.5, len(cols)), minor=True)
     ax.set_yticks(np.arange(-0.5, len(rows)), minor=True)
     ax.grid(which="minor", color="white", lw=2)
@@ -362,7 +363,7 @@ def quadrant_plot(
         Draw the ordinary least-squares line.
     """
     check_dataframe(data, [x, y, label])
-    check_distinct(x=x, y=y)
+    check_distinct(data, x=x, y=y)
     check_numeric(data, x, y)
     check_finite(data, x, y)
     check_choice("center", center, ["mean", "median"])
@@ -442,8 +443,8 @@ def quadrant_plot(
     else:
         interval = f"95% CI {fixed(cor['ci_low'])}, {fixed(cor['ci_high'])}"
     ax.set_title(f"{sym} = {fixed(cor['r'])}  [{interval}],  n = {cor['n']}", loc="left", fontsize="medium")
-    ax.set_xlabel(f"{level_label(x)} (z-score)" if standardize else level_label(x))
-    ax.set_ylabel(f"{level_label(y)} (z-score)" if standardize else level_label(y))
+    ax.set_xlabel(f"{column_label(x)} (z-score)" if standardize else column_label(x))
+    ax.set_ylabel(f"{column_label(y)} (z-score)" if standardize else column_label(y))
     abbreviate_axes(ax.xaxis, ax.yaxis)
     ax.spines[["top", "right"]].set_visible(False)
     return VizResult(fig, ax, pd.DataFrame(rows), {"correlation": cor, "center": (cx, cy), "standardized": standardize})

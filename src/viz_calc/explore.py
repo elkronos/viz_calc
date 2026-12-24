@@ -31,6 +31,7 @@ from ._core import (
     check_range,
     cleanup_on_error,
     column_items,
+    column_label,
     column_list,
     fixed,
     is_number_column,
@@ -119,7 +120,7 @@ def profile_bars(
     in place of their middle, unless two tick labels of a chart would then
     read the same; the table keeps the full level text.
     """
-    cols = None if columns is None else column_list("columns", columns, distinct=True)
+    cols = None if columns is None else column_list("columns", columns, distinct=True, data=data)
     check_dataframe(data, cols or [])
     check_count("max_levels", max_levels)
     check_count("per_page", per_page)
@@ -152,7 +153,7 @@ def profile_bars(
                 ax.bar_label(bars, labels=[f"{v:,}" for v in counts], fontsize=7, padding=1)  # exact counts
             abbreviate_axes(ax.yaxis)
             ax.set_xticks(range(len(counts)), ticks, rotation=45 if max(map(len, ticks)) > 3 else 0, ha="right" if max(map(len, ticks)) > 3 else "center")
-            ax.set_title(f"{short_label(level_label(c))}  (n={sum(counts)})", fontsize="medium", loc="left")
+            ax.set_title(f"{short_label(column_label(c))}  (n={sum(counts)})", fontsize="medium", loc="left")
             ax.spines[["top", "right"]].set_visible(False)
             rows += [{"column": c, "level": n, "count": v} for n, v in zip(names, counts, strict=True)]
         fig.tight_layout()
@@ -224,7 +225,7 @@ def profile_boxes(
         for ax, r in zip(axes, table.iloc[start:].itertuples(), strict=False):
             d = select_columns(data, [r.categorical, r.numeric]).dropna()
             ax.spines[["top", "right"]].set_visible(False)
-            pair = f"{short_label(level_label(r.numeric))} by {short_label(level_label(r.categorical))}"
+            pair = f"{short_label(column_label(r.numeric))} by {short_label(column_label(r.categorical))}"
             if d.empty:
                 ax.text(0.5, 0.5, "no complete rows", transform=ax.transAxes, ha="center", va="center", color=NEUTRAL)
                 ax.set_title(f"{pair}  (n=0)", fontsize="small", loc="left")
@@ -311,8 +312,8 @@ def profile_scatters(
                 slope, icpt = np.polyfit(xs / sx - cx, ys / sy - cy, 1)
                 gx = np.linspace(xs.min(), xs.max(), 20)
                 ax.plot(gx, (cy + icpt + slope * (gx / sx - cx)) * sy, color=OKABE_ITO[5], lw=1.2)
-            ax.set_xlabel(level_label(r.x), fontsize=8)
-            ax.set_ylabel(level_label(r.y), fontsize=8)
+            ax.set_xlabel(column_label(r.x), fontsize=8)
+            ax.set_ylabel(column_label(r.y), fontsize=8)
             if r.n == 0:
                 ax.text(0.5, 0.5, "no complete rows", transform=ax.transAxes, ha="center", va="center", color=NEUTRAL)
                 ax.set_title("n=0", fontsize="small", loc="left")

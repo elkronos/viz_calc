@@ -40,6 +40,7 @@ from ._core import (
     check_numeric,
     check_seed,
     cleanup_on_error,
+    column_label,
     column_list,
     exact_mean,
     float_eps,
@@ -48,6 +49,7 @@ from ._core import (
     group_key,
     group_mean,
     integer_mean_ceiling,
+    integer_total,
     legend_label,
     level_codes,
     level_label,
@@ -253,7 +255,7 @@ def estimation_plot(
     new data presentation paradigm. *PLoS Biology*, 13(4), e1002128.
     """
     check_dataframe(data, [x, y])
-    check_distinct(x=x, y=y)
+    check_distinct(data, x=x, y=y)
     check_numeric(data, y)
     check_finite(data, y)
     check_choice("p_adjust", p_adjust, ["holm", "fdr_bh", "bonferroni", "none"])
@@ -292,9 +294,9 @@ def estimation_plot(
         ax_raw.errorbar(i + 0.22, m, yerr=[[m - lo], [hi - m]], fmt="o", color=foreground(ax_raw), ms=5, capsize=0,
                         lw=1.5)
         rows.append({x: g, "n": s.size, "mean": m, "sd": st._sd(s), "ci_low": lo, "ci_high": hi})
-    ax_raw.set_ylabel(level_label(y))
+    ax_raw.set_ylabel(column_label(y))
     abbreviate_axes(ax_raw.yaxis, ax_diff.yaxis)
-    ax_raw.set_title(f"{level_label(y)} by {level_label(x)}: raw data with mean and {level_percent(level)} CI", loc="left")
+    ax_raw.set_title(f"{column_label(y)} by {column_label(x)}: raw data with mean and {level_percent(level)} CI", loc="left")
 
     comps = []
     ref = samples[reference]
@@ -327,7 +329,7 @@ def estimation_plot(
     comps_df["p_adjusted"] = st.adjust_pvalues(comps_df["p"], p_adjust)
     ax_diff.set_ylabel(f"Difference from\n{level_label(reference)}")
     ax_diff.set_xticks(range(len(groups)), [level_label(g) for g in groups])
-    ax_diff.set_xlabel(level_label(x))
+    ax_diff.set_xlabel(column_label(x))
     method = {"bca": "bootstrap {} CI (BCa)", "percentile": "bootstrap {} CI (percentile)", "welch": "Welch t {} CI"}
     title = f"Mean difference with {method[ci].format(level_percent(level))}"
     small_groups = {g: samples[g].size for g in groups if samples[g].size < _SMALL_GROUP}
@@ -397,7 +399,9 @@ def benchmark_bar(
         group means or CI limits that differ from the threshold only by
         floating-point rounding count as equal to it. For float32 or float16
         values that includes the rounding of their storage, so they are
-        classified as the same values in float64 are.
+        classified as the same values in float64 are. With
+        ``classify="mean"``, group means of integers are compared with
+        ``"mean"`` exactly, at any size.
     error
         What the error bars show: ``"ci"``, ``"se"`` or ``"sd"``.
     classify
@@ -417,7 +421,7 @@ def benchmark_bar(
     """
     check_dataframe(data, [x, y])
     check_choice("sort", sort, [True, False])
-    check_distinct(x=x, y=y)
+    check_distinct(data, x=x, y=y)
     check_numeric(data, y)
     check_finite(data, y)
     check_choice("error", error, ["ci", "se", "sd"])
@@ -430,15 +434,22 @@ def benchmark_bar(
 
     groups = category_order(data[x], order)
     group_rows = level_rows(data[x], groups)
-    thr, tol = _threshold(data[y][_drawn_rows(len(data), group_rows)], threshold)
+    drawn = data[y][_drawn_rows(len(data), group_rows)]
+    thr, tol = _threshold(drawn, threshold)
+    # Integer means are compared exactly: from about 2**50 the rounding tolerance spans whole units
+    overall = integer_total(drawn) if classify == "mean" and isinstance(threshold, str) and threshold == "mean" else None
     rows = []
     group_tie = _tie(data[y])  # as in _threshold, in the precision of the values
     for g, r in zip(groups, group_rows, strict=True):
-        s = data[y].iloc[r].dropna().to_numpy(float)
+        values = data[y].iloc[r].dropna()
+        s = values.to_numpy(float)
         m, lo, hi = st.mean_ci(s, level)
         sd = st._sd(s)
         if s.size == 0:
             status = "no data"
+        elif overall is not None:
+            (total, n), (all_total, all_n) = integer_total(values), overall
+            status = "above" if total * all_n >= all_total * n else "below"
         else:
             # A group mean carries its own rounding error, so widen the tie tolerance by the group's scale.
             scale = st._mean_abs(s)
@@ -473,11 +484,11 @@ def benchmark_bar(
             ax.scatter(p + _jitter(s.size, 0.18, rng), s, s=8, color=foreground(ax), alpha=0.35, lw=0, zorder=4)
     ax.axhline(thr, color=foreground(ax), ls="--", lw=1, zorder=5)
     ax.set_xticks(pos, [level_label(g) for g in table[x]])
-    ax.set_xlabel(level_label(x))
-    ax.set_ylabel(f"Mean {level_label(y)}")
+    ax.set_xlabel(column_label(x))
+    ax.set_ylabel(f"Mean {column_label(y)}")
     abbreviate_axes(ax.yaxis)
     shown = _threshold_text(thr, tol, table[["mean", "ci_low", "ci_high"]].to_numpy())
-    ax.set_title(f"Mean {level_label(y)} by {level_label(x)} vs benchmark {shown} (bars: {err_text})", loc="left")
+    ax.set_title(f"Mean {column_label(y)} by {column_label(x)} vs benchmark {shown} (bars: {err_text})", loc="left")
     present = [s for s in ("above", "below", "indistinguishable") if s in set(table["status"])]  # "no data" draws nothing
     ax.legend(handles=[Patch(color=color_for[s], label=s) for s in present], frameon=False, loc="upper left",
               bbox_to_anchor=(1.01, 1))
@@ -526,7 +537,7 @@ def lollipop(
     79(387), 531–554.
     """
     check_dataframe(data, [x, y])
-    check_distinct(x=x, y=y)
+    check_distinct(data, x=x, y=y)
     check_choice("stat", stat, ["mean", "median", "sum", "count"])
     check_choice("sort", sort, ["descending", "ascending", None])
     if color is not None:  # None leaves the colour to Matplotlib
@@ -594,7 +605,7 @@ def lollipop(
                 ax.annotate(abbreviate(v), (p, v), xytext=(0, 8 if v >= 0 else -8), textcoords="offset points",
                             ha="center", va="bottom" if v >= 0 else "top", fontsize=9)
     ticks = ["(missing)" if m else level_label(v) for v, m in zip(table[x], missing, strict=True)]
-    label = f"{stat} of {level_label(y)}" if stat != "count" else "count"
+    label = f"{stat} of {column_label(y)}" if stat != "count" else "count"
     fmt = AbbrevFormatter()
     if horizontal:
         ax.set_yticks(pos, ticks)
@@ -648,7 +659,7 @@ def dumbbell(
     """
     check_dataframe(data, [label, start, end])
     check_choice("sort", sort, [True, False])
-    check_distinct(start=start, end=end)
+    check_distinct(data, start=start, end=end)
     check_not_reserved(["change", "pct_change"], label=label, start=start, end=end)
     check_numeric(data, start, end)
     check_finite(data, start, end)
@@ -681,8 +692,8 @@ def dumbbell(
     fig, ax = get_ax(ax, figsize=(8, max(3, 0.45 * len(table) + 1)))
     pos = np.arange(len(table))
     ax.hlines(pos, table[start], table[end], color="#c7c7c7", lw=3, zorder=1)
-    ax.scatter(table[start], pos, s=80, color=colors[0], label=start_label or legend_label(start), zorder=2)
-    ax.scatter(table[end], pos, s=80, color=colors[1], label=end_label or legend_label(end), zorder=3)
+    ax.scatter(table[start], pos, s=80, color=colors[0], label=start_label or legend_label(column_label(start)), zorder=2)
+    ax.scatter(table[end], pos, s=80, color=colors[1], label=end_label or legend_label(column_label(end)), zorder=3)
     if show_values:
         for p, a, b in zip(pos, table[start], table[end], strict=True):
             left, right = (a, b) if a <= b else (b, a)
@@ -690,7 +701,7 @@ def dumbbell(
             ax.annotate(abbreviate(right), (right, p), xytext=(8, 0), textcoords="offset points", ha="left", va="center", fontsize=8)
         ax.margins(x=0.1)
     ax.set_yticks(pos, [level_label(v) for v in table[label]])
-    ax.set_ylabel(level_label(label))
+    ax.set_ylabel(column_label(label))
     ax.set_xlabel("Value")
     ax.xaxis.set_major_formatter(AbbrevFormatter())
     ax.legend(frameon=False, loc="lower left", bbox_to_anchor=(0, 1.0), ncol=2)
@@ -732,7 +743,7 @@ def divergent_bar(
     """
     check_dataframe(data, [category, left, right])
     check_choice("sort", sort, [True, False])
-    check_distinct(category=category, left=left, right=right)
+    check_distinct(data, category=category, left=left, right=right)
     check_numeric(data, left, right)
     check_finite(data, left, right)
     check_has_values(data, category, left, right)
@@ -759,14 +770,14 @@ def divergent_bar(
     # Drawn in float: negating an unsigned column would wrap around (uint8 200 drew as 56).
     widths = [table[c].to_numpy(dtype=float, na_value=np.nan) for c in (left, right)]
     # as text, so a tuple label is one name; a label given by the caller is kept as written
-    ax.barh(pos, -widths[0], color=left_colors, label=str(left_label) if left_label else legend_label(left))
-    ax.barh(pos, widths[1], color=right_colors, label=str(right_label) if right_label else legend_label(right))
+    ax.barh(pos, -widths[0], color=left_colors, label=str(left_label) if left_label else legend_label(column_label(left)))
+    ax.barh(pos, widths[1], color=right_colors, label=str(right_label) if right_label else legend_label(column_label(right)))
     ax.axvline(0, color=foreground(ax), lw=0.8)
     ax.set_yticks(pos, ["(missing)" if m else level_label(v) for v, m in zip(table[category], missing, strict=True)])
     ax.xaxis.set_major_formatter(AbbrevFormatter(absolute=True))
     lim = (max(np.nanmax(w) for w in widths) or 1.0) * 1.1  # all zero: still a usable axis
     ax.set_xlim(-lim, lim)
-    ax.set_ylabel(level_label(category))
+    ax.set_ylabel(column_label(category))
     ax.legend(frameon=False, loc="upper center", bbox_to_anchor=(0.5, -0.08), ncol=2)
     ax.spines[["top", "right"]].set_visible(False)
     return VizResult(fig, ax, table)
@@ -835,7 +846,7 @@ def centered_bar(
         each bar are black or white, whichever reads better on its colour.
     """
     check_dataframe(data, [x, y])
-    check_distinct(x=x, y=y)
+    check_distinct(data, x=x, y=y)
     check_numeric(data, y)
     check_finite(data, y)
     check_not_reserved(["n", "n_above", "p_above", "ci_low", "ci_high", "p_below"], x=x)
@@ -879,9 +890,9 @@ def centered_bar(
     ax.set_ylim(-1.05, 1.05)
     ax.yaxis.set_major_formatter(FuncFormatter(_abs_share))
     ax.set_xticks(pos, [level_label(g) for g in table[x]])
-    ax.set_xlabel(level_label(x))
-    ax.set_ylabel(f"Share of {level_label(y)}")
-    ax.set_title(f"Share of {level_label(y)} above/below {shown} (error bars: {level_percent(level)} Wilson CI)", loc="left")
+    ax.set_xlabel(column_label(x))
+    ax.set_ylabel(f"Share of {column_label(y)}")
+    ax.set_title(f"Share of {column_label(y)} above/below {shown} (error bars: {level_percent(level)} Wilson CI)", loc="left")
     ax.legend(frameon=False, loc="upper left", bbox_to_anchor=(1, 1))
     ax.spines[["top", "right"]].set_visible(False)
     return VizResult(fig, ax, table, {"threshold": thr, "level": level,
@@ -926,7 +937,7 @@ def likert(
     scales. *Proceedings of the 2011 Joint Statistical Meeting*, Section on
     Survey Research Methods, 1058–1066.
     """
-    items = column_list("items", items, distinct=True)
+    items = column_list("items", items, distinct=True, data=data)
     check_dataframe(data, items)
     check_choice("sort", sort, [True, False])
     check_has_values(data, *items)
@@ -979,7 +990,7 @@ def likert(
             center_labels(ax, bars, [f"{w:.0f}" if w >= 6 else "" for w in width], fontsize=8, color=text_color(col))
         left += width
     ax.axvline(0, color=foreground(ax), lw=0.8)
-    ax.set_yticks(ypos, [f"{level_label(i)} (n={n})" for i, n in zip(table["item"], table["n"], strict=True)])
+    ax.set_yticks(ypos, [f"{column_label(i)} (n={n})" for i, n in zip(table["item"], table["n"], strict=True)])
     ax.xaxis.set_major_formatter(FuncFormatter(_abs_percent))
     ax.set_xlim(-max(float((-start).max()), 1) * 1.05, max(float(left.max()), 1) * 1.05)
     ax.set_xlabel("Share of responses")
