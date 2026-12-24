@@ -5,6 +5,7 @@ from __future__ import annotations
 import itertools
 import math
 import numbers
+import warnings
 from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal
 from typing import Any, Literal
@@ -43,6 +44,7 @@ from ._core import (
     check_unique_labels,
     cleanup_on_error,
     column_items,
+    column_label,
     column_list,
     foreground,
     get_ax,
@@ -73,6 +75,9 @@ from ._core import (
 
 __all__ = ["waffle", "percent_grid", "stacked_percentages", "donut_grid", "nested_pie", "circular_bar",
            "waterfall", "funnel", "bullet", "upset"]
+
+#: upset(max_intersections=None) warns above this many columns: the figure is then over 90 inches wide.
+_MANY_INTERSECTIONS = 200
 
 
 def _check_real(name: str, value: Any, minimum: float = -math.inf) -> float:
@@ -144,7 +149,7 @@ def waffle(
     size) must be positive integers.
     """
     check_dataframe(data, [category, value])
-    check_distinct(category=category, value=value)
+    check_distinct(data, category=category, value=value)
     check_not_reserved(["value", "percent", "tiles"], category=category)
     check_count("rows", rows)
     check_count("columns", columns)
@@ -259,7 +264,7 @@ def percent_grid(
         proportions (0–1). A group with ``n = 0`` has ``nan`` for all three.
     """
     check_dataframe(data, [column, facet])
-    check_distinct(column=column, facet=facet)
+    check_distinct(data, column=column, facet=facet)
     check_count("col_wrap", col_wrap)
     st._check_level(level)
     colors = slot_colors(colors, ("success", "other"))
@@ -342,8 +347,6 @@ def stacked_percentages(
     removed in 2.0; passing both raises ``TypeError``.
     """
     if category_order_ is not None:
-        import warnings
-
         if category_order is not None:
             raise TypeError("give category_order only; category_order_ is its deprecated alias, and the two cannot "
                             "both be given")
@@ -352,8 +355,7 @@ def stacked_percentages(
                       stacklevel=3)
         category_order = category_order_
     check_dataframe(data, [group, category])
-    if group == category:
-        raise ValueError(f"group and category must be different columns; both are {group!r}")
+    check_distinct(data, group=group, category=category)
     reserved = [c for c in (group, category) if c in ("n", "percent")]
     if reserved:
         raise ValueError(f"rename column(s) {reserved}: 'n' and 'percent' are the names of the output columns")
@@ -392,7 +394,7 @@ def stacked_percentages(
         ax.set_xticks(pos, ticks)
         ax.yaxis.set_major_formatter(PercentFormatter())
         ax.set_ylim(0, 100)
-    ax.legend(title=level_label(category), frameon=False, loc="upper left", bbox_to_anchor=(1.01, 1))
+    ax.legend(title=column_label(category), frameon=False, loc="upper left", bbox_to_anchor=(1.01, 1))
     ax.spines[["top", "right"]].set_visible(False)
     table = counts.stack().rename("n").reset_index()
     # counts.stack() lists each group's categories in turn; a groupby would sort levels pandas cannot compare
@@ -473,7 +475,7 @@ def donut_grid(
         ax.set_title(level_label(idx), fontsize="medium")
     for ax in list(axes.flat)[n:]:
         ax.set_visible(False)
-    fig.legend(handles=[Patch(color=c, label=legend_label(k)) for k, c in zip(columns, cols, strict=True)], frameon=False,
+    fig.legend(handles=[Patch(color=c, label=legend_label(column_label(k))) for k, c in zip(columns, cols, strict=True)], frameon=False,
                loc="center left", bbox_to_anchor=(1.0, 0.5))
     fig.tight_layout()
     totals = values.sum(axis=1)
@@ -510,7 +512,7 @@ def nested_pie(
     or ``"percent_of_parent"``, as those name the table's output columns.
     """
     check_dataframe(data, [outer, inner, value])
-    check_distinct(outer=outer, inner=inner, value=value)
+    check_distinct(data, outer=outer, inner=inner, value=value)
     reserved = [c for c in (outer, inner) if c in ("value", "percent_of_total", "percent_of_parent")]
     if reserved:
         raise ValueError(f"rename column(s) {reserved}: 'value', 'percent_of_total' and 'percent_of_parent' are the "
@@ -610,7 +612,7 @@ def circular_bar(
         raise ValueError("circular_bar needs a polar Axes, e.g. plt.subplot(projection='polar')")
     check_dataframe(data, [label, value, group])
     check_choice("sort", sort, [True, False])
-    check_distinct(value=value, group=group)
+    check_distinct(data, value=value, group=group)
     check_numeric(data, value)
     check_finite(data, value)
     check_has_values(data, label, value)
@@ -672,7 +674,7 @@ def circular_bar(
     ax.set_theta_zero_location("N")
     ax.set_theta_direction(-1)
     ax.axis("off")
-    ax.set_title(f"{level_label(value)} (bar length relative to max = {abbreviate(top)})", fontsize="medium")
+    ax.set_title(f"{column_label(value)} (bar length relative to max = {abbreviate(top)})", fontsize="medium")
     return VizResult(fig, ax, ordered)
 
 
@@ -772,7 +774,7 @@ def waterfall(
     ax.set_xticks(pos, [lab if isinstance(lab, str) else group_label(lab) for lab in table["label"]], rotation=30,
                   ha="right")
     ax.yaxis.set_major_formatter(AbbrevFormatter())
-    ax.set_ylabel(level_label(value))
+    ax.set_ylabel(column_label(value))
     ax.legend(handles=[Patch(color=colors[0], label="increase"), Patch(color=colors[1], label="decrease"),
                        Patch(color=colors[2], label="total")], frameon=False, loc="upper left", bbox_to_anchor=(1, 1))
     ax.spines[["top", "right"]].set_visible(False)
@@ -1040,7 +1042,8 @@ def upset(
         table empty.
     max_intersections
         Show at most this many, keeping the largest (a positive integer;
-        ``None`` shows all). When intersections are left out, by this or by
+        ``None`` shows all, and warns above 200, as each adds 0.45 inches to
+        the figure's width). When intersections are left out, by this or by
         *min_size*, a note above the bars says how many are shown ("15 of
         26 intersections shown"), and ``info["hidden_intersections"]``
         counts the ones left out (0 when every one is shown).
@@ -1129,6 +1132,10 @@ def upset(
     set_sizes = membership.sum().reindex(names)
 
     k, m = len(names), len(table)
+    if max_intersections is None and m > _MANY_INTERSECTIONS:
+        # stacklevel 3: past cleanup_on_error's wrapper to the caller's line
+        warnings.warn(f"upset is drawing {m:,} intersections in a figure {0.45 * m + 3:,.0f} inches wide; set "
+                      "max_intersections or raise min_size to show fewer", UserWarning, stacklevel=3)
     fig = plt.figure(figsize=(max(6, 0.45 * m + 3), 2.5 + 0.4 * k + 2))
     gs = fig.add_gridspec(2, 2, width_ratios=[1, max(m, 1) / 4], height_ratios=[3, 0.45 * k], wspace=0.05, hspace=0.05)
     ax_bar = fig.add_subplot(gs[0, 1])

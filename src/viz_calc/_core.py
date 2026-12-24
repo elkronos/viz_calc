@@ -280,13 +280,14 @@ def with_full_labels(*names: str, lists: Sequence[str] = ()) -> Callable[[Callab
 
     A column such as ``("g", "")`` from reset_index can then be named
     ``"g"``, and the function runs as when it is given ``("g", "")``: its
-    selections, table and text are the same. Arguments that name no such
+    selections and table are the same. Arguments that name no such
     column are passed on as given, and so is a list with an entry that is
     no label of *data*, such as bullet's numeric band limits.
 
     The functions whose call by first level failed inside pandas, warned,
     or wrote a Series as a label use it. The others select such a name as
-    pandas does and keep the caller's name in their table and text.
+    pandas does and keep the caller's name in their table. The text of every
+    chart gives the column as :func:`column_label` does.
     """
     def decorate(func: Callable[P, R]) -> Callable[P, R]:
         signature = inspect.signature(func)
@@ -433,6 +434,18 @@ def float_eps(values: Any) -> float:
     return float(np.finfo(float).eps)
 
 
+def integer_total(values: pd.Series) -> tuple[int, int] | None:
+    """The exact sum and the count of the non-missing *values*; ``None`` unless they are integers and one is present."""
+    dtype = getattr(values.dtype, "numpy_dtype", values.dtype)
+    if not (isinstance(dtype, np.dtype) and dtype.kind in "iu"):
+        return None
+    v = values.dropna().to_numpy(dtype=np.int64 if dtype.kind == "i" else np.uint64)
+    if not v.size:
+        return None
+    high, low = np.divmod(v, v.dtype.type(2**32))  # exact sums: each part's sum fits in 64 bits
+    return int(high.sum(dtype=v.dtype)) * 2**32 + int(low.sum(dtype=v.dtype)), v.size
+
+
 def integer_mean_ceiling(values: pd.Series) -> int | None:
     """The smallest integer at or above the mean of *values*, found exactly; ``None`` unless they are integers.
 
@@ -442,15 +455,8 @@ def integer_mean_ceiling(values: pd.Series) -> int | None:
     about 2**50), and float64 cannot hold every integer above 2**53.
     Missing values are skipped.
     """
-    dtype = getattr(values.dtype, "numpy_dtype", values.dtype)
-    if not (isinstance(dtype, np.dtype) and dtype.kind in "iu"):
-        return None
-    v = values.dropna().to_numpy(dtype=np.int64 if dtype.kind == "i" else np.uint64)
-    if not v.size:
-        return None
-    high, low = np.divmod(v, v.dtype.type(2**32))  # exact sums: each part's sum fits in 64 bits
-    total = int(high.sum(dtype=v.dtype)) * 2**32 + int(low.sum(dtype=v.dtype))
-    return -(-total // v.size)
+    found = integer_total(values)
+    return None if found is None else -(-found[0] // found[1])
 
 
 def at_or_above_integer(values: pd.Series, ceiling: int) -> np.ndarray:
@@ -505,28 +511,33 @@ def check_not_reserved(reserved: Sequence[str], **roles: Any) -> None:
                              "for its own columns")
 
 
-def check_distinct(**roles: str | None) -> None:
-    """Raise unless the columns given for different roles, such as ``start`` and ``end``, are different columns.
+def check_distinct(data: pd.DataFrame, /, **roles: str | None) -> None:
+    """Raise unless the columns of *data* given for different roles, such as ``start`` and ``end``, are different.
 
-    Roles given as ``None`` are ignored.
+    Roles given as ``None`` are ignored. ``"g"`` and ``("g", "")`` are one
+    column (see :func:`full_label`).
     """
     seen: dict[Any, str] = {}
     for role, column in roles.items():
         if column is None:
             continue
-        if column in seen:
-            raise ValueError(f"{seen[column]} and {role} must be different columns; both are {column!r}")
-        seen[column] = role
+        key = full_label(data.columns, column)
+        if key in seen:
+            raise ValueError(f"{seen[key]} and {role} must be different columns; both are {column!r}")
+        seen[key] = role
 
 
-def column_list(name: str, columns: Any, distinct: bool = False, allow_none: bool = False) -> list[Any]:
+def column_list(name: str, columns: Any, distinct: bool = False, allow_none: bool = False,
+                data: Any = None) -> list[Any]:
     """*columns* (any iterable of column names) as a list.
 
     A lone string is rejected rather than split into its characters, which
     could silently pick single-letter columns, and so is a ``None`` entry,
     which means "no column" (``allow_none=True`` keeps it, for a list that
     may hold numbers instead of names). With ``distinct=True`` a repeated
-    column is rejected too, rather than used twice.
+    column is rejected too, rather than used twice; with *data*, the frame the
+    columns are in, ``"g"`` and ``("g", "")`` count as one column (see
+    :func:`full_label`).
     """
     if isinstance(columns, str):
         raise TypeError(f"{name} must be a list of column names, not a str; use [{columns!r}] for one column")
@@ -536,10 +547,13 @@ def column_list(name: str, columns: Any, distinct: bool = False, allow_none: boo
         raise TypeError(f"{name} must be a list of column names, got {type(columns).__name__}") from None
     if not allow_none and any(c is None for c in columns):
         raise ValueError(f"{name} contains None, which names no column; give column names only")
-    may_repeat = _maybe_repeated(columns) if distinct else None
-    repeated = [c for i, c in enumerate(columns) if may_repeat(c) and c in columns[:i]] if distinct else []
-    if repeated:
-        raise ValueError(f"{name} repeats column(s): {list(dict.fromkeys(repeated))}")
+    if distinct:
+        keys = [full_label(getattr(data, "columns", None), c) for c in columns]
+        may_repeat = _maybe_repeated(keys)
+        repeated = [c for i, (c, key) in enumerate(zip(columns, keys, strict=True))
+                    if may_repeat(key) and key in keys[:i]]
+        if repeated:
+            raise ValueError(f"{name} repeats column(s): {list(dict.fromkeys(repeated))}")
     return columns
 
 
@@ -1351,6 +1365,21 @@ def level_label(value: Any) -> str:
         if wall == wall.normalize():
             return value.strftime("%Y-%m-%d")
     return str(value).translate(_CONTROL)
+
+
+def column_label(label: Any) -> str:
+    """:func:`level_label` of a column's name, without the empty last levels of a MultiIndex label.
+
+    A column ``("g", "")``, as reset_index leaves it, reads ``g`` whether the
+    caller names it ``"g"`` or ``("g", "")``. A level of a category is not a
+    column's name: its text comes from level_label or group_label.
+    """
+    if isinstance(label, tuple):
+        while len(label) > 1 and isinstance(label[-1], str) and label[-1] == "":
+            label = label[:-1]
+        if len(label) == 1:
+            label = label[0]
+    return level_label(label)
 
 
 def abbreviate_axes(*axes: Axis) -> None:

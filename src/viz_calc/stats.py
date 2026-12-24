@@ -10,7 +10,9 @@ page of the documentation.
 Samples are lists, arrays or pandas Series of real numbers, with ``None``,
 ``nan`` or ``pd.NA`` for a missing value; a generator or another iterable is
 read into a list. A lone string is rejected rather than read as a number, and
-so are complex values, whose imaginary part would otherwise be dropped.
+so are complex values, whose imaginary part would otherwise be dropped, and
+dates and durations, which would be read as counts of nanoseconds or another
+unit that depends on the pandas version.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ import inspect
 import math
 import numbers
 from collections.abc import Callable, Iterable, Mapping, MappingView, Sequence
+from datetime import date, time, timedelta
 from functools import lru_cache
 from typing import Any, Literal
 
@@ -58,12 +61,31 @@ __all__ = [
 ]
 
 
+#: Dates, times of day and durations; Timestamp and Timedelta are subclasses of datetime (a date) and timedelta.
+_TEMPORAL = (date, time, timedelta, pd.Period, np.datetime64, np.timedelta64)
+
+
+def _is_temporal(x: Any) -> bool:
+    """Whether *x*, an array or a pandas object, holds a date, a time of day or a duration.
+
+    Its dtype decides, so a datetime column with only missing values counts.
+    Among objects ``pd.NaT`` is a missing value like ``None``.
+    """
+    if isinstance(x, pd.DataFrame):
+        return any(_is_temporal(x.iloc[:, i]) for i in range(x.shape[1]))
+    dtype = getattr(x.dtype, "categories", x).dtype  # a Categorical by its categories
+    if not (isinstance(dtype, np.dtype) and dtype.kind == "O"):
+        return issubclass(dtype.type, _TEMPORAL)
+    return any(isinstance(v, _TEMPORAL) and v is not pd.NaT for v in np.asarray(x, dtype=object).flat)
+
+
 def _as_float(x: Any, name: str = "values") -> np.ndarray:
     """*x* as a float array, with missing values (``None``, ``nan``, ``pd.NA``) as ``nan``.
 
     Text is rejected rather than read as a number (``"123"`` is not the value
     123), and so are complex numbers, whose imaginary part a cast to float
-    would drop; the errors name the argument *name*. An iterable that is
+    would drop, and dates and durations, which it would turn into counts of
+    a unit that depends on their dtype; the errors name the argument *name*. An iterable that is
     neither a sequence nor array-like, such as a generator or
     ``dict.values()``, is read into a list first.
     """
@@ -73,7 +95,11 @@ def _as_float(x: Any, name: str = "values") -> np.ndarray:
         x = list(x)
     if np.iscomplexobj(x):
         raise TypeError(f"{name} must be real numbers, not complex")
-    if isinstance(x, (pd.Series, pd.Index, pd.DataFrame, pd.api.extensions.ExtensionArray)):
+    is_pandas = isinstance(x, (pd.Series, pd.Index, pd.DataFrame, pd.api.extensions.ExtensionArray))
+    if _is_temporal(x if is_pandas else np.asarray(x)):
+        raise TypeError(f"{name} must be numbers, not dates or durations; convert them first, such as a duration to "
+                        "seconds with total_seconds()")
+    if is_pandas:
         # np.asarray(x, dtype=float) raises for nullable dtypes holding pd.NA on pandas 2.0
         return x.to_numpy(dtype=float, na_value=np.nan)
     try:

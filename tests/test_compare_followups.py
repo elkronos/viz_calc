@@ -23,9 +23,9 @@ def small():
 
 
 def test_check_distinct_names_both_roles_and_ignores_none():
-    check_distinct(x="a", y="b", label=None, other=None)
+    check_distinct(pd.DataFrame(), x="a", y="b", label=None, other=None)
     with pytest.raises(ValueError, match="x and label must be different columns; both are 'a'"):
-        check_distinct(x="a", y="b", label="a")
+        check_distinct(pd.DataFrame(), x="a", y="b", label="a")
 
 
 @pytest.mark.parametrize("call, message", [

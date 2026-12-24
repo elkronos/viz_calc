@@ -31,6 +31,7 @@ from ._core import (
     check_range,
     check_seed,
     cleanup_on_error,
+    column_label,
     foreground,
     get_ax,
     group_label,
@@ -153,8 +154,8 @@ def histogram(
     Gebiete*, 57, 453–476.
     """
     check_dataframe(data, [x, hue, facet])
-    check_distinct(x=x, hue=hue)
-    check_distinct(x=x, facet=facet)  # hue and facet may share a column
+    check_distinct(data, x=x, hue=hue)
+    check_distinct(data, x=x, facet=facet)  # hue and facet may share a column
     check_numeric(data, x)
     check_finite(data, x)
     check_has_values(data, x)
@@ -239,20 +240,20 @@ def histogram(
             bars.append(pd.DataFrame({"facet": [f] * len(counts), "hue": [h] * len(counts), "bin_left": edges[:-1],
                                       "bin_right": edges[1:], "count": counts, "height": heights}))
         if facet is not None:
-            ax.set_title(f"{level_label(facet)} = {group_label(f)}", fontsize="medium", loc="left")
+            ax.set_title(f"{column_label(facet)} = {group_label(f)}", fontsize="medium", loc="left")
         ax.spines[["top", "right"]].set_visible(False)
     for ax in list(axes.flat)[len(facets):]:
         ax.set_visible(False)
     for ax in axes.flat:
         abbreviate_axes(ax.xaxis, ax.yaxis)
     for ax in axes[-1]:
-        ax.set_xlabel(level_label(x))
+        ax.set_xlabel(column_label(x))
     for ax in axes[:, 0]:
         ax.set_ylabel({"count": "Count", "density": "Density", "percent": "Percent"}[stat])
     if hue is not None:
-        axes.flat[0].legend(title=level_label(hue), frameon=False)
+        axes.flat[0].legend(title=column_label(hue), frameon=False)
     note = f"; {outside} value{'s' if outside > 1 else ''} outside the bins not shown" if outside else ""
-    fig.suptitle(f"Distribution of {level_label(x)}  (bins: {rule}, width ≈ {np.mean(width):.3g}{note})", x=0.01, ha="left")
+    fig.suptitle(f"Distribution of {column_label(x)}  (bins: {rule}, width ≈ {np.mean(width):.3g}{note})", x=0.01, ha="left")
     fig.tight_layout()
     unused = [c for c, used in (("facet", facet), ("hue", hue)) if used is None]
     table = pd.DataFrame(rows).drop(columns=unused)
@@ -294,7 +295,7 @@ def ridgeplot(
         "(missing)" row is grey.
     """
     check_dataframe(data, [x, group])
-    check_distinct(x=x, group=group)
+    check_distinct(data, x=x, group=group)
     check_not_reserved(_SUMMARY, group=group)
     check_numeric(data, x)
     check_finite(data, x)
@@ -327,8 +328,8 @@ def ridgeplot(
         rows.append({group: g, **_describe(s)})
     ax.set_yticks([(len(groups) - 1 - i) * step for i in range(len(groups))], [group_label(g) for g in groups])
     abbreviate_axes(ax.xaxis)
-    ax.set_xlabel(level_label(x))
-    ax.set_ylabel(level_label(group))
+    ax.set_xlabel(column_label(x))
+    ax.set_ylabel(column_label(group))
     ax.spines[["top", "right", "left"]].set_visible(False)
     ax.tick_params(axis="y", length=0)
     return VizResult(fig, ax, pd.DataFrame(rows))
@@ -366,7 +367,7 @@ def raincloud(
     visualization. *Wellcome Open Research*, 4, 63.
     """
     check_dataframe(data, [x, y])
-    check_distinct(x=x, y=y)
+    check_distinct(data, x=x, y=y)
     check_not_reserved(_SUMMARY, x=x)
     check_numeric(data, y)
     check_finite(data, y)
@@ -401,7 +402,7 @@ def raincloud(
         rows.append({x: g, **_describe(pd.Series(s))})
     ax.set_yticks([len(groups) - 1 - i for i in range(len(groups))], [f"{level_label(g)}\n(n={r['n']})" for g, r in zip(groups, rows, strict=True)])
     abbreviate_axes(ax.xaxis)
-    ax.set_xlabel(level_label(y))
-    ax.set_ylabel(level_label(x))
+    ax.set_xlabel(column_label(y))
+    ax.set_ylabel(column_label(x))
     ax.spines[["top", "right"]].set_visible(False)
     return VizResult(fig, ax, pd.DataFrame(rows), {"dropped_missing_group": int(data[x].isna().sum())})

@@ -412,7 +412,7 @@ def network_map(
     """
     nx = require("networkx", "network")
     check_dataframe(data, [source, target, weight])
-    check_distinct(source=source, target=target, weight=weight)
+    check_distinct(data, source=source, target=target, weight=weight)
     check_choice("size_by", size_by, ["degree", "strength", "betweenness"])
     check_seed(seed, generators=False)  # networkx takes an int below 2**32
     if interactive and ax is not None:
@@ -646,7 +646,7 @@ def sankey(
     if pd.api.types.is_complex_dtype(data[value]):
         raise TypeError(f"flow values in {value!r} must be real numbers, not complex")
     check_numeric(data, value)
-    check_distinct(source=source, target=target, value=value)
+    check_distinct(data, source=source, target=target, value=value)
     check_has_values(data, source, target, value)
     for column in (source, target):
         missing = int(data[column].isna().sum())

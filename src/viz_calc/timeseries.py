@@ -39,6 +39,7 @@ from ._core import (
     check_numeric,
     check_range,
     cleanup_on_error,
+    column_label,
     column_list,
     foreground,
     get_ax,
@@ -541,7 +542,7 @@ def period_bars(
         ax.plot(mids, agg["trend"], color=OKABE_ITO[5], lw=2, label=f"{trend_window}-{freq} moving average")
     _date_axis(ax)
     ax.yaxis.set_major_formatter(AbbrevFormatter())
-    ax.set_ylabel(f"{stat} of {level_label(value)}")
+    ax.set_ylabel(f"{stat} of {column_label(value)}")
     ax.legend(frameon=False, loc="upper left")
     ax.spines[["top", "right"]].set_visible(False)
     table = agg.rename_axis("period").reset_index()
@@ -607,7 +608,9 @@ def timeseries_fill(
         names = list(labels) if isinstance(labels, Iterable) and not isinstance(labels, str) else [labels]
     if len(names) != 2:
         raise ValueError(f"labels must be a list of two names, one per series, got {_plain(labels)!r}")
-    if any(pd.api.types.is_scalar(n) and pd.isna(n) for n in names) or str(names[0]) == str(names[1]):
+    # as the legend shows them: ("a", "") reads a
+    shown = [str(n) for n in names] if labels is not None else [legend_label(column_label(c)) for c in names]
+    if any(pd.api.types.is_scalar(n) and pd.isna(n) for n in names) or shown[0] == shown[1]:
         if labels is None:
             raise ValueError(f"the series {_plain(a)!r} and {_plain(b)!r} need two different names, so the legend "
                              "and the table's leader column tell them apart; pass them as labels")
@@ -645,7 +648,6 @@ def timeseries_fill(
     ya = d[a].to_numpy(dtype=float, na_value=np.nan)  # nullable dtypes with NA on pandas 2.0
     yb = d[b].to_numpy(dtype=float, na_value=np.nan)
     fig, ax = get_ax(ax, figsize=(10, 4.5))
-    shown = [str(n) for n in names] if labels is not None else [legend_label(a), legend_label(b)]  # a tuple is one name
     ax.plot(x, ya, color=colors[0], lw=1.8, label=shown[0])
     ax.plot(x, yb, color=colors[1], lw=1.8, label=shown[1])
     ax.fill_between(x, ya, yb, where=ya >= yb, interpolate=True, color=colors[0], alpha=alpha, lw=0)
@@ -654,7 +656,7 @@ def timeseries_fill(
         ax.xaxis_date(tz)  # a date axis in the data's zone, as plotting the values themselves gives
     if pd.api.types.is_datetime64_any_dtype(t):
         _date_axis(ax, tz=tz)
-    ax.set_xlabel(level_label(time))
+    ax.set_xlabel(column_label(time))
     ax.legend(frameon=False, loc="upper left")
     ax.spines[["top", "right"]].set_visible(False)
     diff = ya - yb
@@ -744,7 +746,7 @@ def calendar_heatmap(
             s.set_visible(False)
         ax.set_ylabel(str(year), rotation=0, ha="right", va="center", fontsize=11, weight="bold")
     fig.colorbar(mesh, ax=axes[:, 0].tolist(), orientation="horizontal", fraction=0.04, pad=0.08,
-                 label=f"{stat}{f' of {level_label(value)}' if value is not None else ''} per day")
+                 label=f"{stat}{f' of {column_label(value)}' if value is not None else ''} per day")
     return VizResult(fig, axes[:, 0], daily.rename("value").rename_axis("date").reset_index())
 
 
@@ -883,7 +885,7 @@ def gantt(
         handles = [Patch(color=c, label=legend_label(g)) for g, c in zip(groups, cols, strict=True)]
         if (codes < 0).any():
             handles.append(Patch(color=NEUTRAL, label="(missing)"))
-        ax.legend(handles=handles, title=level_label(group), frameon=False,
+        ax.legend(handles=handles, title=column_label(group), frameon=False,
                   loc="upper left", bbox_to_anchor=(1.01, 1))
     ax.grid(axis="x", color=foreground(ax, "#eeeeee"))
     ax.set_axisbelow(True)
@@ -1211,11 +1213,11 @@ def animated_bubble(
                     ax.annotate(level_label(text), (px, py), fontsize=7, ha="center", va="center")
         ax.set_xlim(*xlim)
         ax.set_ylim(*ylim)
-        ax.set_xlabel(level_label(x))
-        ax.set_ylabel(level_label(y))
+        ax.set_xlabel(column_label(x))
+        ax.set_ylabel(column_label(y))
         ax.text(0.98, 0.04, stamps[i], transform=ax.transAxes, ha="right", fontsize=22, color=NEUTRAL, alpha=0.5)
         if color is not None:
-            ax.legend(title=level_label(color), frameon=False, loc="upper left", bbox_to_anchor=(1.01, 1))
+            ax.legend(title=column_label(color), frameon=False, loc="upper left", bbox_to_anchor=(1.01, 1))
         ax.spines[["top", "right"]].set_visible(False)
         return ax.collections
 

@@ -647,7 +647,8 @@ COLUMN_FUNCTIONS = [n for n in vc.__all__ if _takes_columns(getattr(vc, n))] + [
 #: The functions whose call by first level failed before they resolved such a name to its full label: pandas raised
 #: (KeyError, "truth value of a Series is ambiguous", "setting an array element with a sequence"), compare_correlations
 #: warned, bullet wrote a Series as a label.
-#: The others drew with the first level and keep the caller's name in their table, info and text.
+#: The others drew with the first level and keep the caller's name in their table and info. Every chart's text gives
+#: the first level.
 RESOLVED = ["dumbbell", "divergent_bar", "compare_correlations", "quadrant_plot", "raincloud", "donut_grid",
             "circular_bar", "funnel", "bullet", "timeseries_fill", "gantt", "duration_plot", "animated_bubble", "pca",
             "pca_plot", "radar", "profile_boxes", "profile_scatters"]
@@ -747,17 +748,16 @@ def test_a_reset_index_column_named_by_its_first_level_works_as_by_its_full_labe
         return
     np.testing.assert_array_equal(first.table.select_dtypes("number").to_numpy(),
                                   full.table.select_dtypes("number").to_numpy())
+    texts = _texts(first)
+    assert texts == _texts(full)
+    assert not any(str(key) in text for key in _FIRST_LEVEL for text in texts)  # "g", never "('g', '')"
     if name in RESOLVED:  # the function runs as with the full label
         _assert_same(first.table, full.table)
         _assert_same(first.info, full.info)
-        assert _texts(first) == _texts(full)
-    else:  # as it drew before: "g" where the full label gives ("g", ""), never "('g', '')"
-        texts = _texts(first)
-        assert not any(str(key) in text for key in _FIRST_LEVEL for text in texts)
+    else:  # the table and info keep the name given
         assert not set(first.table.columns) & set(_FIRST_LEVEL)
         _assert_same(first.table, _by_first_level(full.table))
         _assert_same(first.info, _by_first_level(full.info))
-        assert texts == _by_first_level(_texts(full))
 
 
 # charts outside RESOLVED with their value role also named by a reset key, which RESET_CALLS names by an aggregate
@@ -780,10 +780,41 @@ def test_a_reset_index_value_named_by_its_first_level_keeps_that_name(name):
     first, first_warnings = _recorded(lambda: call(RESET, lambda c: c))
     assert first_warnings <= full_warnings
     texts = _texts(first)
+    assert texts == _texts(full)
     assert not any(str(key) in text for key in _FIRST_LEVEL for text in texts)
     _assert_same(first.table, _by_first_level(full.table))
     _assert_same(first.info, _by_first_level(full.info))
-    assert texts == _by_first_level(_texts(full))
+
+
+@pytest.mark.parametrize("label, text", [
+    (("g", ""), "g"), ("g", "g"), (("a", "b", ""), "('a', 'b')"), (("a", "", "b"), "('a', '', 'b')"),
+    (("", ""), ""), ((2, ""), "2"), ((pd.Timestamp("2024-01-01"), ""), "2024-01-01"), ((), "()"), (("a", 0), "('a', 0)"),
+])
+def test_a_column_label_is_drawn_without_its_empty_last_levels(label, text):
+    assert _core.column_label(label) == text
+
+
+def test_a_category_level_that_ends_in_an_empty_text_is_drawn_whole():
+    # only a column's name is shortened: the levels ("a", "") and ("a",) of a column are two groups
+    d = pd.DataFrame({"g": [("a", ""), ("b", "x")] * 3, "v": np.arange(6.0)})
+    assert [t.get_text() for t in vc.benchmark_bar(d, x="g", y="v").axes.get_xticklabels()] == ["('a', '')", "('b', 'x')"]
+
+
+@pytest.mark.parametrize("call, message", [
+    (lambda d: vc.correlogram(d, columns=["n", ("n", ""), _V]), "columns repeats column"),
+    (lambda d: vc.compare_correlations(d, group="h", columns=["n", ("n", ""), _V]), "columns repeats column"),
+    (lambda d: vc.likert(d, items=["g", ("g", "")], levels=["a", "b", "c"]), "items repeats column"),
+    (lambda d: vc.profile_bars(d, columns=[("g", ""), "g"]), "columns repeats column"),
+    (lambda d: vc.stacked_percentages(d, group="g", category=("g", "")), "group and category must be different"),
+    (lambda d: vc.histogram(d, x="n", hue=("n", "")), "x and hue must be different"),
+    (lambda d: vc.waffle(d, category="n", value=("n", "")), "category and value must be different"),
+    (lambda d: vc.lollipop(d, x=("n", ""), y="n"), "x and y must be different"),
+], ids=["correlogram", "compare_correlations", "likert", "profile_bars", "stacked_percentages", "histogram", "waffle",
+        "lollipop"])
+def test_a_column_given_by_both_its_names_is_one_column(call, message):
+    # correlogram drew "n" against ("n", "") as two variables with r = 1
+    with pytest.raises(ValueError, match=message):
+        call(RESET)
 
 
 def _full_label_wrapped(func):
@@ -1520,6 +1551,29 @@ def test_integer_mean_ceiling_is_none_without_integers():
     for values in (pd.Series([], dtype="int64"), pd.Series(pd.array([None, None], dtype="Int64")),
                    pd.Series([1.5, 2.0]), pd.Series([True, False])):
         assert _core.integer_mean_ceiling(values) is None
+
+
+@pytest.mark.parametrize("dtype", ["int64", "Int64", "uint64"])
+def test_benchmark_bar_compares_integer_means_with_the_overall_mean_exactly(dtype):
+    # the overall mean is 2**60 + 1; the rounding tolerance there spans over 1000 units, so every group read "above"
+    d = pd.DataFrame({"g": list("aabbcc"), "v": pd.array([2**60 + i for i in (0, 0, 1, 1, 2, 2)], dtype=dtype)})
+    status = vc.benchmark_bar(d, "g", "v", classify="mean", order=["a", "b", "c"]).table["status"]
+    assert status.tolist() == ["below", "above", "above"]
+
+
+def test_benchmark_bar_handles_missing_and_empty_groups_of_integers():
+    d = pd.DataFrame({"g": pd.Categorical(list("aabbc"), categories=list("abcd")),
+                      "v": pd.array([1, None, 3, 4, None], dtype="Int64")})
+    table = vc.benchmark_bar(d, "g", "v", classify="mean").table.set_index("g")["status"]
+    assert table[["a", "b", "c"]].tolist() == ["below", "above", "no data"]
+
+
+@pytest.mark.parametrize("threshold", [5 / 3, "median"])
+def test_benchmark_bar_keeps_the_rounding_tolerance_for_other_thresholds(threshold):
+    # 5 / 3 is a float just above the exact mean of 1, 2 and 2, which counts as equal to it
+    d = pd.DataFrame({"g": list("aaabbb"), "v": [1, 2, 2, 1, 2, 2]})
+    status = vc.benchmark_bar(d, "g", "v", threshold=threshold, classify="mean").table["status"]
+    assert set(status) == ({"above"} if threshold != "median" else {"below"})
 
 
 @pytest.mark.parametrize("dtype", ["int64", "Int64"])

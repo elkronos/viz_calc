@@ -105,6 +105,14 @@
   parts on NumPy 1.24. The numeric columns that `correlogram`,
   `compare_correlations`, `donut_grid`, `profile_boxes` and `profile_scatters`
   pick by default leave complex columns out.
+- The `viz_calc.stats` functions reject dates and durations with a `TypeError`
+  that names the argument. A datetime or timedelta column was read as counts of
+  its unit: `mean_ci` of dates in 2024 gave a mean of 1.7e15 on pandas 3 and
+  1.7e18 on pandas 2. Pass numbers, such as `durations.dt.total_seconds()`.
+  `pd.NaT` among numbers still counts as missing.
+- `upset(max_intersections=None)` gives a `UserWarning` before it draws more
+  than 200 intersections, with their number and the width of the figure (1,023
+  intersections make it 463 inches wide).
 - The `viz_calc.stats` functions reject complex values with a `TypeError`
   instead of dropping the imaginary part with a `ComplexWarning`
   (`mean_ci(np.array([1+2j, 3, 4+1j]))` gave a mean of 2.67), and a lone string
@@ -275,7 +283,9 @@
   two equal series. On the bundled datasets the `lollipop` and `radar` means
   move by one ulp (at most 7.1e-15) on pandas 3 and in a few cells on pandas
   2.0, and `radar`'s scaled values by at most 1.1e-15; every other table is
-  unchanged.
+  unchanged. Exact means take longer: on one million rows `lollipop` takes 0.3 s
+  instead of 0.1 s and `radar` with three metrics 0.85 s instead of 0.23 s; on
+  10,000 rows `lollipop` takes 42 ms instead of 35 ms.
 - A sum of finite values beyond the largest float raises a `ValueError` naming
   the column (`the 'v' values of 'x' add up to more than the largest float`) in
   `waffle`, `divergent_bar`, `lollipop(stat="sum")`, `sankey`, `nested_pie`,
@@ -519,7 +529,9 @@
   or above their mean 2⁵⁰ + 1, and for int64 values from 2⁵³ to 2⁵³ + 30 it
   counted every value at or above the mean and `quadrant_plot` raised "every
   point of 'v' is on one side of its mean". Integer columns, nullable and
-  unsigned ones too, are now compared with their mean exactly. `quadrant_plot`
+  unsigned ones too, are now compared with their mean exactly.
+  `benchmark_bar(threshold="mean", classify="mean")` compares the group means of
+  an integer column with the overall mean exactly too. `quadrant_plot`
   raises a `ValueError` that says to subtract an offset first when float64
   stores a column's different integers as one number, such as the int64 values
   2⁶² + 0 to 15, which it drew as an empty chart.
@@ -745,7 +757,12 @@
   whose other levels are empty, such as `("g", "")` from `reset_index`, can be
   named by its first level in every chart, also next to full tuples, where
   several charts failed inside pandas with a `KeyError` or `ValueError`, let a
-  pandas warning through or wrote a Series as a label.
+  pandas warning through or wrote a Series as a label. Titles, axis labels and
+  legends show such a column as `g`, whichever name the call gives, where they
+  showed `('g', '')` for the full label.
+- `"g"` and `("g", "")` in one call count as one column. `correlogram` drew the
+  two as separate variables with r = 1, and `likert`, `profile_bars` and the
+  checks for one column in two roles let them through.
 - `None` in a list of columns (`profile_boxes(categorical=[None])`,
   `correlogram(columns=[...])`, `pca(features=[...])`, ...) raises a
   `ValueError` that says it names no column, instead of a pandas `KeyError`
