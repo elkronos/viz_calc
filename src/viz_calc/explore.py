@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterable, Sequence
 from io import BytesIO
 from itertools import combinations
-from typing import Any
+from typing import IO, Any
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -18,17 +19,22 @@ from ._core import (
     VizResult,
     category_order,
     check_choice,
+    check_color,
     check_count,
     check_dataframe,
     check_finite,
+    check_has_values,
     check_numeric,
     check_range,
     cleanup_on_error,
+    column_items,
     column_list,
+    is_number_column,
     level_label,
     level_mask,
     require,
     select_columns,
+    with_full_labels,
 )
 
 __all__ = ["profile_bars", "profile_boxes", "profile_scatters", "to_pptx"]
@@ -37,11 +43,10 @@ __all__ = ["profile_bars", "profile_boxes", "profile_scatters", "to_pptx"]
 def _split(data: pd.DataFrame, max_levels: int) -> tuple[list[str], list[str]]:
     """Columns treated as categorical (few levels) and as continuous numeric; empty columns are neither."""
     cat, num = [], []
-    for c in data.columns:
-        s = data[c]
+    for c, s in column_items(data):
         if not s.notna().any():
             continue
-        is_num = pd.api.types.is_numeric_dtype(s) and not pd.api.types.is_bool_dtype(s)
+        is_num = is_number_column(s)
         if is_num and s.nunique() > max_levels:
             num.append(c)
         elif s.nunique() <= max_levels:
@@ -54,7 +59,9 @@ def _pages(n: int, per_page: int, ncols: int):
         count = min(per_page, n - start)
         nc = min(ncols, count)
         nr = int(np.ceil(count / nc))
-        fig, axes = plt.subplots(nr, nc, figsize=(4 * nc, 3.2 * nr), squeeze=False)
+        # layout="none": the profile functions lay each page out with tight_layout, which warns if rcParams
+        # gave the figure constrained layout
+        fig, axes = plt.subplots(nr, nc, figsize=(4 * nc, 3.2 * nr), squeeze=False, layout="none")
         for ax in axes.flat[count:]:
             ax.set_visible(False)
         yield start, fig, list(axes.flat[:count])
@@ -96,8 +103,11 @@ def profile_bars(
     check_count("max_levels", max_levels)
     check_count("per_page", per_page)
     check_count("ncols", ncols)
+    if color is not None:  # None leaves the colour to Matplotlib
+        check_color("color", color)
     if cols is None:
-        cols = [c for c in data.columns if data[c].nunique() <= max_levels]
+        cols = [c for c, s in column_items(data) if s.nunique() <= max_levels]
+        check_dataframe(data, cols)  # a column picked by default may have a repeated label
     if not cols:
         raise ValueError(f"no columns with at most {max_levels} distinct values")
     figs, rows = [], []
@@ -124,6 +134,7 @@ def profile_bars(
 
 
 @cleanup_on_error
+@with_full_labels(lists=("categorical", "numeric"))
 def profile_boxes(
     data: pd.DataFrame,
     max_levels: int = 10,
@@ -195,6 +206,7 @@ def profile_boxes(
 
 
 @cleanup_on_error
+@with_full_labels(lists=("columns",))
 def profile_scatters(
     data: pd.DataFrame,
     columns: Sequence[str] | None = None,
@@ -217,18 +229,20 @@ def profile_scatters(
     :func:`viz_calc.stats.correlation_test`), so a tiny pair does not get a
     near-zero p-value from the large-sample approximation. Large data are
     subsampled to *max_points* points per panel for drawing only (statistics
-    use all rows).
+    use all rows). A pair with no complete rows gets ``n=0`` and an empty
+    panel saying so.
     """
     columns = None if columns is None else column_list("columns", columns, distinct=True)
     check_dataframe(data, columns or [])
+    check_has_values(data, *(columns or []))
     check_choice("method", method, ["pearson", "spearman"])
     check_choice("p_adjust", p_adjust, ["holm", "fdr_bh", "bonferroni", "none"])
     for name, value in (("per_page", per_page), ("ncols", ncols), ("max_points", max_points)):
         check_count(name, value)
     check_count("min_levels", min_levels, minimum=0)
     if columns is None:
-        columns = [c for c in data.columns if pd.api.types.is_numeric_dtype(data[c])
-                   and not pd.api.types.is_bool_dtype(data[c]) and data[c].nunique() >= min_levels]
+        columns = [c for c, s in column_items(data) if is_number_column(s) and s.nunique() >= min_levels]
+        check_dataframe(data, columns)  # a column picked by default may have a repeated label
     check_numeric(data, *columns)
     check_finite(data, *columns)
     pairs = list(combinations(columns, 2))
@@ -250,19 +264,27 @@ def profile_scatters(
             xs, ys = d[r.x].to_numpy(dtype=float), d[r.y].to_numpy(dtype=float)
             ax.scatter(xs, ys, s=6, alpha=0.5, color=OKABE_ITO[0], lw=0)
             if fit and len(d) > 2 and np.ptp(xs) > 0:
-                slope, icpt = np.polyfit(xs, ys, 1)
+                # Centred on the midrange, which cannot overflow, so that a large offset such as 2**53 + 0..15 does not
+                # make the fit rank-deficient
+                cx, cy = xs.min() / 2 + xs.max() / 2, ys.min() / 2 + ys.max() / 2
+                slope, icpt = np.polyfit(xs - cx, ys - cy, 1)
                 gx = np.linspace(xs.min(), xs.max(), 20)
-                ax.plot(gx, icpt + slope * gx, color=OKABE_ITO[5], lw=1.2)
+                ax.plot(gx, cy + icpt + slope * (gx - cx), color=OKABE_ITO[5], lw=1.2)
             ax.set_xlabel(r.x, fontsize=8)
             ax.set_ylabel(r.y, fontsize=8)
-            ax.set_title(f"r={r.r:.2f}, p_adj={r.p_adjusted:.2g}", fontsize="small", loc="left")
+            if r.n == 0:
+                ax.text(0.5, 0.5, "no complete rows", transform=ax.transAxes, ha="center", va="center", color=NEUTRAL)
+                ax.set_title("n=0", fontsize="small", loc="left")
+            else:
+                ax.set_title(f"r={r.r:.2f}, p_adj={r.p_adjusted:.2g}", fontsize="small", loc="left")
             ax.spines[["top", "right"]].set_visible(False)
         fig.tight_layout()
         figs.append(fig)
     return VizResult(figs, None, table, {"method": method, "p_adjust": p_adjust})
 
 
-def to_pptx(figures: Any, path: str, titles: Iterable[str] | None = None, dpi: int = 200) -> str:
+def to_pptx(figures: Any, path: str | os.PathLike[str] | IO[bytes], titles: Iterable[Any] | None = None,
+            dpi: int = 200) -> str | IO[bytes]:
     """Write figures (or :class:`VizResult` objects) to a PowerPoint file, one per slide.
 
     Requires ``python-pptx``, installed with the ``pptx`` extra (see the
@@ -270,13 +292,25 @@ def to_pptx(figures: Any, path: str, titles: Iterable[str] | None = None, dpi: i
     13.33 × 7.5 inch (16:9) slide while keeping their aspect ratio.
 
     *figures* is one figure or result, or any iterable of them. *titles*
-    gives one title per item in *figures*; a single string is the title of
-    the first item. A multi-page result (such
-    as the ``profile_*`` functions return) puts one page per slide, and each
-    slide gets the item's title with a page counter, e.g. ``"Counts (2/3)"``.
-    Only Matplotlib figures are supported; save Plotly figures with
-    ``figure.write_image`` or ``VizResult.save``.
+    gives one title per item in *figures*, and no more; a single string is
+    the title of the first item. A title that is not a string, such as a
+    year, is shown as ``str(title)``, and ``None`` or ``""`` gives a slide
+    without a title. Every line of a title is set in 24 pt. A multi-page
+    result (such as the ``profile_*`` functions return) puts one page per
+    slide, and each slide gets the item's title with a page counter, e.g.
+    ``"Counts (2/3)"``. Only Matplotlib figures are supported; save Plotly
+    figures with ``figure.write_image`` or ``VizResult.save``.
+
+    *path* is a file path, returned as a string, or a binary file-like
+    object such as ``io.BytesIO``, returned as given. A *dpi* too low for
+    the figure's text to be drawn raises ``ValueError``, and so does one
+    that makes an image of more pixels than Pillow opens (twice
+    ``PIL.Image.MAX_IMAGE_PIXELS``); python-pptx reads the image with
+    Pillow.
     """
+    import struct
+    import warnings
+
     dpi = check_range("dpi", dpi, 1, np.inf, include_high=False)
     pptx = require("pptx", "pptx")
     from PIL import Image
@@ -285,11 +319,14 @@ def to_pptx(figures: Any, path: str, titles: Iterable[str] | None = None, dpi: i
     single = isinstance(figures, VizResult) or hasattr(figures, "savefig") or not isinstance(figures, Iterable)
     items = [figures] if single else list(figures)
     titles = [titles] if isinstance(titles, str) else list(titles) if titles is not None else []
+    if len(titles) > len(items):
+        raise ValueError(f"to_pptx got {len(titles)} titles for {len(items)} item(s); give at most one title per "
+                         "item (a multi-page result takes one title, and its slides are numbered)")
     slides = []  # (figure, title) pairs
     for i, it in enumerate(items):
-        fig = it.figure if isinstance(it, VizResult) else it
+        fig = (it if isinstance(it, VizResult) else VizResult(it)).figure  # a SubFigure becomes its whole figure
         pages = fig if isinstance(fig, list) else [fig]
-        title = titles[i] if i < len(titles) else None
+        title = None if i >= len(titles) or titles[i] is None else str(titles[i])
         for k, page in enumerate(pages, start=1):
             if not hasattr(page, "savefig"):
                 raise TypeError("to_pptx supports Matplotlib figures only; save Plotly figures with write_image")
@@ -301,16 +338,30 @@ def to_pptx(figures: Any, path: str, titles: Iterable[str] | None = None, dpi: i
         top = 0.3
         if title:
             box = slide.shapes.add_textbox(Inches(0.5), Inches(0.2), Inches(12.3), Inches(0.7))
-            box.text_frame.text = title
-            box.text_frame.paragraphs[0].runs[0].font.size = Pt(24)
+            box.text_frame.text = title  # each line of the title is a paragraph
+            for paragraph in box.text_frame.paragraphs:
+                for run in paragraph.runs:
+                    run.font.size = Pt(24)
             top = 1.0
         buf = BytesIO()
-        fig.savefig(buf, format="png", dpi=dpi, bbox_inches="tight")
-        buf.seek(0)
-        px_w, px_h = Image.open(buf).size  # the tight bbox changes the size, so measure the saved image
+        try:
+            fig.savefig(buf, format="png", dpi=dpi, bbox_inches="tight")
+        except RuntimeError as exc:
+            if "ppem" not in str(exc):  # FreeType cannot size a font to less than about a pixel
+                raise
+            raise ValueError(f"dpi={dpi:g} is too low to draw the text of this figure; use a higher dpi") from exc
+        # The tight bbox changes the size, so read it from the saved image's header (its IHDR chunk).
+        px_w, px_h = struct.unpack(">II", buf.getbuffer()[16:24])
+        limit = Image.MAX_IMAGE_PIXELS
+        if limit and px_w * px_h > 2 * limit:
+            raise ValueError(f"dpi={dpi:g} makes a {px_w} x {px_h} pixel image, more than the {2 * limit:,} pixels "
+                             "Pillow opens (python-pptx reads the image with it); use a lower dpi")
         buf.seek(0)
         w, h = px_w / dpi, px_h / dpi
         scale = min(12.3 / w, (7.5 - top - 0.3) / h)
-        slide.shapes.add_picture(buf, Inches((13.333 - w * scale) / 2), Inches(top), Inches(w * scale), Inches(h * scale))
+        with warnings.catch_warnings():  # Pillow's warning about large images is for images from elsewhere
+            warnings.simplefilter("ignore", Image.DecompressionBombWarning)
+            slide.shapes.add_picture(buf, Inches((13.333 - w * scale) / 2), Inches(top), Inches(w * scale),
+                                     Inches(h * scale))
     prs.save(path)
-    return str(path)
+    return str(path) if isinstance(path, (str, os.PathLike)) else path

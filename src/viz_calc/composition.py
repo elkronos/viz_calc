@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import numbers
 from collections.abc import Iterable, Mapping, Sequence
+from decimal import Decimal
 from typing import Any, Literal
 
 import matplotlib.pyplot as plt
@@ -25,28 +26,36 @@ from ._core import (
     abbreviate,
     center_labels,
     check_choice,
+    check_color,
+    check_count,
     check_dataframe,
     check_distinct,
     check_finite,
     check_has_values,
     check_not_reserved,
     check_numeric,
+    check_unique_labels,
     cleanup_on_error,
+    column_items,
     column_list,
     foreground,
     get_ax,
     group_key,
     group_label,
     group_mask,
+    is_number_column,
     level_codes,
     level_label,
     level_mask,
     level_percent,
+    new_column,
     palette,
+    plain_index,
     safe_sum,
     select_columns,
     slot_colors,
     text_color,
+    with_full_labels,
     with_missing,
 )
 from ._core import (
@@ -57,17 +66,18 @@ __all__ = ["waffle", "percent_grid", "stacked_percentages", "donut_grid", "neste
            "waterfall", "funnel", "bullet", "upset"]
 
 
-def _check_count(name: str, value: Any, minimum: int = 1) -> None:
-    """Raise unless *value* is an integer of at least *minimum* (a grid size, a gap)."""
-    if isinstance(value, bool) or not isinstance(value, (int, np.integer)) or value < minimum:
-        raise ValueError(f"{name} must be an integer >= {minimum}, got {value!r}")
+def _check_real(name: str, value: Any, minimum: float = -math.inf) -> float:
+    """*value* as a float, after checking it is a finite number of at least *minimum* (a label threshold, a radius).
 
-
-def _check_real(name: str, value: Any, minimum: float = -math.inf) -> None:
-    """Raise unless *value* is a finite number of at least *minimum* (a label threshold, a radius)."""
-    if isinstance(value, bool) or not isinstance(value, numbers.Real) or not minimum <= value < math.inf:
+    A ``Fraction`` or a ``Decimal`` is accepted, as in :func:`check_range`, and
+    comes back as a float that Matplotlib can use.
+    """
+    real = isinstance(value, (numbers.Real, Decimal)) and not isinstance(value, (bool, np.bool_))
+    number = float(value) if real else math.nan
+    if not minimum <= number < math.inf:
         at_least = f" >= {minimum:g}" if minimum > -math.inf else ""
         raise ValueError(f"{name} must be a finite number{at_least}, got {value!r}")
+    return number
 
 
 def _missing_rows(data: pd.DataFrame, columns: Sequence[str], label: str | None = None) -> list[Any]:
@@ -115,8 +125,8 @@ def waffle(
     check_dataframe(data, [category, value])
     check_distinct(category=category, value=value)
     check_not_reserved(["value", "percent", "tiles"], category=category)
-    _check_count("rows", rows)
-    _check_count("columns", columns)
+    check_count("rows", rows)
+    check_count("columns", columns)
     check_has_values(data, category, value)
     totals = _aggregate(data, category, value)
     unknown = data[category].isna()  # rows without a category still count towards the total
@@ -207,7 +217,7 @@ def percent_grid(
     """
     check_dataframe(data, [column, facet])
     check_distinct(column=column, facet=facet)
-    _check_count("col_wrap", col_wrap)
+    check_count("col_wrap", col_wrap)
     st._check_level(level)
     colors = slot_colors(colors, ("success", "other"))
     check_has_values(data, column)
@@ -225,7 +235,8 @@ def percent_grid(
     facets = with_missing(_levels(data[facet], facet_order), data[facet]) if facet is not None else [None]
     ncol = min(col_wrap, len(facets))
     nrow = int(np.ceil(len(facets) / ncol))
-    fig, axes = plt.subplots(nrow, ncol, figsize=(3.2 * ncol, 3.6 * nrow), squeeze=False)
+    # layout="none": tight_layout below lays it out, and it warns if rcParams gave the figure constrained layout
+    fig, axes = plt.subplots(nrow, ncol, figsize=(3.2 * ncol, 3.6 * nrow), squeeze=False, layout="none")
     rows = []
     for ax, f in zip(axes.flat, facets):
         s = (data if facet is None else data[group_mask(data[facet], f)])[column].dropna()
@@ -283,26 +294,33 @@ def stacked_percentages(
     scale. A group with no non-missing answers is drawn empty, with ``n=0``
     and ``nan`` percentages in the table.
 
-    ``category_order_`` is a deprecated alias of *category_order*.
+    ``category_order_`` is a deprecated alias of *category_order*; passing
+    both raises ``TypeError``.
     """
     if category_order_ is not None:
         import warnings
 
+        if category_order is not None:
+            raise TypeError("give category_order only; category_order_ is its deprecated alias")
         # stacklevel 3: past cleanup_on_error's wrapper to the caller's line
         warnings.warn("category_order_ is deprecated; use category_order", FutureWarning, stacklevel=3)
-        category_order = category_order if category_order is not None else category_order_
+        category_order = category_order_
     check_dataframe(data, [group, category])
     if group == category:
         raise ValueError(f"group and category must be different columns; both are {group!r}")
     reserved = [c for c in (group, category) if c in ("n", "percent")]
     if reserved:
         raise ValueError(f"rename column(s) {reserved}: 'n' and 'percent' are the names of the output columns")
-    _check_real("min_label", min_label)
+    min_label = _check_real("min_label", min_label)
     groups = with_missing(_levels(data[group], group_order), data[group])
     cats = _levels(data[category], category_order, complete=True, allow_absent=True)
+    # Cross-tabulated on level positions: pandas reads a tuple level such as ("a", 1) as a list of values, and
     # crosstab aligns its inputs on the index, which fails on repeated labels (pd.concat) in pandas 3
-    counts = pd.crosstab(data[group].reset_index(drop=True), data[category].reset_index(drop=True))
-    counts = counts.reindex(index=groups, columns=cats, fill_value=0)
+    gc, cc = level_codes([g for g in groups if g is not None], data[group]), level_codes(cats, data[category])
+    both = (gc >= 0) & (cc >= 0)
+    counts = pd.crosstab(gc[both], cc[both]).reindex(index=range(len(groups)), columns=range(len(cats)), fill_value=0)
+    counts.index = pd.Index(groups, tupleize_cols=False, name=group)
+    counts.columns = pd.Index(cats, tupleize_cols=False, name=category)
     unknown = data[group].isna()
     if unknown.any():  # crosstab leaves out the rows without a group; they make the last bar
         counts.iloc[-1] = data[category][unknown].value_counts().reindex(cats, fill_value=0).to_numpy()
@@ -331,12 +349,14 @@ def stacked_percentages(
     ax.legend(title=str(category), frameon=False, loc="upper left", bbox_to_anchor=(1.01, 1))
     ax.spines[["top", "right"]].set_visible(False)
     table = counts.stack().rename("n").reset_index()
-    group_n = table.groupby(group, dropna=False)["n"].transform("sum")
+    # counts.stack() lists each group's categories in turn; a groupby would sort levels pandas cannot compare
+    group_n = pd.Series(np.repeat(counts.sum(axis=1).to_numpy(), counts.shape[1]), index=table.index)
     table["percent"] = table["n"] / group_n.replace(0, np.nan) * 100  # nan for a group with n = 0
     return VizResult(fig, ax, table)
 
 
 @cleanup_on_error
+@with_full_labels(lists=("columns",))
 def donut_grid(
     data: pd.DataFrame,
     columns: Sequence[str] | None = None,
@@ -362,10 +382,11 @@ def donut_grid(
     """
     columns = None if columns is None else column_list("columns", columns, distinct=True)
     check_dataframe(data, columns or [])
-    _check_count("col_wrap", col_wrap)
-    _check_real("min_label", min_label)
+    check_count("col_wrap", col_wrap)
+    min_label = _check_real("min_label", min_label)
     columns = columns if columns is not None else [
-        c for c in data.columns if pd.api.types.is_numeric_dtype(data[c]) and not pd.api.types.is_bool_dtype(data[c])]
+        c for c, s in column_items(data) if is_number_column(s)]
+    check_dataframe(data, columns)  # a column picked by default may have a repeated label
     if not columns:
         raise ValueError("donut_grid needs at least one category column: columns= is empty or data has no "
                          "numeric (non-boolean) columns")
@@ -382,7 +403,8 @@ def donut_grid(
     n = len(data)
     ncol = min(col_wrap, n)
     nrow = int(np.ceil(n / ncol))
-    fig, axes = plt.subplots(nrow, ncol, figsize=(3.3 * ncol + 1.5, 3.3 * nrow), squeeze=False)
+    # layout="none": tight_layout below lays it out, and it warns if rcParams gave the figure constrained layout
+    fig, axes = plt.subplots(nrow, ncol, figsize=(3.3 * ncol + 1.5, 3.3 * nrow), squeeze=False, layout="none")
     for ax, idx, vals in zip(axes.flat, data.index, values):
         total = vals.sum()
         share = vals / total * 100 if total else vals
@@ -405,7 +427,7 @@ def donut_grid(
     share = values / np.where(totals == 0, np.nan, totals)[:, None] * 100  # nan for an all-zero row
     # Built column by column (not with melt), so data columns named "row" or "percent" cannot collide.
     row_labels = data.index.to_flat_index().take(np.tile(np.arange(n), len(columns)))  # keeps the index dtype
-    table = pd.DataFrame({"row": row_labels, "category": pd.Index(columns).repeat(n),
+    table = pd.DataFrame({"row": row_labels, "category": pd.Index(columns, tupleize_cols=False).repeat(n),
                           "percent": share.ravel(order="F")})
     return VizResult(fig, axes, table)
 
@@ -493,6 +515,7 @@ def nested_pie(
 
 
 @cleanup_on_error
+@with_full_labels("label", "value", "group")
 def circular_bar(
     data: pd.DataFrame,
     label: str,
@@ -531,16 +554,17 @@ def circular_bar(
     if ax is not None and getattr(ax, "name", None) != "polar":
         raise ValueError("circular_bar needs a polar Axes, e.g. plt.subplot(projection='polar')")
     check_dataframe(data, [label, value, group])
+    check_choice("sort", sort, [True, False])
     check_distinct(value=value, group=group)
     check_numeric(data, value)
     check_finite(data, value)
     check_has_values(data, label, value)
-    _check_count("gap", gap, minimum=0)
-    _check_real("inner_radius", inner_radius, minimum=0)
+    check_count("gap", gap, minimum=0)
+    inner_radius = _check_real("inner_radius", inner_radius, minimum=0)
     if (data[value] < 0).any():
         raise ValueError("circular_bar values must be non-negative")
     # dict.fromkeys: one column may play two roles (label="city", group="city"), but must be selected once
-    d = select_columns(data, dict.fromkeys([label, value] + ([group] if group is not None else []))).copy()
+    d = plain_index(select_columns(data, dict.fromkeys([label, value] + ([group] if group is not None else []))))
     # a group column with no values: every row goes to the "(missing)" cluster below
     groups = (_levels(d[group]) if d[group].notna().any() else []) if group is not None else [None]
     cols = palette(len(groups), colors)
@@ -679,6 +703,7 @@ def waterfall(
 
 
 @cleanup_on_error
+@with_full_labels("stage", "value")
 def funnel(
     data: pd.DataFrame,
     stage: str,
@@ -707,6 +732,7 @@ def funnel(
     check_numeric(data, value)
     check_finite(data, value)
     check_has_values(data, stage, value)
+    check_color("color", color)
     missing = _missing_rows(data, [value], stage)
     if missing:
         raise ValueError(f"{value!r} is missing for stage(s) {missing}; a funnel needs a value for every stage")
@@ -714,9 +740,10 @@ def funnel(
         raise ValueError("funnel values must be non-negative")
     t = select_columns(data, [stage, value]).reset_index(drop=True).copy()
     v = t[value].to_numpy(dtype=float)
-    t["pct_of_first"] = v / v[0] * 100 if len(v) and v[0] else np.nan
-    t["pct_of_previous"] = np.r_[100.0, v[1:] / np.where(v[:-1] == 0, np.nan, v[:-1]) * 100] if len(v) else []
-    t["drop_off"] = np.r_[0.0, v[:-1] - v[1:]] if len(v) else []
+    t[new_column(t, "pct_of_first")] = v / v[0] * 100 if len(v) and v[0] else np.nan
+    t[new_column(t, "pct_of_previous")] = (np.r_[100.0, v[1:] / np.where(v[:-1] == 0, np.nan, v[:-1]) * 100]
+                                           if len(v) else [])
+    t[new_column(t, "drop_off")] = np.r_[0.0, v[:-1] - v[1:]] if len(v) else []
     vmax = float(v.max()) or 1.0  # all-zero stages still get a usable axis
     fig, ax = get_ax(ax, figsize=(8, 0.7 * len(t) + 1.5))
     pos = np.arange(len(t))[::-1]
@@ -750,6 +777,7 @@ def funnel(
 
 
 @cleanup_on_error
+@with_full_labels("label", "value", "target", lists=("bands",))
 def bullet(
     data: pd.DataFrame,
     label: str,
@@ -804,7 +832,7 @@ def bullet(
     ----------
     Few, S. (2013). *Bullet Graph Design Specification*. Perceptual Edge.
     """
-    bands = [] if bands is None else column_list("bands", bands)  # also accepts NumPy arrays and Series
+    bands = [] if bands is None else column_list("bands", bands, allow_none=True)  # also NumPy arrays and Series
     data = check_dataframe(data)
     names = [b for b in bands if isinstance(b, str) or b in data.columns]  # numbers may label columns too
     band_cols = names if len(names) == len(bands) else [b for b in bands if isinstance(b, str)]
@@ -821,6 +849,8 @@ def bullet(
     check_numeric(data, value, *([target] if target is not None else []), *band_cols)
     check_finite(data, value, *([target] if target is not None else []), *band_cols)
     check_has_values(data, label, value)
+    if bar_color is not None:
+        check_color("bar_color", bar_color)
     n = len(data)
     if ax is not None and n != 1:
         raise ValueError(f"bullet draws one panel per row, so ax= needs data with a single row, got {n} rows; "
@@ -835,10 +865,11 @@ def bullet(
                   else np.tile(np.asarray(bands, dtype=float), (n, 1)))
     own_figure = ax is None
     if own_figure:
-        fig, axes = plt.subplots(n, 1, figsize=(8, 0.9 * n + 0.6), squeeze=False)
+        # layout="none": tight_layout below lays it out, and it warns if rcParams gave the figure constrained layout
+        fig, axes = plt.subplots(n, 1, figsize=(8, 0.9 * n + 0.6), squeeze=False, layout="none")
         axes = axes[:, 0]
     else:
-        fig, axes = ax.figure, np.array([ax])
+        fig, axes = get_ax(ax)[0], np.array([ax])  # get_ax checks that ax is Cartesian
     rows = []
     for i, (ax, (_, row)) in enumerate(zip(axes, data.iterrows())):
         limits = [lim for lim in limit_rows[i].tolist() if not math.isnan(lim)]  # a missing limit: no band
@@ -892,14 +923,17 @@ def upset(
     Parameters
     ----------
     sets
-        A mapping ``{name: iterable of members}`` or a DataFrame of boolean
-        membership columns (one row per element). Missing values (``None``,
-        ``NaN``, ``NaT``, ``pd.NA``) are not members, in either form. One set
-        or more, with at least one member between them; ``"size"`` and
-        ``"degree"`` cannot be set names, as they name the table's count
-        columns.
+        A mapping ``{name: iterable of members}`` (a text value is one
+        member, so ``{"A": ["abc"]}``, not ``{"A": "abc"}``) or a DataFrame
+        of boolean membership columns (one row per element). Missing values
+        (``None``, ``NaN``, ``NaT``, ``pd.NA``) are not members, in either
+        form. One set or more, with at least one member between them;
+        ``"size"`` and ``"degree"`` cannot be set names, as they name the
+        table's count columns.
     min_size
-        Hide intersections smaller than this (a number).
+        Hide intersections smaller than this (a number, not a bool). Above
+        the largest intersection it hides them all, leaving the bars and the
+        table empty.
     max_intersections
         Show at most this many, keeping the largest (a positive integer;
         ``None`` shows all).
@@ -919,10 +953,22 @@ def upset(
     UpSet: visualization of intersecting sets. *IEEE TVCG*, 20(12), 1983–1992.
     """
     check_choice("sort_by", sort_by, ["size", "degree"])
-    if not (isinstance(min_size, numbers.Real) and math.isfinite(min_size)):
+    if isinstance(min_size, bool) or not (isinstance(min_size, numbers.Real) and math.isfinite(min_size)):
         raise ValueError(f"min_size must be a finite number, got {min_size!r}")
     if max_intersections is not None:
-        _check_count("max_intersections", max_intersections)
+        check_count("max_intersections", max_intersections)
+    if color is not None:
+        check_color("color", color)
+    if isinstance(sets, pd.DataFrame):
+        check_unique_labels(sets, sets.columns, "sets")
+    elif isinstance(sets, (str, bytes)) or not hasattr(sets, "items"):  # a Mapping, or a Series of sets
+        raise TypeError("sets must be a mapping of set names to members, such as {'A': [1, 2], 'B': [2, 3]}, or a "
+                        f"DataFrame of True/False membership columns; got {type(sets).__name__}")
+    else:
+        text = [k for k, v in sets.items() if isinstance(v, (str, bytes))]
+        if text:  # its characters would be read as the members
+            raise TypeError(f"the members of set(s) {text} are given as one {type(sets[text[0]]).__name__}; give a "
+                            f"list or set of members, such as {{{text[0]!r}: [{sets[text[0]]!r}]}}")
     if isinstance(sets, pd.DataFrame):
         for c in sets.columns:
             bad = [v for v in pd.unique(sets[c].dropna()) if v not in (True, False)]  # 0/1 compare equal to bools

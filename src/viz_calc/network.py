@@ -18,11 +18,13 @@ from matplotlib.patches import Patch
 from ._core import (
     NEUTRAL,
     VizResult,
+    check_cartesian,
     check_choice,
     check_dataframe,
     check_distinct,
     check_has_values,
     check_numeric,
+    check_seed,
     cleanup_on_error,
     foreground,
     palette,
@@ -303,8 +305,9 @@ def network_map(
     Louvain communities (Blondel et al., 2008), using NetworkX's built-in
     implementation. Node size encodes *size_by* (``"degree"``, ``"strength"``
     or ``"betweenness"``); colour encodes community.
-    The layout is seeded so it is reproducible. Rows missing *source* or
-    *target* are left out, whatever their weight. Repeated edges (including
+    The layout is seeded so it is reproducible (*seed* is ``None`` or an
+    ``int`` from 0 to ``2**32 - 1``, as networkx takes it). Rows missing *source*
+    or *target* are left out, whatever their weight. Repeated edges (including
     B→A after A→B in an undirected graph) are merged, summing their weights;
     missing weights raise an error. Weighted betweenness uses 1/weight as edge
     length. Weights that cannot have been rounded when stored (integers, or
@@ -322,8 +325,8 @@ def network_map(
     and the result does not depend on row order. If a shortest path's length
     (the sum of 1/weight along it) exceeds the largest float, a
     ``ValueError`` asks for the weights to be rescaled, as does a node
-    strength above the largest float. If the largest weight is above 2**256
-    or below 2**-256, the weights are divided or multiplied by a power of two
+    strength above the largest float. If the largest weight is above ``2**256``
+    or below ``2**-256``, the weights are divided or multiplied by a power of two
     for community detection and the layout, which would otherwise overflow
     or underflow to zero; this is exact and does not change modularity.
     ``info["betweenness_arithmetic"]`` says which was used and
@@ -335,6 +338,8 @@ def network_map(
     colour; a label wider than its node is drawn in the axes foreground.
     Set ``interactive=True`` for a Plotly figure with hover details. Node
     names are shown there as written, not read as Plotly's HTML markup.
+    An *ax* to draw into must be an ordinary (Cartesian) Axes, and cannot be
+    combined with ``interactive=True``.
 
     References
     ----------
@@ -347,11 +352,16 @@ def network_map(
     check_dataframe(data, [source, target, weight])
     check_distinct(source=source, target=target, weight=weight)
     check_choice("size_by", size_by, ["degree", "strength", "betweenness"])
+    check_seed(seed, generators=False)  # networkx takes an int below 2**32
+    if interactive and ax is not None:
+        raise ValueError("network_map(interactive=True) returns a Plotly figure, which cannot be drawn into ax; "
+                         "leave out ax, or draw with interactive=False")
+    check_cartesian(ax)
     weighted = weight is not None  # a column may legitimately be labelled 0
     if weighted:
-        check_numeric(data, weight)
         if pd.api.types.is_complex_dtype(data[weight]):
             raise TypeError(f"edge weights in {weight!r} must be real numbers, not complex")
+        check_numeric(data, weight)
     check_has_values(data, source, target, weight)
     # Work on plain Python objects: categorical columns, non-string labels and nullable dtypes all behave the same.
     src = data[source].to_numpy(dtype=object)
@@ -365,7 +375,7 @@ def network_map(
     if weighted and np.isinf(wts[keep]).any():
         raise ValueError(f"edge weights in {weight!r} must be finite")
     if weighted and (wts[keep] < 0).any():
-        raise ValueError("edge weights must be non-negative")
+        raise ValueError(f"edge weights in {weight!r} must be non-negative")
     # Repeated edges are combined (weights summed) instead of letting the last row win; each edge keeps the
     # orientation it was first seen with. Sums are exact when the weights are (see _exact_weights), otherwise
     # correctly rounded (math.fsum, so 9 x 73/9 == 73).
@@ -566,10 +576,10 @@ def sankey(
     """
     go = require("plotly.graph_objects", "interactive")
     check_dataframe(data, [source, target, value])
-    check_numeric(data, value)
-    check_distinct(source=source, target=target, value=value)
     if pd.api.types.is_complex_dtype(data[value]):
         raise TypeError(f"flow values in {value!r} must be real numbers, not complex")
+    check_numeric(data, value)
+    check_distinct(source=source, target=target, value=value)
     check_has_values(data, source, target, value)
     for column in (source, target):
         missing = int(data[column].isna().sum())
@@ -577,11 +587,11 @@ def sankey(
             raise ValueError(f"{missing} row(s) have no {column!r} value; drop or fill them first")
     if data[value].isna().any():
         raise ValueError(f"flow values in {value!r} contain missing values; drop or fill them first")
-    if (data[value] < 0).any():
-        raise ValueError("flows must be non-negative")
-    if np.isinf(data[value].to_numpy(dtype=float, na_value=np.nan)).any():
+    if np.isinf(data[value].to_numpy(dtype=float, na_value=np.nan)).any():  # first, so -inf is reported as infinite
         raise ValueError(f"flow values in {value!r} must be finite")
-    flows = data.groupby([source, target], sort=False, observed=True)[value].sum().reset_index()
+    if (data[value] < 0).any():
+        raise ValueError(f"flow values in {value!r} must be non-negative")
+    flows = data[value].groupby([data[source], data[target]], sort=False, observed=True).sum().reset_index()
     nodes = list(pd.unique(pd.concat([flows[source], flows[target]])))
     index = {n: i for i, n in enumerate(nodes)}
     with plt.rc_context({"axes.facecolor": "white"}):  # Plotly's background, whatever the Matplotlib style
@@ -592,8 +602,11 @@ def sankey(
               "color": "rgba(150,150,150,0.35)"},
     ))
     fig.update_layout(title_text=title, font_size=12)
-    inflow = flows.groupby(target, observed=True)[value].sum()
-    outflow = flows.groupby(source, observed=True)[value].sum()
-    table = pd.DataFrame({"node": nodes, "inflow": [inflow.get(n, 0) for n in nodes],
-                          "outflow": [outflow.get(n, 0) for n in nodes]})
+    inflow = flows[value].groupby(flows[target], observed=True).sum()
+    outflow = flows[value].groupby(flows[source], observed=True).sum()
+    # get_indexer finds each node by its label; Series.get falls back to position on pandas 2 for an int node
+    # missing from an object index (a step 1 next to "b")
+    at_in, at_out = inflow.index.get_indexer(nodes), outflow.index.get_indexer(nodes)
+    table = pd.DataFrame({"node": nodes, "inflow": [inflow.iloc[i] if i >= 0 else 0 for i in at_in],
+                          "outflow": [outflow.iloc[i] if i >= 0 else 0 for i in at_out]})
     return VizResult(fig, None, table, {"flows": flows})

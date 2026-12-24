@@ -23,6 +23,7 @@ from ._core import (
     check_dataframe,
     check_distinct,
     check_finite,
+    check_has_values,
     check_not_reserved,
     check_numeric,
     cleanup_on_error,
@@ -32,12 +33,15 @@ from ._core import (
     level_label,
     level_percent,
     palette,
+    plain_index,
     select_columns,
+    with_full_labels,
 )
 
 __all__ = ["pca", "pca_plot", "radar"]
 
 
+@with_full_labels(lists=("features",))
 def pca(data: pd.DataFrame, features: Sequence[str], scale: bool = True) -> dict[str, Any]:
     """Principal component analysis by singular value decomposition.
 
@@ -46,10 +50,11 @@ def pca(data: pd.DataFrame, features: Sequence[str], scale: bool = True) -> dict
     when features are on different units; otherwise large-variance features
     dominate (Jolliffe & Cadima, 2016). A feature whose values are all
     identical cannot be standardized and raises ``ValueError``; unscaled, it
-    adds a component with zero variance. A feature holding an infinite value
-    raises ``ValueError`` either way. Component signs are fixed so that the
-    largest-magnitude loading of each component is positive, making results
-    reproducible.
+    adds a component with zero variance, and if every feature is constant
+    there is no variance to analyse, which raises ``ValueError`` too. A
+    feature holding an infinite value raises ``ValueError`` either way.
+    Component signs are fixed so that the largest-magnitude loading of each
+    component is positive, making results reproducible.
 
     Returns a dict with ``scores`` (DataFrame, index aligned to *data*),
     ``loadings`` (features × components), ``explained_variance_ratio`` and
@@ -64,6 +69,7 @@ def pca(data: pd.DataFrame, features: Sequence[str], scale: bool = True) -> dict
     check_dataframe(data, features)
     check_numeric(data, *features)
     check_finite(data, *features)
+    check_has_values(data, *features)
     X = select_columns(data, features).dropna()
     if len(X) < 3:
         raise ValueError("need at least three complete rows")
@@ -83,6 +89,8 @@ def pca(data: pd.DataFrame, features: Sequence[str], scale: bool = True) -> dict
         if flat.any():
             raise ValueError(f"constant feature(s) cannot be scaled: {[f for f, c in zip(features, flat) if c]}")
         Z = Z / sd
+    elif constant.all():  # no variance at all: every explained-variance ratio would be 0/0
+        raise ValueError(f"every feature is constant, so there is no variance to analyse: {features}")
     U, S, Vt = np.linalg.svd(Z, full_matrices=False)
     signs = np.sign(Vt[np.arange(len(Vt)), np.abs(Vt).argmax(axis=1)])
     Vt *= signs[:, None]
@@ -126,6 +134,7 @@ def _ellipse(ax: Axes, pts: np.ndarray, level: float, kind: str, color: str) -> 
 
 
 @cleanup_on_error
+@with_full_labels("group", lists=("features",))
 def pca_plot(
     data: pd.DataFrame,
     features: Sequence[str],
@@ -261,6 +270,7 @@ def _group_stat(grouped: Any, stat: str) -> pd.DataFrame:
 
 
 @cleanup_on_error
+@with_full_labels("group", lists=("metrics",))
 def radar(
     data: pd.DataFrame,
     metrics: Sequence[str],
@@ -291,11 +301,11 @@ def radar(
 
     Rows with a missing *group* are not dropped: they are drawn last, in
     grey, as "(missing)", and their row of the table has a missing *group*.
-    *group* needs at least one non-missing value and cannot be one of the
-    *metrics*. A group with no data on a metric is left as a gap on that
-    axis. Raw and scaled values are in the returned table. Radar charts are
-    best for spotting profile *shapes*; the enclosed area depends on the
-    order of the metrics and should not be compared.
+    *group* and each metric need at least one non-missing value, and
+    *group* cannot be one of the *metrics*. A group with no data on a metric
+    is left as a gap on that axis. Raw and scaled values are in the returned
+    table. Radar charts are best for spotting profile *shapes*; the enclosed
+    area depends on the order of the metrics and should not be compared.
 
     An *ax* passed in must be a polar Axes, for example from
     ``plt.subplots(subplot_kw={"projection": "polar"})`` or
@@ -308,6 +318,7 @@ def radar(
         check_distinct(group=group, metrics=m)
     check_numeric(data, *metrics)
     check_finite(data, *metrics)
+    check_has_values(data, *metrics)
     check_choice("normalize", normalize, ["data", "groups", "none"])
     check_choice("stat", stat, ["mean", "median"])
     if len(metrics) < 3:
@@ -317,19 +328,24 @@ def radar(
                          "plt.subplots(subplot_kw={'projection': 'polar'}) or fig.add_subplot(projection='polar')")
     check_not_reserved([f"{m}_{suffix}" for suffix in (stat, "scaled") for m in metrics], group=group)
     groups = category_order(data[group], order)
-    grouped = data.groupby(group, observed=True)[metrics]
+    data = plain_index(data)
+    grouped = select_columns(data, metrics).groupby(data[group], observed=True)
     raw = _group_stat(grouped, stat).reindex(groups)
     missing = data[group].isna().to_numpy()
     rest = select_columns(data, metrics)[missing]  # rows without a group, drawn in grey as "(missing)"
     if missing.any():
         label = pd.Index(data[group][missing].iloc[:1])  # a missing value of the group column's own type
+        if isinstance(raw.index, pd.IntervalIndex) and raw.index.dtype.subtype.kind in "iu":
+            # pd.cut with integer breaks gives interval[int64], which cannot hold a missing value
+            raw = raw.set_axis(raw.index.astype(pd.IntervalDtype("float64", raw.index.closed)))
         raw = pd.concat([raw, _group_stat(rest.groupby(np.zeros(len(rest), dtype=int)), stat).set_axis(label)])
     scaled = raw.copy()
     if normalize != "none":
         ref = raw
         if normalize == "data":  # the range of the rows drawn: a group left out of *order* does not count
+            # An empty *rest* is left out: pandas 2.1 to 2.3 warn about concatenating empty entries
             ref = pd.concat([_floats(grouped.min()).reindex(groups), _floats(grouped.max()).reindex(groups),
-                             _floats(rest)])
+                             *([_floats(rest)] if len(rest) else [])])
         lo, span = ref.min(), (ref.max() - ref.min()).replace(0, np.nan)
         scaled = (raw - lo) / span
         flat = [m for m in metrics if pd.isna(span[m])]  # metric has one value only: put groups mid-scale
@@ -359,5 +375,5 @@ def radar(
         ax.set_title(f"{stat} per group; axes scaled to the {'observed' if normalize == 'data' else 'group'} range",
                      fontsize="medium", color=NEUTRAL, pad=20)
     ax.legend(title=str(group), frameon=False, loc="upper left", bbox_to_anchor=(1.05, 1.05))
-    table = raw.add_suffix(f"_{stat}").join(scaled.add_suffix("_scaled")).rename_axis(group).reset_index()
+    table = raw.add_suffix(f"_{stat}").join(scaled.add_suffix("_scaled")).rename_axis([group]).reset_index()
     return VizResult(fig, ax, table, {"normalize": normalize})

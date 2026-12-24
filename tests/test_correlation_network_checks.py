@@ -109,6 +109,17 @@ def test_sankey_rejects_columns_with_no_values(edges, change, match):
         vc.sankey(edges.assign(**change), "s", "t", "w")
 
 
+def test_sankey_finds_an_integer_node_by_label_among_text_nodes():
+    pytest.importorskip("plotly")
+    d = pd.DataFrame({"s": [1, 1, "b"], "t": ["b", "c", "c"], "w": [1.0, 2.0, 1.5]})
+    t = vc.sankey(d, source="s", target="t", value="w").table.set_index("node")
+    assert t.loc[1, "inflow"] == 0 and t.loc["c", "inflow"] == 3.5  # pandas 2 gave node 1 the inflow of "c"
+    dates = pd.to_datetime(["2024-01-01", "2024-01-01", "2024-01-02"])
+    d = pd.DataFrame({"s": dates, "t": dates + pd.Timedelta(days=1), "w": [1.0, 2.0, 1.5]})
+    t = vc.sankey(d, source="s", target="t", value="w").table
+    assert t["inflow"].tolist() == [0.0, 3.0, 1.5] and t["outflow"].tolist() == [3.0, 1.5, 0.0]
+
+
 # --- column lists --------------------------------------------------------------------------------------------------
 
 
@@ -191,6 +202,16 @@ def test_profile_scatters_uses_exact_small_n_spearman_p_values():
     assert "exact permutation p-values" in _doc(vc.profile_scatters)
     with pytest.raises(ValueError, match=r"method must be one of \['pearson', 'spearman'\], got 'kendall'"):
         vc.profile_scatters(d, columns=["x", "y"], method="kendall")
+
+
+@pytest.mark.filterwarnings("error")
+def test_trend_lines_fit_values_with_a_large_offset_without_a_rank_warning():
+    # NumPy warned "Polyfit may be poorly conditioned" for a large offset next to a small spread
+    rng = np.random.default_rng(0)
+    d = pd.DataFrame({k: (2**53 + rng.integers(0, 16, 40)).astype("int64") for k in "vab"})
+    assert len(vc.profile_scatters(d, columns=["v", "a", "b"]).table) == 3
+    d = pd.DataFrame({k: 1e15 + rng.integers(0, 16, 40) for k in "xy"})
+    assert vc.quadrant_plot(d, x="x", y="y", standardize=False).table["n"].sum() == 40
 
 
 # --- quadrant ties and date titles ---------------------------------------------------------------------------------

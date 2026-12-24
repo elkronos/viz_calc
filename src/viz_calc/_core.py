@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import contextlib
+import contextvars
+import copy
 import functools
+import inspect
 import math
+import warnings
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -12,14 +16,16 @@ from decimal import Decimal
 from fractions import Fraction
 from typing import Any, ParamSpec, TypeVar
 
+import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from matplotlib.axes import Axes
 from matplotlib.axis import Axis
 from matplotlib.category import StrCategoryFormatter
-from matplotlib.colors import is_color_like, to_hex, to_rgb, to_rgba
+from matplotlib.colors import Colormap, is_color_like, to_hex, to_rgb, to_rgba
 from matplotlib.figure import FigureBase
+from matplotlib.projections.polar import PolarAxes
 from matplotlib.text import Text
 from matplotlib.ticker import FixedFormatter, FuncFormatter, ScalarFormatter
 from matplotlib.transforms import Bbox
@@ -54,14 +60,23 @@ class VizResult:
     Attributes
     ----------
     figure
-        The Matplotlib ``Figure`` (or a Plotly ``Figure`` for the interactive
-        functions).
+        The Matplotlib ``Figure``; a list of them for the multi-page results
+        of ``profile_bars``, ``profile_boxes`` and ``profile_scatters``; or a
+        Plotly ``Figure`` for ``sankey`` and ``network_map(interactive=True)``.
+        A chart drawn into an *ax* of a subfigure holds the whole figure.
     axes
-        The main ``Axes`` or an array of them. ``None`` for Plotly output.
+        The ``Axes`` of a single-panel chart. Charts made of panels hold a
+        NumPy array of them, also when there is only one panel: a 1-D array
+        for ``estimation_plot``, ``upset``, ``bullet`` and
+        ``calendar_heatmap``, a 2-D grid for ``histogram``, ``percent_grid``,
+        ``donut_grid`` and ``compare_correlations``. ``None`` for Plotly
+        output and for multi-page results.
     table
         A tidy ``DataFrame`` holding the values that were drawn.
     info
-        Extra scalar results (test statistics, parameters used, notes).
+        Extra results: tables (``DataFrame`` and ``Series``), test
+        statistics, the settings used, and objects such as the graph of
+        ``network_map`` or the animation of ``animated_bubble``.
 
     A result can be pickled, figure included (for a cache or a process
     pool), with two exceptions: ``animated_bubble``'s ``info["animation"]``,
@@ -74,20 +89,36 @@ class VizResult:
     table: pd.DataFrame = field(default_factory=pd.DataFrame)
     info: dict[str, Any] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        # A SubFigure cannot be saved or shown by itself, so a chart drawn into one of its Axes keeps the whole figure.
+        if isinstance(self.figure, FigureBase):
+            self.figure = self.figure.figure
+
     def save(self, path: str, **kwargs: Any) -> str | list[str]:
         """Save the figure to *path* (PNG/SVG/PDF for Matplotlib, HTML for Plotly).
 
         Multi-page results (a list of figures) are saved as ``name_1.png``,
-        ``name_2.png``, … and the list of paths is returned. A path without an
-        extension gets Matplotlib's default format (``.html`` for Plotly), and
-        the returned path includes it. File-like objects are passed through;
-        a multi-page result can be written to one only as a multi-page PDF
+        ``name_2.png``, … and the list of paths is returned. Files of the same
+        names are overwritten, and pages left over from an earlier save with
+        more pages (``name_5.png`` after a 4-page save) stay on disk. A path
+        without an extension gets Matplotlib's default format (``.html`` for
+        Plotly), and the returned path includes it. A path must name a file:
+        an empty path, an existing directory or a path ending in a separator
+        raises ``ValueError``. File-like objects are passed through; a
+        multi-page result can be written to one only as a multi-page PDF
         (``format="pdf"``).
         """
         import os
         from pathlib import Path
 
         is_path = isinstance(path, (str, os.PathLike))
+        if is_path:  # Path("") and Path("pages/") lose what made them unusable, so check the text
+            text = os.fsdecode(os.fspath(path))
+            if not text:
+                raise ValueError("path is empty; give a file name such as 'chart.png'")
+            if text.endswith(("/", os.sep)) or os.path.isdir(text):
+                raise ValueError(f"path {text!r} is a directory, not a file; give a file in it, such as "
+                                 f"{os.path.join(text, 'chart.png')!r}")
         if isinstance(self.figure, list):
             if not is_path:
                 return self._save_pages_pdf(path, **kwargs)
@@ -139,22 +170,171 @@ class VizResult:
 
 
 def check_dataframe(data: Any, columns: Iterable[str | None] = ()) -> pd.DataFrame:
-    """Raise a clear error unless *data* is a DataFrame containing *columns*."""
+    """Raise a clear error unless *data* is a DataFrame containing *columns*, each as one column.
+
+    A label that selects more than one column (a repeated label, or 0 next
+    to False and 1 next to True, which pandas treats as one label) is
+    rejected, since ``data[label]`` would then be a frame.
+    """
     if not isinstance(data, pd.DataFrame):
-        raise TypeError(f"data must be a pandas DataFrame, got {type(data).__name__}")
-    missing = [c for c in columns if c is not None and c not in data.columns]
+        kind = type(data)
+        name = kind.__qualname__ if kind.__module__ == "builtins" else f"{kind.__module__}.{kind.__qualname__}"
+        hint = "; convert it first with .to_pandas()" if hasattr(data, "to_pandas") else ""
+        raise TypeError(f"data must be a pandas DataFrame, got {name}{hint}")
+    columns = [c for c in columns if c is not None]
+    with _no_lexsort_warning(data.columns):
+        missing = [c for c in columns if c not in data.columns]
     if missing:
         raise KeyError(f"column(s) not found in data: {missing}. Available: {list(data.columns)}")
+    check_unique_labels(data, columns)
     if data.empty:
         raise ValueError("data has no rows")
     return data
 
 
+@contextlib.contextmanager
+def _no_lexsort_warning(columns: pd.Index) -> Iterator[None]:
+    """Hide pandas 2's lexsort PerformanceWarning while a label is looked up in MultiIndex *columns*.
+
+    pandas 2 warns when unsorted columns repeat a label or the label is
+    partial; the lookup then ends in an error naming the label, so the
+    warning adds nothing to it. Other columns never warn, so the warning
+    filters, which all threads share, are left alone for them.
+    """
+    if not isinstance(columns, pd.MultiIndex):
+        yield
+        return
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", pd.errors.PerformanceWarning)
+        yield
+
+
+def check_unique_labels(data: pd.DataFrame, columns: Iterable[Any], name: str = "data") -> None:
+    """Raise unless each label in *columns* selects one column of *data* (called *name*) as a Series; ``None`` is skipped."""
+    for c in columns:
+        if c is None or data.columns.is_unique and not isinstance(data.columns, pd.MultiIndex):
+            continue
+        with _no_lexsort_warning(data.columns):
+            loc = data.columns.get_loc(c)
+        if isinstance(loc, (int, np.integer)):
+            continue
+        labels = list(data.columns[loc])
+        partial = isinstance(data.columns, pd.MultiIndex) and not (isinstance(c, tuple) and len(c) == data.columns.nlevels)
+        depth = len(c) if isinstance(c, tuple) else 1
+        if partial and len(labels) == 1 and all(part == "" for part in labels[0][depth:]):
+            continue  # pandas selects ("g", "") by "g" as a Series, as reset_index leaves such columns
+        if len(labels) == 1 and partial:
+            raise ValueError(f"column {c!r} is only part of the label {labels[0]!r}; name the column by its full label")
+        if len(labels) == 1 and not partial:  # pandas 2: a full tuple found once, in columns where others repeat
+            repeated = list(dict.fromkeys(data.columns[data.columns.duplicated()]))
+            raise ValueError(f"column {c!r} cannot be used while {name} repeats the column label(s) {repeated}: pandas "
+                             "then selects it as a frame; give each column its own label")
+        if len(labels) > 1 and len({str(lab) for lab in labels}) == 1:  # one label repeated, a full tuple too
+            raise ValueError(f"column {c!r} appears {len(labels)} times in {name}; give each column its own label")
+        if isinstance(data.columns, pd.MultiIndex):
+            raise ValueError(f"column {c!r} matches {len(labels)} columns in {name}, {labels}; "
+                             "name one of them by its full label")
+        raise ValueError(f"column {c!r} matches {len(labels)} columns in {name}, {labels}: pandas treats these labels "
+                         "as one (as it does 0 and False, and 1 and True), so they cannot be used as different "
+                         "columns; rename one of them")
+
+
+def full_label(columns: pd.Index, label: Any) -> Any:
+    """The full label of the MultiIndex column that *label* names by its first levels, such as ``("g", "")`` for
+    ``"g"`` as reset_index leaves it; any other *label* as given.
+
+    Only a column whose other levels are empty is named this way, as
+    check_unique_labels allows, and only where pandas selects that column
+    by its full label as one column (pandas 2 does not in columns that
+    repeat a tuple, so there *label* stays as given).
+    """
+    if (not isinstance(columns, pd.MultiIndex) or label is None
+            or isinstance(label, tuple) and len(label) == columns.nlevels):
+        return label
+    try:
+        with _no_lexsort_warning(columns):
+            loc = columns.get_loc(label)
+            found = [columns[loc]] if isinstance(loc, (int, np.integer)) else list(columns[loc])
+            depth = len(label) if isinstance(label, tuple) else 1
+            if len(found) != 1 or not all(part == "" for part in found[0][depth:]):
+                return label
+            whole = columns.get_loc(found[0])
+    except (KeyError, TypeError, ValueError, pd.errors.InvalidIndexError):  # not a label of one column
+        return label
+    return found[0] if isinstance(whole, (int, np.integer)) else label
+
+
+def with_full_labels(*names: str, lists: Sequence[str] = ()) -> Callable[[Callable[P, R]], Callable[P, R]]:
+    """Decorator for a function that takes column names of its *data*: each argument in *names* (one column) and
+    each entry of the arguments in *lists* (lists of columns) is passed on as its :func:`full_label`.
+
+    A column such as ``("g", "")`` from reset_index can then be named
+    ``"g"``, and the function runs as when it is given ``("g", "")``: its
+    selections, table and text are the same. Arguments that name no such
+    column are passed on as given, and so is a list with an entry that is
+    no label of *data*, such as bullet's numeric band limits.
+
+    The functions whose call by first level failed inside pandas, warned,
+    or wrote a Series as a label use it. The others select such a name as
+    pandas does and keep the caller's name in their table and text.
+    """
+    def decorate(func: Callable[P, R]) -> Callable[P, R]:
+        signature = inspect.signature(func)
+
+        @functools.wraps(func)
+        def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+            try:
+                bound = signature.bind(*args, **kwargs)
+            except TypeError:
+                return func(*args, **kwargs)  # Python's own error for the call
+            data = bound.arguments.get("data")
+            if not isinstance(data, pd.DataFrame) or not isinstance(data.columns, pd.MultiIndex):
+                return func(*args, **kwargs)
+            for name in names:
+                if name in bound.arguments:
+                    bound.arguments[name] = full_label(data.columns, bound.arguments[name])
+            for name in lists:
+                given = bound.arguments.get(name)
+                if given is None or isinstance(given, (str, bytes)):
+                    continue
+                try:
+                    entries = list(given)
+                except TypeError:  # not a list; the function raises its own error for it
+                    continue
+                if iter(given) is given:  # an iterator is spent once listed
+                    bound.arguments[name] = entries
+                try:
+                    with _no_lexsort_warning(data.columns):
+                        labels_only = all(c in data.columns for c in entries)
+                except TypeError:  # an unhashable entry
+                    labels_only = False
+                if labels_only:
+                    bound.arguments[name] = [full_label(data.columns, c) for c in entries]
+            return func(*bound.args, **bound.kwargs)
+
+        return wrapper
+
+    return decorate
+
+
 def check_numeric(data: pd.DataFrame, *columns: str) -> None:
-    """Raise unless every column in *columns* has a numeric dtype."""
+    """Raise unless every column in *columns* has a numeric dtype of real numbers.
+
+    A complex column is rejected too: it would be drawn and summarised by
+    its real part alone.
+    """
     bad = [c for c in columns if not pd.api.types.is_numeric_dtype(data[c])]
     if bad:
         raise TypeError(f"column(s) must be numeric: {bad}")
+    complex_ = [c for c in columns if pd.api.types.is_complex_dtype(data[c])]
+    if complex_:
+        raise TypeError(f"column(s) must hold real numbers, not complex: {complex_}")
+
+
+def is_number_column(values: pd.Series) -> bool:
+    """Whether *values* holds real numbers other than booleans, the kind of column a chart picks by default."""
+    return (pd.api.types.is_numeric_dtype(values) and not pd.api.types.is_bool_dtype(values)
+            and not pd.api.types.is_complex_dtype(values))
 
 
 def check_finite(data: pd.DataFrame, *columns: str) -> None:
@@ -195,6 +375,23 @@ def check_count(name: str, value: Any, minimum: int = 1) -> None:
         raise ValueError(f"{name} must be a whole number of at least {minimum}, got {value!r}")
 
 
+def check_seed(seed: Any, generators: bool = True) -> None:
+    """Raise unless *seed* is ``None``, an ``int`` of at least 0, or a NumPy ``Generator``, ``BitGenerator`` or ``SeedSequence``.
+
+    These are the seeds :func:`numpy.random.default_rng` takes, as
+    :func:`viz_calc.stats.bootstrap_ci` checks them. With
+    ``generators=False`` (networkx layouts) only ``None`` or an ``int``
+    below 2**32 is accepted.
+    """
+    if seed is None:
+        return
+    if generators and isinstance(seed, (np.random.Generator, np.random.BitGenerator, np.random.SeedSequence)):
+        return
+    check_count("seed", seed, minimum=0)
+    if not generators and seed >= 2**32:
+        raise ValueError(f"seed must be below 2**32, got {seed!r}")
+
+
 def check_range(name: str, value: Any, low: float, high: float, include_high: bool = True) -> float:
     """*value* as a float, after checking it is a real number from *low* to *high* (inclusive unless told otherwise).
 
@@ -212,11 +409,78 @@ def check_range(name: str, value: Any, low: float, high: float, include_high: bo
     return number
 
 
+def float_eps(values: Any) -> float:
+    """Machine epsilon of the float type *values* are stored in (nullable and Arrow ones too); float64's otherwise.
+
+    float32 and float16 values carry more rounding than float64 ones
+    (``float32(0.7)`` is 0.699999988), so a tolerance for rounding error in
+    them is wider.
+    """
+    dtype = getattr(values, "dtype", None)
+    dtype = getattr(dtype, "numpy_dtype", dtype)
+    if isinstance(dtype, np.dtype) and dtype.kind == "f":
+        return float(np.finfo(dtype).eps)
+    return float(np.finfo(float).eps)
+
+
+def integer_mean_ceiling(values: pd.Series) -> int | None:
+    """The smallest integer at or above the mean of *values*, found exactly; ``None`` unless they are integers.
+
+    An integer is at or above the mean exactly when it is at or above this
+    ceiling. In float64 with a tolerance for rounding, neighbouring integers
+    fall on the same side of the mean once the tolerance reaches 1 (from
+    about 2**50), and float64 cannot hold every integer above 2**53.
+    Missing values are skipped.
+    """
+    dtype = getattr(values.dtype, "numpy_dtype", values.dtype)
+    if not (isinstance(dtype, np.dtype) and dtype.kind in "iu"):
+        return None
+    v = values.dropna().to_numpy(dtype=np.int64 if dtype.kind == "i" else np.uint64)
+    if not v.size:
+        return None
+    high, low = np.divmod(v, v.dtype.type(2**32))  # exact sums: each part's sum fits in 64 bits
+    total = int(high.sum(dtype=v.dtype)) * 2**32 + int(low.sum(dtype=v.dtype))
+    return -(-total // v.size)
+
+
+def at_or_above_integer(values: pd.Series, ceiling: int) -> np.ndarray:
+    """Whether each of the integer *values* is at or above *ceiling*, compared exactly; missing values are False."""
+    dtype = getattr(values.dtype, "numpy_dtype", values.dtype)
+    v = values.to_numpy(dtype=np.int64 if dtype.kind == "i" else np.uint64, na_value=0)
+    return (v >= v.dtype.type(ceiling)) & values.notna().to_numpy()
+
+
+def stored_threshold(threshold: float, values: Any) -> float:
+    """*threshold* rounded to the float type of *values*, as pandas compares ``values >= threshold``.
+
+    For float32 or float16 values that is the threshold in their own
+    precision, so float32 0.7 counts as at or above 0.7; other values compare
+    with *threshold* itself.
+    """
+    dtype = getattr(values, "dtype", None)
+    dtype = getattr(dtype, "numpy_dtype", dtype)
+    if isinstance(dtype, np.dtype) and dtype.kind == "f" and dtype.itemsize < 8:
+        with np.errstate(over="ignore"):  # beyond float16's range the threshold is infinite there too
+            return float(dtype.type(threshold))
+    return float(threshold)
+
+
 def check_has_values(data: pd.DataFrame, *columns: str | None) -> None:
     """Raise unless every column in *columns* has at least one non-missing value."""
     for c in columns:
         if c is not None and not data[c].notna().any():
             raise ValueError(f"column {c!r} has no non-missing values")
+
+
+def check_complete(data: pd.DataFrame, *columns: Any) -> None:
+    """Raise unless some row has a value in every column of *columns*; ``None`` entries are skipped.
+
+    Each column may have values while no row has all of them, which would
+    leave nothing to draw.
+    """
+    columns = [c for c in columns if c is not None]
+    if columns and not select_columns(data, columns).notna().all(axis=1).any():
+        raise ValueError(f"no row has a value in each of {columns}, so there is nothing to draw")
 
 
 def check_not_reserved(reserved: Sequence[str], **roles: Any) -> None:
@@ -245,12 +509,14 @@ def check_distinct(**roles: str | None) -> None:
         seen[column] = role
 
 
-def column_list(name: str, columns: Any, distinct: bool = False) -> list[Any]:
+def column_list(name: str, columns: Any, distinct: bool = False, allow_none: bool = False) -> list[Any]:
     """*columns* (any iterable of column names) as a list.
 
     A lone string is rejected rather than split into its characters, which
-    could silently pick single-letter columns. With ``distinct=True`` a
-    repeated column is rejected too, rather than used twice.
+    could silently pick single-letter columns, and so is a ``None`` entry,
+    which means "no column" (``allow_none=True`` keeps it, for a list that
+    may hold numbers instead of names). With ``distinct=True`` a repeated
+    column is rejected too, rather than used twice.
     """
     if isinstance(columns, str):
         raise TypeError(f"{name} must be a list of column names, not a str; use [{columns!r}] for one column")
@@ -258,10 +524,31 @@ def column_list(name: str, columns: Any, distinct: bool = False) -> list[Any]:
         columns = list(columns)
     except TypeError:
         raise TypeError(f"{name} must be a list of column names, got {type(columns).__name__}") from None
+    if not allow_none and any(c is None for c in columns):
+        raise ValueError(f"{name} contains None, which names no column; give column names only")
     repeated = [c for i, c in enumerate(columns) if c in columns[:i]] if distinct else []
     if repeated:
         raise ValueError(f"{name} repeats column(s): {list(dict.fromkeys(repeated))}")
     return columns
+
+
+def plain_index(data: pd.DataFrame) -> pd.DataFrame:
+    """*data* without the index level names that are also column labels; the index values are kept.
+
+    ``groupby`` and ``sort_values`` read such a name as ambiguous and raise
+    (as ``set_index("date", drop=False)`` leaves it).
+    """
+    names = list(data.index.names)
+    clash = [n is not None and n in data.columns for n in names]
+    if not any(clash):
+        return data
+    return data.rename_axis(index=[None if c else n for n, c in zip(names, clash)])
+
+
+def column_items(data: pd.DataFrame) -> Iterator[tuple[Any, pd.Series]]:
+    """Each column of *data* with its label, taken by position, so a repeated label gives each of its columns."""
+    for i, label in enumerate(data.columns):
+        yield label, data.iloc[:, i]
 
 
 def select_columns(data: pd.DataFrame, columns: Iterable[Any]) -> pd.DataFrame:
@@ -277,6 +564,16 @@ def select_columns(data: pd.DataFrame, columns: Iterable[Any]) -> pd.DataFrame:
         if (positions >= 0).all():
             return data.iloc[:, positions]
     return data[columns]
+
+
+def new_column(table: pd.DataFrame, name: str) -> Any:
+    """The key that adds the column *name* to *table*: a full-length tuple when its columns are a MultiIndex.
+
+    pandas 3.1 deprecates adding a column to MultiIndex columns by a shorter key.
+    """
+    if isinstance(table.columns, pd.MultiIndex):
+        return (name, *[""] * (table.columns.nlevels - 1))
+    return name
 
 
 #: Tick formatters that show text from the data, such as the labels given to ``set_xticks``.
@@ -359,6 +656,155 @@ def _figures(result: Any) -> list[Any]:
     return [f for f in (figure if isinstance(figure, list) else [figure]) if isinstance(f, FigureBase)]
 
 
+#: The figures pyplot has made for the plotting call running in this thread, or ``None`` outside a call.
+_made: contextvars.ContextVar[list[Any] | None] = contextvars.ContextVar("viz_calc_made", default=None)
+
+#: ``rcParams["figure.hooks"]`` entry for :func:`_note_figure`, active while a plotting call runs.
+_NOTE_FIGURE = f"{__name__}:_note_figure"
+
+
+def _note_figure(figure: Any) -> None:
+    """Note *figure*, which ``plt.figure`` has just made, as made by the plotting call running in this thread."""
+    made = _made.get()
+    if made is not None:
+        made.append(figure)
+
+
+def _style(text: Text) -> tuple[Text, str, Any, bool]:
+    """A copy of *text*'s look (font, colour, alignment, rotation), its text, position and ``parse_math``."""
+    look = copy.copy(text)  # cheaper than a new Text, which sets up its font from rcParams
+    look.set_fontproperties(text.get_fontproperties())  # a copy, since set_fontsize changes the font in place
+    return look, text.get_text(), text.get_position(), text.get_parse_math()
+
+
+def _set_style(text: Text, style: tuple[Text, str, Any, bool], own_transform: bool = False) -> None:
+    look, value, position, parse = style
+    transform = text.get_transform()
+    text.update_from(look)
+    if own_transform:  # a new tick's label, placed by that tick
+        text.set_transform(transform)
+    text.set_text(value)
+    text.set_position(position)
+    text.set_parse_math(parse)
+
+
+def _tick_labels(axis: Axis) -> list[Text]:
+    """The labels of the first major and minor tick, which Matplotlib copies to the ticks it adds."""
+    return [label for tick in (axis.majorTicks[0], axis.minorTicks[0]) for label in (tick.label1, tick.label2)]
+
+
+def _tick_params(axis: Axis) -> tuple[Any, ...]:
+    """What tick settings and tick label styling a chart may change on *axis*, in a form that compares."""
+    looks = [(t.get_rotation(), t.get_ha(), t.get_va(), t.get_fontsize(), to_rgba(t.get_color()), t.get_fontweight(),
+              t.get_visible(), t.get_parse_math()) for t in _tick_labels(axis)]
+    return axis.get_tick_params(which="major"), axis.get_tick_params(which="minor"), looks
+
+
+def _set_ticks(axis: Axis, params: tuple[Any, ...], labels: list[Any]) -> None:
+    """Make *axis*'s ticks afresh from *params*, their labels styled as *labels* (from :func:`_style`)."""
+    major, minor, _ = params
+    axis.set_tick_params(which="major", reset=True, **major)
+    axis.set_tick_params(which="minor", reset=True, **minor)
+    for label, style in zip(_tick_labels(axis), labels):
+        _set_style(label, style, own_transform=True)
+
+
+def _limits(ax: Axes) -> tuple[Any, Any, bool, bool]:
+    return ax.get_xlim(), ax.get_ylim(), ax.get_autoscalex_on(), ax.get_autoscaley_on()
+
+
+def _set_limits(ax: Axes, limits: tuple[Any, Any, bool, bool]) -> None:
+    xlim, ylim, x_auto, y_auto = limits
+    ax.set_autoscale_on(False)
+    ax.get_xlim()  # with autoscaling off, this drops the call's pending request to autoscale
+    ax.set_xlim(xlim)
+    ax.set_ylim(ylim)
+    ax.set_autoscalex_on(x_auto)
+    ax.set_autoscaley_on(y_auto)
+
+
+def _settings(ax: Axes) -> list[tuple[Callable[[], Any], Callable[[Any], Any]]]:
+    """``(get, set)`` pairs for what a chart may change on *ax*, in the order they are set back."""
+    def attribute(owner: Any, name: str) -> tuple[Callable[[], Any], Callable[[Any], Any]]:
+        return functools.partial(getattr, owner, name), functools.partial(setattr, owner, name)
+
+    pairs = [(ax.get_xscale, ax.set_xscale), (ax.get_yscale, ax.set_yscale)]
+    for axis in (ax.xaxis, ax.yaxis):
+        pairs += [(axis.get_major_locator, axis.set_major_locator), (axis.get_minor_locator, axis.set_minor_locator),
+                  (axis.get_major_formatter, axis.set_major_formatter),
+                  (axis.get_minor_formatter, axis.set_minor_formatter),
+                  *(attribute(axis, f"isDefault_{kind}") for kind in ("majloc", "minloc", "majfmt", "minfmt"))]
+    pairs += [
+        (lambda: ax.dataLim.get_points().copy(), ax.dataLim.set_points),
+        attribute(ax, "ignore_existing_data_limits"),
+        (ax.margins, lambda margins: ax.margins(*margins)),
+        (functools.partial(_limits, ax), functools.partial(_set_limits, ax)),
+        (ax.get_aspect, ax.set_aspect), (ax.get_adjustable, ax.set_adjustable),
+        (ax.get_subplotspec, lambda spec: spec is not None and ax.set_subplotspec(spec)),
+        (lambda: ax.get_position(original=True).bounds, ax.set_position), (ax.get_in_layout, ax.set_in_layout),
+        (ax.get_axisbelow, ax.set_axisbelow), (ax.get_facecolor, ax.set_facecolor),
+        (ax.get_frame_on, ax.set_frame_on), (ax.get_visible, ax.set_visible),
+        (lambda: ax.axison, lambda on: ax.set_axis_on() if on else ax.set_axis_off()),
+        *((spine.get_visible, spine.set_visible) for spine in ax.spines.values()),
+        attribute(ax, "legend_"),
+        (lambda: list(ax.containers), lambda containers: ax.containers.__setitem__(slice(None), containers)),
+    ]
+    if isinstance(ax, PolarAxes):
+        pairs += [(ax.get_theta_offset, ax.set_theta_offset), (ax.get_theta_direction, ax.set_theta_direction)]
+    return pairs
+
+
+def _differs(now: Any, before: Any) -> bool:
+    try:
+        return bool(now != before)
+    except ValueError:  # NumPy arrays
+        return True
+
+
+def _subfigures(figure: Any) -> Iterator[Any]:
+    """*figure* and the subfigures in it, at any depth."""
+    yield figure
+    for sub in figure.subfigs:
+        yield from _subfigures(sub)
+
+
+class _Drawing:
+    """The caller's Axes before a plotting call, so that a failed call can take back what it drew there."""
+
+    def __init__(self, axes: Iterable[Axes]) -> None:
+        self.axes = list(dict.fromkeys(axes))
+        figures = dict.fromkeys(ax.figure.figure for ax in self.axes)
+        parents = [*(sub for figure in figures for sub in _subfigures(figure)), *self.axes]
+        self.children = {parent: set(parent.get_children()) for parent in parents}
+        self.settings = [(get, set_, get()) for ax in self.axes for get, set_ in _settings(ax)]
+        self.ticks = {axis: (_tick_params(axis), [_style(label) for label in _tick_labels(axis)])
+                      for ax in self.axes for axis in (ax.xaxis, ax.yaxis)}
+        self.texts = {text: _style(text) for ax in self.axes
+                      for text in (*(c for c in ax.get_children() if isinstance(c, Text)), ax.xaxis.label,
+                                   ax.yaxis.label)}
+
+    def undo(self) -> None:
+        """Remove the artists, Axes and colour bars the call added, and set the caller's Axes back as they were."""
+        for ax in self.axes:  # a colour bar first: removing it also gives its Axes back the room it took
+            for artist in ax.get_children():
+                bar = getattr(artist, "colorbar", None)
+                if bar is not None and artist not in self.children[ax]:
+                    bar.remove()
+        for parent, before in self.children.items():
+            for artist in parent.get_children():
+                if artist not in before:
+                    with contextlib.suppress(NotImplementedError, ValueError):  # an artist that cannot be removed
+                        artist.remove()
+        for get, set_, value in self.settings:
+            if _differs(get(), value):
+                set_(value)
+        for axis, (params, labels) in self.ticks.items():
+            if _tick_params(axis) != params:  # new ticks only when needed: they can move a polar label a little
+                _set_ticks(axis, params, labels)
+        for text, style in self.texts.items():
+            _set_style(text, style)
+
+
 def cleanup_on_error(func: Callable[P, R]) -> Callable[P, R]:
     """Decorator for the plotting functions: their text is drawn as written, and a failed call closes its figures.
 
@@ -370,37 +816,86 @@ def cleanup_on_error(func: Callable[P, R]) -> Callable[P, R]:
     ``text.parse_math`` is off only while the call runs.
 
     A failed call would otherwise leave a half-drawn figure registered with
-    pyplot, which Jupyter or ``plt.show()`` would then display. Figures that
-    existed before the call (such as the one holding a caller's *ax*) are
-    left open.
+    pyplot, which Jupyter or ``plt.show()`` would then display. Only the
+    figures the call made are closed: those that existed before it (such as
+    the one holding a caller's *ax*) and those other threads make while it
+    runs are left open. What a failed call drew on a caller's *ax* is taken
+    off again: the artists, legends, colour bars and Axes it added are
+    removed, and the titles, axis labels, limits, scales, ticks, spines and
+    legend of *ax* are set back as they were.
+
+    An *ax* argument that is not one Matplotlib Axes (a figure, or the whole
+    array from ``plt.subplots``) raises ``TypeError`` before the call starts.
     """
+    names = list(inspect.signature(func).parameters)
+    ax_at = names.index("ax") if "ax" in names else None
+
     @functools.wraps(func)
     def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
-        before = set(plt.get_fignums())
-        text = _Text(a for a in (*args, *kwargs.values()) if isinstance(a, Axes))
+        if ax_at is not None:  # before anything is validated or drawn
+            ax = kwargs["ax"] if "ax" in kwargs else args[ax_at] if len(args) > ax_at else None
+            _check_ax_type(func.__name__, ax)
+        axes = [a for a in (*args, *kwargs.values()) if isinstance(a, Axes)]
+        text = _Text(axes)
         try:
-            with plt.rc_context(_NO_MATH):
+            drawing: _Drawing | None = _Drawing(axes)
+        except Exception:  # an Axes without the usual getters (a 3D one has no get_frame_on) is not taken back
+            drawing = None
+        hooks = plt.rcParams["figure.hooks"]
+        rc = {**_NO_MATH, "figure.hooks": hooks if _NOTE_FIGURE in hooks else [*hooks, _NOTE_FIGURE]}
+        outer, made = _made.get(), []
+        token = _made.set(made)
+        try:
+            with plt.rc_context(rc):
                 result = func(*args, **kwargs)
         except BaseException:
-            for num in set(plt.get_fignums()) - before:
-                plt.close(num)
+            for figure in made:
+                plt.close(figure)
+            if drawing is not None:
+                with contextlib.suppress(Exception):  # the call's own error is the one to report
+                    drawing.undo()
             raise
-        text.settle(_figures(result))
+        finally:
+            _made.reset(token)
+        if outer is not None:  # a plotting call made by another one: its figures are the outer call's too
+            outer.extend(made)
+        # The result holds the whole figure of a caller's Axes; outside its (sub)figure the call drew nothing.
+        callers = {a.figure.figure for a in axes}
+        text.settle([f for f in _figures(result) if f not in callers])
         return result
 
     return wrapper
 
 
+def _check_ax_type(name: str, ax: Any) -> None:
+    """Raise unless *ax* is ``None`` or one Matplotlib Axes (not a figure, or an array or list of Axes)."""
+    if ax is not None and not isinstance(ax, Axes):
+        raise TypeError(f"{name} needs ax to be one Matplotlib Axes, got {type(ax).__name__}; pass a single Axes, "
+                        "e.g. ax from fig, ax = plt.subplots() or axes[0] from a grid of them")
+
+
+def check_cartesian(ax: Axes | None) -> None:
+    """Raise unless *ax* is ``None`` or an ordinary Cartesian Axes (Matplotlib's ``"rectilinear"`` projection).
+
+    A chart drawn on a polar, map or 3D Axes would put its bars and points in
+    the wrong coordinates, or fail after drawing part of itself.
+    """
+    if ax is not None and ax.name != "rectilinear":
+        raise ValueError(f"this chart needs an ordinary (Cartesian) Axes, got a {ax.name!r} one; only radar and "
+                         "circular_bar draw on a polar Axes")
+
+
 def get_ax(ax: Axes | None = None, figsize: tuple[float, float] = (8, 5), **subplot_kw: Any) -> tuple[Any, Axes]:
-    """Return ``(figure, axes)``, creating a new figure only if *ax* is ``None``."""
+    """Return ``(figure, axes)``, creating a new figure only if *ax* is ``None``; a given *ax* must be Cartesian."""
     if ax is not None:
+        check_cartesian(ax)
         return ax.figure, ax
     fig, ax = plt.subplots(figsize=figsize, subplot_kw=subplot_kw or None)
     return fig, ax
 
 
 def palette(n: int, colors: Sequence[str] | str | None = None) -> list[str]:
-    """Return *n* colours.
+    """Return *n* colours (an ``int`` of at least 0).
 
     ``None`` uses Okabe–Ito for up to eight categories and the perceptually
     uniform ``viridis`` colormap beyond that. The eighth Okabe–Ito colour is
@@ -408,6 +903,7 @@ def palette(n: int, colors: Sequence[str] | str | None = None) -> list[str]:
     as ``dark_background``) it is white instead. A string names any
     Matplotlib colormap; a sequence of colours is cycled.
     """
+    check_count("n", n, minimum=0)
     if n <= 0:
         return []
     if colors is None:
@@ -415,6 +911,9 @@ def palette(n: int, colors: Sequence[str] | str | None = None) -> list[str]:
             return [foreground(None, c) if c == OKABE_ITO[7] else c for c in OKABE_ITO[:n]]
         colors = "viridis"
     if isinstance(colors, str):
+        if colors not in matplotlib.colormaps:
+            hint = f"; for one colour use [{colors!r}]" if is_color_like(colors) else ""
+            raise ValueError(f"colors must be a Matplotlib colormap name or a list of colours, got {colors!r}{hint}")
         cmap = plt.get_cmap(colors)
         return [to_hex(c) for c in cmap(np.linspace(0, 1, n) if n > 1 else [0.5])]
     colors = list(colors)
@@ -442,6 +941,20 @@ def slot_colors(colors: Any, slots: Sequence[str], name: str = "colors") -> list
     if bad:
         raise ValueError(f"{name} contains invalid colour(s): {bad}")
     return colors
+
+
+def check_color(name: str, value: Any) -> None:
+    """Raise unless *value* is one Matplotlib colour; a list of colours is rejected rather than cycled over the marks."""
+    if not is_color_like(value):
+        raise ValueError(f"{name} must be one colour, such as 'red', '#0072B2' or an RGB tuple, got {value!r}")
+
+
+def check_cmap(name: str, value: Any) -> None:
+    """Raise unless *value* is a Matplotlib colormap or the name of one (``None`` is Matplotlib's default)."""
+    if value is None or isinstance(value, Colormap) or isinstance(value, str) and value in matplotlib.colormaps:
+        return
+    hint = ", which is a colour, not a colormap" if is_color_like(value) else ""
+    raise ValueError(f"{name} must be a Matplotlib colormap name such as 'viridis', got {value!r}{hint}")
 
 
 class _VisibleBar:
@@ -770,7 +1283,8 @@ class AbbrevFormatter(ScalarFormatter):
         ticks = ticks[np.isfinite(ticks)]
         if ticks.size == 0 or np.max(np.abs(ticks)) < 1e4:
             return None
-        scale = self.axis.get_scale() if self.axis is not None else "linear"
+        get_scale = getattr(self.axis, "get_scale", None)  # the stand-in axis of create_dummy_axis has none
+        scale = get_scale() if get_scale is not None else "linear"
         steps = np.diff(np.sort(ticks))
         noise = 16 * np.spacing(np.max(np.abs(ticks)))  # float spacing at this magnitude
         if scale != "linear" or (steps.size and not np.allclose(steps, steps[0], rtol=1e-6, atol=noise)):

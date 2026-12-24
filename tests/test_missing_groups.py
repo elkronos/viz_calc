@@ -267,6 +267,16 @@ def test_ridgeplot_draws_a_missing_group_last_in_grey(trial_gaps):
     assert len(fills) == 4 and np.allclose(fills[-1].get_facecolors()[0][:3], GREY[:3])
 
 
+@pytest.mark.parametrize("stat", ["mean", "median"])
+def test_radar_draws_missing_rows_of_a_cut_column(stat):
+    # pd.cut with integer breaks gives interval[int64] groups, which raised pandas' IntCastingNaNError
+    d = pd.DataFrame({"v": [5.0, 10, 12, 20, 25, 8], "a": [1.0, 2, 3, 4, 5, 6], "b": [3.0, 1, 4, 1, 5, 9]})
+    d["band"] = pd.cut(d["v"], [9, 11, 30])
+    t = vc.radar(d, metrics=["v", "a", "b"], group="band", stat=stat).table
+    assert t["band"].iloc[:2].tolist() == [pd.Interval(9, 11), pd.Interval(11, 30)] and pd.isna(t["band"].iloc[2])
+    assert t[f"a_{stat}"].tolist() == [2.0, 4.0, 3.5]
+
+
 def test_descriptive_charts_without_missing_groups_have_no_missing_level():
     trial, m = datasets.trial(), datasets.measurements()
     assert "(missing)" not in _ticks(vc.ridgeplot(trial, x="score", group="arm").axes.get_yticklabels())

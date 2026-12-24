@@ -11,14 +11,18 @@ import numpy as np
 import pandas as pd
 from matplotlib.axes import Axes
 from matplotlib.colors import to_hex
+from matplotlib.layout_engine import ConstrainedLayoutEngine
 
 from . import stats as st
 from ._core import (
     NEUTRAL,
     OKABE_ITO,
     VizResult,
+    at_or_above_integer,
     category_order,
     check_choice,
+    check_cmap,
+    check_color,
     check_count,
     check_dataframe,
     check_distinct,
@@ -26,14 +30,19 @@ from ._core import (
     check_has_values,
     check_numeric,
     cleanup_on_error,
+    column_items,
     column_list,
     exact_mean,
+    float_eps,
     foreground,
     get_ax,
+    integer_mean_ceiling,
+    is_number_column,
     level_label,
     level_mask,
     select_columns,
     text_color,
+    with_full_labels,
 )
 
 __all__ = ["correlogram", "compare_correlations", "quadrant_plot"]
@@ -44,11 +53,11 @@ Adjust = Literal["holm", "fdr_bh", "bonferroni", "none"]
 
 def _numeric_columns(data: pd.DataFrame, columns: Sequence[str] | None) -> list[str]:
     if columns is None:
-        columns = [c for c in data.columns if pd.api.types.is_numeric_dtype(data[c]) and not pd.api.types.is_bool_dtype(data[c])]
+        columns = [c for c, s in column_items(data) if is_number_column(s)]
     else:
         columns = column_list("columns", columns, distinct=True)
-        check_dataframe(data, columns)
-        check_numeric(data, *columns)
+    check_dataframe(data, columns)
+    check_numeric(data, *columns)
     if len(columns) < 2:
         raise ValueError("need at least two numeric columns")
     check_finite(data, *columns)
@@ -64,15 +73,24 @@ def _pairwise(data: pd.DataFrame, cols: list[str], method: Method, level: float 
     return pd.DataFrame(rows)
 
 
-def _at_or_above(values: np.ndarray, centre: float, kind: str) -> np.ndarray:
+def _check_pairs(table: pd.DataFrame, cols: list[Any]) -> None:
+    """Raise if no pair in *table* (from :func:`_pairwise`) has a complete row: every cell would be empty."""
+    if not (table["n"] > 0).any():
+        raise ValueError(f"no row has a value in two of the columns {cols}, so there is no pair to correlate")
+
+
+def _at_or_above(values: np.ndarray, centre: float, kind: str, eps: float = np.finfo(float).eps) -> np.ndarray:
     """Which *values* are at or above *centre* (their ``"mean"`` or ``"median"``, per *kind*), rounding included.
 
     A value equal to the mean in decimal can differ from it by the rounding of
     every value, so for the mean the tolerance follows the data's scale, not the
-    mean's (which may be near zero); a median carries only its own rounding.
+    mean's (which may be near zero), and *eps*, the machine epsilon of the type
+    the values are stored in (wider for float32); a median carries only its
+    own rounding.
     """
     scale = float(np.mean(np.abs(values))) if kind == "mean" else abs(centre)
-    return values >= centre - (4 * np.finfo(float).eps * scale if np.isfinite(scale) else 0.0)
+    extra = eps if kind == "mean" and eps > np.finfo(float).eps else 0.0  # a float32 median is exact in float64
+    return values >= centre - ((4 * np.finfo(float).eps + extra) * scale if np.isfinite(scale) else 0.0)
 
 
 def _draw_matrix(ax: Axes, mat: np.ndarray, labels: list[str], triangle: str, vlim: float, cmap: str,
@@ -157,8 +175,10 @@ def correlogram(
     check_choice("triangle", triangle, ["lower", "upper", "full"])
     st._check_level(alpha, "alpha", "0.05, not 5")
     check_count("decimals", decimals, minimum=0)
+    check_cmap("cmap", cmap)
     cols = _numeric_columns(data, columns)
     table = _pairwise(data, cols, method)
+    _check_pairs(table, cols)
     table["p_adjusted"] = st.adjust_pvalues(table["p"], p_adjust)
     table["significant"] = table["p_adjusted"] < alpha
 
@@ -192,6 +212,7 @@ def correlogram(
 
 
 @cleanup_on_error
+@with_full_labels("group", lists=("columns",))
 def compare_correlations(
     data: pd.DataFrame,
     group: str,
@@ -233,6 +254,7 @@ def compare_correlations(
     check_choice("p_adjust", p_adjust, ["holm", "fdr_bh", "bonferroni", "none"])
     st._check_level(alpha, "alpha", "0.05, not 5")
     check_count("decimals", decimals, minimum=0)
+    check_cmap("cmap", cmap)
     if columns is not None:
         columns = column_list("columns", columns, distinct=True)
         if group in columns:
@@ -244,12 +266,14 @@ def compare_correlations(
         note = f" ({dropped} row(s) with a missing {group!r} are left out)" if dropped else ""
         raise ValueError(f"compare_correlations needs at least two groups{note}")
     per_group = {g: _pairwise(data[level_mask(data[group], g)], cols, method) for g in groups}
+    _check_pairs(pd.concat(per_group.values()), cols)
 
     frames = []
     for ga, gb in combinations(groups, 2):
         a, b = per_group[ga], per_group[gb]
         z, p = st.compare_correlations_test(b["r"], b["n"], a["r"], a["n"], method)
-        f = pd.DataFrame({"group_a": ga, "group_b": gb, "var1": a["var1"], "var2": a["var2"],
+        # One group per row: pandas would read a tuple group such as ("a", 1) as a column of values
+        f = pd.DataFrame({"group_a": [ga] * len(a), "group_b": [gb] * len(a), "var1": a["var1"], "var2": a["var2"],
                           "r_a": a["r"], "n_a": a["n"], "r_b": b["r"], "n_b": b["n"],
                           "difference": b["r"] - a["r"], "z": z, "p": p})
         f["p_adjusted"] = st.adjust_pvalues(f["p"], p_adjust)
@@ -279,7 +303,10 @@ def compare_correlations(
     for ax in list(axes.flat)[len(pairs):]:
         ax.set_visible(False)
     fig.suptitle(f"Differences in {method} correlations  (* p < {alpha}, Fisher z, {p_adjust}-adjusted)", x=0.01, ha="left")
-    fig.tight_layout()
+    # Under rcParams["figure.constrained_layout.use"] the colour bars are already laid out, and Matplotlib
+    # refuses to switch such a figure to tight_layout.
+    if not isinstance(fig.get_layout_engine(), ConstrainedLayoutEngine):
+        fig.tight_layout()
     return VizResult(fig, axes, table, {"method": method, "p_adjust": p_adjust, "alpha": alpha,
                                         "group_correlations": per_group,
                                         "dropped_missing_group": int(data[group].isna().sum())})
@@ -294,6 +321,7 @@ def _zscores(values: np.ndarray, center: float) -> tuple[np.ndarray, float]:
 
 
 @cleanup_on_error
+@with_full_labels("x", "y", "label")
 def quadrant_plot(
     data: pd.DataFrame,
     x: str,
@@ -319,10 +347,11 @@ def quadrant_plot(
         Split at the ``"mean"`` or ``"median"``. The median gives quadrants
         that are balanced on each axis when the data are skewed. Points at the
         centre count as "high", including values that differ from the mean
-        only by floating-point rounding.
+        only by floating-point rounding, that of float32 or float16 storage
+        included. Integer columns are compared with their mean exactly.
     label
-        Optional column whose values annotate each point. It may be *x* or
-        *y* itself.
+        Optional column whose values annotate each point; a point with a
+        missing label gets none. It may be *x* or *y* itself.
     fit
         Draw the ordinary least-squares line.
     """
@@ -332,6 +361,9 @@ def quadrant_plot(
     check_finite(data, x, y)
     check_choice("center", center, ["mean", "median"])
     check_choice("method", method, ["pearson", "spearman"])
+    if color is not None:  # None leaves the colour to Matplotlib
+        check_color("color", color)
+    check_has_values(data, x, y, label)
     d = select_columns(data, [c for c in dict.fromkeys([x, y, label]) if c is not None]).dropna(subset=[x, y])
     if len(d) < 3:
         raise ValueError("need at least three complete observations")
@@ -339,12 +371,24 @@ def quadrant_plot(
     if constant:
         raise ValueError(f"column(s) have a single value, so there are no quadrants: {constant}")
     xr, yr = d[x].to_numpy(float), d[y].to_numpy(float)
+    for name, v in ((x, xr), (y, yr)):
+        if np.ptp(v) == 0:  # different integers that float64 stores as one number, such as 2**62 + 0 to 15
+            raise ValueError(f"column {name!r} spans {int(d[name].max()) - int(d[name].min())} at a size of "
+                             f"{abs(v[0]):.6g}, too narrow for float64 to draw its points apart; subtract an "
+                             "offset first, e.g. data[x] - data[x].min()")
     # exact_mean is the correctly rounded mean, so a point exactly on the mean is not pushed below it.
     rx = exact_mean(xr) if center == "mean" else float(np.median(xr))
     ry = exact_mean(yr) if center == "mean" else float(np.median(yr))
     # Classify on the raw values: standardizing cannot change which side a point is on, but its rounding
     # error can move a point that sits exactly on the mean across the line.
-    right, top = _at_or_above(xr, rx, center), _at_or_above(yr, ry, center)  # points at the centre count as "high"
+    # Points at the centre count as "high"; the tolerance follows the precision the values are stored in.
+    right, top = _at_or_above(xr, rx, center, float_eps(d[x])), _at_or_above(yr, ry, center, float_eps(d[y]))
+    if center == "mean":  # integers are compared with their mean exactly, as float64 cannot hold them above 2**53
+        ceil_x, ceil_y = integer_mean_ceiling(d[x]), integer_mean_ceiling(d[y])
+        if ceil_x is not None:
+            right = at_or_above_integer(d[x], ceil_x)
+        if ceil_y is not None:
+            top = at_or_above_integer(d[y], ceil_y)
     for name, side in ((x, right), (y, top)):
         if side.all() or not side.any():
             hint = " (heavy ties); try center='mean'" if center == "median" else ""
@@ -360,12 +404,16 @@ def quadrant_plot(
     ax.axvline(cx, color=foreground(ax), lw=0.8)
     ax.axhline(cy, color=foreground(ax), lw=0.8)
     if fit and np.ptp(xv) > 0:
-        slope, intercept = np.polyfit(xv, yv, 1)
+        # Centred on the midrange, which cannot overflow, so that a large offset such as 2**53 + 0..15 does not
+        # make the fit rank-deficient
+        mx, my = xv.min() / 2 + xv.max() / 2, yv.min() / 2 + yv.max() / 2
+        slope, intercept = np.polyfit(xv - mx, yv - my, 1)
         grid = np.linspace(xv.min(), xv.max(), 50)
-        ax.plot(grid, intercept + slope * grid, color=OKABE_ITO[5], lw=1.5)
+        ax.plot(grid, my + intercept + slope * (grid - mx), color=OKABE_ITO[5], lw=1.5)
     if label is not None:
         for xi, yi, t in zip(xv, yv, d[label]):
-            ax.annotate(str(t), (xi, yi), xytext=(3, 3), textcoords="offset points", fontsize=7, color=NEUTRAL)
+            if not pd.isna(t):  # a missing label is left off rather than written as "nan"
+                ax.annotate(str(t), (xi, yi), xytext=(3, 3), textcoords="offset points", fontsize=7, color=NEUTRAL)
 
     spec = [("high x, high y", right & top, 0.97, 0.97, "right", "top"),
             ("low x, high y", ~right & top, 0.03, 0.97, "left", "top"),
