@@ -440,7 +440,7 @@ _TEMPORAL = {
     "list of timedeltas": list(_DAYS - _DAYS[0]),
     "list of datetime64": list(_DAYS.to_numpy()),
     "object column": pd.Series(list(_DAYS), dtype=object),
-    "datetime64 NaT among numbers": [1.0, 2.0, np.datetime64("NaT"), 4.0],
+    "datetime64 NaT among numbers": [1.0, 2.0, np.datetime64("NaT", "ns"), 4.0],
     "only missing datetimes": pd.Series([pd.NaT] * 4),
 }
 _NUMBERS = [1.0, 2.0, 4.0, 3.0]
