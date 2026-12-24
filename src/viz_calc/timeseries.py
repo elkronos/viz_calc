@@ -54,6 +54,7 @@ from ._core import (
     select_columns,
     slot_colors,
     text_as_written,
+    with_full_labels,
 )
 
 __all__ = ["period_bars", "timeseries_fill", "calendar_heatmap", "gantt", "duration_plot", "animated_bubble"]
@@ -94,6 +95,14 @@ def _numpy_dates(s: pd.Series) -> pd.Series:
     # Timestamp and datetime are subclasses of date, so timestamps are tested first.
     t = s.dtype.pyarrow_dtype
     if issubclass(s.dtype.type, datetime.datetime):
+        if t.tz is not None and int(pd.__version__.split(".")[0]) < 3:
+            # pandas 2.1 to 2.3 crash (segfault) converting values before 1677 in a zone with clock changes, such as
+            # America/New_York, even to object; hand them to _dates as Python datetimes, which names the first one
+            low = s.astype("int64[pyarrow]").min()  # in the column's own unit, cast by Arrow
+            per = {"s": 10**9, "ms": 10**6, "us": 10**3, "ns": 1}[t.unit]
+            changes = pd.DatetimeTZDtype("ns", t.tz).tz.utcoffset(None) is None  # UTC and fixed offsets convert
+            if changes and pd.notna(low) and low < pd.Timestamp.min.value // per:
+                return pd.Series(s.array.__arrow_array__().to_pylist(), index=s.index, name=s.name, dtype=object)
         try:
             return s.astype(pd.DatetimeTZDtype(t.unit, t.tz) if t.tz else f"datetime64[{t.unit}]")
         except (ValueError, OverflowError):  # past 2262 on pandas 2.0 (2.1 with a zone): _dates names the value
@@ -541,6 +550,7 @@ def period_bars(
 
 
 @cleanup_on_error
+@with_full_labels("time", lists=("series",))
 def timeseries_fill(
     data: pd.DataFrame,
     time: str,
@@ -794,6 +804,7 @@ def _timeline(ax: Axes, labels: list[str], starts: pd.Series, ends: pd.Series, c
 
 
 @cleanup_on_error
+@with_full_labels("task", "start", "end", "group")
 def gantt(
     data: pd.DataFrame,
     task: str,
@@ -884,6 +895,7 @@ def gantt(
 
 
 @cleanup_on_error
+@with_full_labels("label", "start", "end", "inner_start", "inner_end")
 def duration_plot(
     data: pd.DataFrame,
     label: str,
@@ -1090,6 +1102,7 @@ def _check_positive(name: str, value: Any) -> None:
 
 
 @cleanup_on_error
+@with_full_labels("time", "x", "y", "size", "color", "label")
 def animated_bubble(
     data: pd.DataFrame,
     time: str,
@@ -1193,8 +1206,9 @@ def animated_bubble(
             ax.scatter(sub[x], sub[y], s=sub[size] / smax * max_area, color=col, alpha=0.65, edgecolors="white",
                        label=name)
             if label is not None:  # label only the bubbles that are drawn, and only when there is a label
-                for _, r in sub.dropna(subset=[label]).iterrows():
-                    ax.annotate(level_label(r[label]), (r[x], r[y]), fontsize=7, ha="center", va="center")
+                shown = sub[sub[label].notna()]
+                for text, px, py in zip(shown[label], shown[x], shown[y], strict=True):
+                    ax.annotate(level_label(text), (px, py), fontsize=7, ha="center", va="center")
         ax.set_xlim(*xlim)
         ax.set_ylim(*ylim)
         ax.set_xlabel(level_label(x))
