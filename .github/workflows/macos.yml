@@ -1,25 +1,20 @@
 name: macOS
 
 # The test suite on macOS with the newest releases and every extra. GitHub has few macOS machines: when none
-# is free, it cancels the job after about 15 minutes and marks the run as failed. In a workflow of its own
-# that leaves CI green and the Docs workflow, which waits for CI, publishing. macos-retry.yml starts such a
-# run again. Leave this check out of the required checks of `main`.
+# is free, it cancels the job after about 15 minutes and marks the run as failed. So nothing waits for this
+# workflow: it is not part of CI, which the Docs workflow waits for, and it runs after a merge instead of on
+# pull requests. To test a branch on macOS, start it by hand from that branch. macos-retry.yml starts a run
+# that got no machine again, and in the end removes it. Leave this check out of the required checks of `main`.
 
 on:
   push:
     branches: [main]
-  pull_request:
   schedule:
     - cron: "47 6 * * 1"
   workflow_dispatch:
 
 permissions:
   contents: read
-
-# As in ci.yml: a new push to a pull request cancels the run for the commit it replaces, and no other run does.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
 
 jobs:
   test:
