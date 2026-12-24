@@ -4,6 +4,7 @@ import inspect
 from datetime import date
 from fractions import Fraction
 from io import BytesIO
+from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -435,7 +436,7 @@ def test_multi_page_result_saves_to_a_pdf_stream():
 def test_multi_page_result_still_saves_numbered_files(tmp_path):
     res = vc.profile_boxes(datasets.measurements(), per_page=2)
     paths = res.save(tmp_path / "boxes.png")
-    assert [p.split("/")[-1] for p in paths] == [f"boxes_{i}.png" for i in range(1, len(res.figure) + 1)]
+    assert [Path(p).name for p in paths] == [f"boxes_{i}.png" for i in range(1, len(res.figure) + 1)]
 
 
 # --- figures are closed when a call fails ---------------------------------------------------------------------------

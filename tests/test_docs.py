@@ -661,7 +661,7 @@ def test_readme_lints_what_ci_lints():
 
 # --- voice ---------------------------------------------------------------------------------------------------------
 
-VOICE_PAGES = ["README.md", *sorted(str(p.relative_to(ROOT)) for p in (ROOT / "docs").rglob("*.md"))]
+VOICE_PAGES = ["README.md", *sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / "docs").rglob("*.md"))]
 BANNED_WORDS = ("delve", "foster", "leverage", "utilize", "facilitate", "empower", "streamline", "robust",
                 "cutting-edge", "paradigm shift", "game changer", "tapestry", "realm", "beacon", "multifaceted",
                 "meticulous", "intricate", "paramount", "transformative", "elevate", "embark", "supercharge",
