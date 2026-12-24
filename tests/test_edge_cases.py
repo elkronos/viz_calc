@@ -546,6 +546,13 @@ def test_animated_bubble_labels_only_drawn_points_and_rejects_all_missing_size()
         vc.animated_bubble(df.assign(s=np.nan), time="t", x="x", y="y", size="s")
 
 
+def test_animated_bubble_writes_integer_labels_as_integers_in_a_numeric_frame():
+    # read row by row, a frame of numbers alone made each label a float: "10.0"
+    df = pd.DataFrame({"t": [1, 1], "x": [0.0, 1.0], "y": [0.0, 1.0], "s": [1.0, 2.0], "lab": [10, 20]})
+    res = vc.animated_bubble(df, time="t", x="x", y="y", size="s", label="lab")
+    assert [t.get_text() for t in res.axes.texts][:2] == ["10", "20"]
+
+
 @pytest.mark.parametrize("dtype,start,end,change", [("uint8", 5, 3, -2), ("int8", 100, -100, -200)])
 def test_dumbbell_small_and_unsigned_integers_do_not_wrap(dtype, start, end, change):
     df = pd.DataFrame({"k": ["a"], "s": np.array([start], dtype=dtype), "e": np.array([end], dtype=dtype)})

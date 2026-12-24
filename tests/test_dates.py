@@ -174,6 +174,24 @@ def test_arrow_timestamps_beyond_2262_draw_or_raise_a_clear_error(chart, dtype):
     assert type(error.value) is ValueError  # OutOfBoundsDatetime subclasses ValueError
 
 
+@pytest.mark.parametrize("chart", ["period_bars", "gantt"])
+def test_zoned_arrow_timestamps_before_1677_draw_or_raise_a_clear_error(chart):
+    # pandas 2.1 to 2.3 crashed (segfault) converting them to NumPy dates, even to object
+    pytest.importorskip("pyarrow")
+    utc = datetime.timezone.utc
+    dates = pd.Series([datetime.datetime(1500, 1, 15, tzinfo=utc), datetime.datetime(1500, 2, 15, tzinfo=utc)],
+                      dtype="timestamp[s, tz=America/New_York][pyarrow]")
+    d = pd.DataFrame({"t": ["a", "b"], "d": dates, "e": dates, "v": [1.0, 2.0]})
+    draw = (lambda: vc.period_bars(d, date="d", value="v")) if chart == "period_bars" else (
+        lambda: vc.gantt(d, task="t", start="d", end="e"))
+    if not PANDAS_2:
+        draw()
+        return
+    with pytest.raises(ValueError, match="column 'd' could not be parsed as dates: .* is outside the dates") as error:
+        draw()
+    assert type(error.value) is ValueError
+
+
 @pytest.mark.parametrize("freq,limits", [
     ("day", "1677-09-22 to 2262-04-10"),
     ("week", "1677-09-27/1677-10-03 to 2262-03-31/2262-04-06"),
