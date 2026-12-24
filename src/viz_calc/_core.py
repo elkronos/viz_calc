@@ -1681,8 +1681,8 @@ def require(module: str, extra: str) -> Any:
 def install_hint(extra: str) -> str:
     """The pip command that installs an extra's packages.
 
-    viz_calc is not on PyPI, so ``pip install "viz_calc[extra]"`` would fetch
-    whatever someone else publishes under that name. The packages and their
+    It adds the packages alone, so an install from git or a checkout is not
+    replaced by the release on PyPI. The packages and their
     minimum versions come from the installed package metadata, which is built
     from pyproject.toml; when it has no entry for the extra, the hint installs
     viz_calc with the extra from the git URL.

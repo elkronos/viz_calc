@@ -38,7 +38,7 @@ if TYPE_CHECKING:
     from .network import network_map, sankey
     from .timeseries import animated_bubble, calendar_heatmap, duration_plot, gantt, period_bars, timeseries_fill
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 __all__ = [
     "VizResult", "OKABE_ITO", "palette", "stats", "datasets",

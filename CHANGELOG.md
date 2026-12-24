@@ -1,6 +1,61 @@
 # Changelog
 
-## Unreleased
+## 1.2.0 - 2026-12-24
+
+### Upgrading from 1.1.0
+No function or argument was removed. On the bundled datasets the tables of the
+35 gallery charts match 1.1.0, apart from two integer columns that were floats.
+These are the main changes that can stop a call that ran on 1.1.0, or change its
+numbers or its picture; the sections below have the details and the rest.
+
+Calls that ran and now raise an error:
+- infinite or complex values in a column that a chart draws;
+- dates, durations, complex values or a lone string given to a `viz_calc.stats`
+  function, impossible counts in `wilson_ci`, and correlations outside [-1, 1]
+  in `compare_correlations_test`;
+- one column given for two roles that cannot share it, or listed by both its
+  names, `"g"` and `("g", "")`;
+- two levels that would be labelled alike, such as `1` and `"1"`, or a real
+  `"(missing)"` level next to missing values; a `waterfall` step named like its
+  total bar; two equal `labels=` in `timeseries_fill`;
+- a chart with nothing to draw: a label column without values, or no row that
+  holds every value the chart needs;
+- option values that were ignored or misread: a `sort=` that is not one of the
+  documented values, a list for a single colour, a boolean or fractional
+  `seed=`, a `pca_plot` `order=` that leaves out a group, more titles than items
+  in `to_pptx`, or more colours than a qualitative map has in `palette`;
+- a polar Axes for a chart that draws in Cartesian coordinates;
+- text dates without a year, with an unknown time zone name (on pandas 2), or
+  that read both month first and day first; a number for `gantt(today=)`; and a
+  `duration_plot` inner window outside its window.
+
+Numbers that change:
+- `threshold="mean"` and `"median"` in `benchmark_bar` and `centered_bar` use
+  only the rows drawn, which matters with a missing `x` or a partial `order=`;
+- rows with a missing group are drawn as "(missing)" in `lollipop`,
+  `divergent_bar`, `stacked_percentages`, `percent_grid`, `histogram`,
+  `ridgeplot` and `radar`, which left them out;
+- `pca_plot(ellipse="confidence")` draws wider ellipses, about twice as wide
+  with 5 points per group and 4% wider with 50;
+- the BCa intervals of `estimation_plot` and `bootstrap_ci` change where
+  bootstrap values tie with the estimate, and slightly when a group has more
+  than 2,000 rows;
+- an end given as a `Period` in `gantt` and `duration_plot` stands for the end
+  of that period, so February 2024 lasts 29 days instead of 0;
+- text dates with two-digit years are read day first when only that fits the
+  whole column;
+- group means can move in the last digit, and integer columns stay integers in
+  the `waterfall` and `funnel` tables.
+
+Pictures that change:
+- `$` in labels and data is drawn as written, not as mathtext;
+- large values on axes read 10K or 2.5M, and `"tab10"` and other qualitative
+  maps give their first colours in order;
+- long labels are shortened in `profile_bars`, `profile_boxes` and `bullet`;
+- `calendar_heatmap` leaves out years without data, and `upset` notes how many
+  intersections it hides.
+
+The minimum versions rise to NumPy 1.24.1 and SciPy 1.11.1.
 
 ### Changed
 - Labels passed to a Matplotlib chart, such as `start_label=` in `dumbbell` or
@@ -438,9 +493,9 @@
   intervals differ from 1.1.0 by Monte Carlo noise; when every group has 2,000
   rows or fewer, the resamples are drawn as in 1.1.0.
 - The error for a missing optional dependency suggested
-  `pip install "viz_calc[extra]"`. `viz_calc` is not on PyPI, so that command
-  would install whatever someone else publishes under the name. The message
-  now names the extra's packages and minimum versions.
+  `pip install "viz_calc[extra]"`. `viz_calc` was not on PyPI, so that command
+  would have installed whatever someone else published under the name. The
+  message now names the extra's packages and minimum versions.
 - `pca_plot(ellipse="confidence")` sized the region for a group mean with the
   chi-square radius, which assumes a known covariance: a nominal 95% ellipse
   covered the true mean about 51% of the time in groups of 3, 75% in groups of 5
@@ -1103,6 +1158,8 @@
   but hash apart, are still compared pair by pair.
 
 ### Documentation
+- The README, the home page and Getting started install `viz_calc` from PyPI, and
+  the README image is the one of the release.
 - The `to_pptx` docstring and the walkthroughs point to the install section
   instead of `pip install "viz_calc[...]"`.
 - The `welch_test` docstring and the methodology page say that two constant
@@ -1139,11 +1196,9 @@
   PyPI with a pending trusted publisher (owner `elkronos`, repository
   `viz_calc`, workflow `publish.yml`, environment `pypi`), create the `pypi`
   environment in the repository settings, rename the Unreleased heading to the
-  version and release date and bump `__version__`, then tag and publish the
-  release. A last step, after the first upload, moves the install lines to PyPI
-  and pins the README image URL to the tag. It also gives the commits for
-  tagging 1.0.0 (`b2cc93d`) and 1.1.0 (`8fa3974`), which were never tagged, and
-  their release date, 2026-09-28.
+  version and release date, bump `__version__` and point the README image at
+  the new tag, then tag and publish the release. It also gives the commits for
+  tagging 1.0.0 (`b2cc93d`) and 1.1.0 (`8fa3974`), which were never tagged.
 - The Conventions section of Getting started lists which charts draw a
   "(missing)" group, which leave those rows out and count them, and which rows
   `threshold="mean"` is taken from.
@@ -1448,7 +1503,7 @@
   that a Docs run that cannot read the head of `main` publishes nothing, and
   that CI's check of the built wheel imports every module.
 
-## 1.1.0
+## 1.1.0 - 2026-09-28
 
 Fixes from an adversarial review of 1.0.0, each covered by a regression test
 in `tests/` and run on the newest and the oldest supported dependency
@@ -1654,7 +1709,7 @@ versions.
 - Walkthrough numbers match the code and every code block runs as written;
   a test runs each page and compares its tables.
 
-## 1.0.0
+## 1.0.0 - 2026-09-28
 
 First packaged release. The standalone `analyses/` and `templates/` scripts
 are replaced by the installable `viz_calc` package.

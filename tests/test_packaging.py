@@ -798,3 +798,14 @@ def test_docs_deploy_publishes_nothing_when_it_cannot_read_main(tmp_path):
     branches = subprocess.run([git, "--git-dir", str(remote), "branch", "--list"], capture_output=True, text=True,
                               check=True).stdout
     assert branches == ""
+
+
+def test_readme_image_and_changelog_name_the_version_being_released():
+    import viz_calc
+
+    # PyPI shows the README of a release as it was uploaded, so its image is the one tagged with that release.
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
+    newest = re.findall(r"^## (\d+\.\d+\.\d+) - \d{4}-\d{2}-\d{2}$", changelog, re.M)[0]
+    assert newest == viz_calc.__version__
+    assert re.findall(r"viz_calc/([^/]+)/docs/images/", readme) == [f"v{viz_calc.__version__}"]

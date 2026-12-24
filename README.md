@@ -21,15 +21,18 @@ res.info["comparisons"]     # mean difference + bootstrap CI, Hedges' g, Holm-ad
 res.save("effect.png")
 ```
 
-<p align="center"><img src="https://raw.githubusercontent.com/elkronos/viz_calc/main/docs/images/estimation_plot.png" width="560" alt="Estimation plot"></p>
+<p align="center"><img src="https://raw.githubusercontent.com/elkronos/viz_calc/v1.2.0/docs/images/estimation_plot.png" width="560" alt="Estimation plot"></p>
 
 ## Install
 
 ```bash
-pip install "viz_calc @ git+https://github.com/elkronos/viz_calc"
-pip install "viz_calc[all] @ git+https://github.com/elkronos/viz_calc"   # + networkx, plotly, python-pptx
-pip install "viz_calc[image] @ git+https://github.com/elkronos/viz_calc" # + kaleido, for PNG/SVG of Plotly charts
+pip install viz_calc
+pip install "viz_calc[all]"     # + networkx, plotly, python-pptx
+pip install "viz_calc[image]"   # + kaleido, for PNG/SVG of Plotly charts
 ```
+
+The unreleased code on `main` installs with
+`pip install "viz_calc @ git+https://github.com/elkronos/viz_calc"`.
 
 The core needs NumPy, pandas, Matplotlib and SciPy (Python ≥ 3.10). The
 package also lists python-dateutil and Pillow, which pandas and Matplotlib
