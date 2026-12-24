@@ -10,14 +10,15 @@ numbers or its picture; the sections below have the details and the rest.
 
 Calls that ran and now raise an error:
 - infinite or complex values in a column that a chart draws;
-- dates, durations, complex values or a lone string given to a `viz_calc.stats`
-  function, impossible counts in `wilson_ci`, and correlations outside [-1, 1]
-  in `compare_correlations_test`;
+- dates, durations, complex values or text, such as `["1", "2"]`, given to a
+  `viz_calc.stats` function, impossible counts in `wilson_ci`, and correlations
+  outside [-1, 1] in `compare_correlations_test`;
 - one column given for two roles that cannot share it, or listed by both its
   names, `"g"` and `("g", "")`;
-- two levels that would be labelled alike, such as `1` and `"1"`, or a real
-  `"(missing)"` level next to missing values; a `waterfall` step named like its
-  total bar; two equal `labels=` in `timeseries_fill`;
+- two levels that would be labelled alike, such as `1` and `"1"`, nodes of
+  `network_map` and `sankey` included, or a real `"(missing)"` level next to
+  missing values; a `waterfall` step named like its total bar; two equal
+  `labels=` in `timeseries_fill`;
 - a chart with nothing to draw: a label column without values, or no row that
   holds every value the chart needs;
 - option values that were ignored or misread: a `sort=` that is not one of the
@@ -44,6 +45,11 @@ Numbers that change:
   of that period, so February 2024 lasts 29 days instead of 0;
 - text dates with two-digit years are read day first when only that fits the
   whole column;
+- `likert` matches `True` and `False` with 1 and 0; when the answers were one
+  kind and `levels=` the other, it showed 0% for every level;
+- a `waterfall` that closes at zero ends at exactly 0, not at 5.6e-17;
+- the signs of `pca` components can flip where two loadings tie for the largest,
+  as they do with two standardized features;
 - group means can move in the last digit, and integer columns stay integers in
   the `waterfall` and `funnel` tables.
 
@@ -51,6 +57,9 @@ Pictures that change:
 - `$` in labels and data is drawn as written, not as mathtext;
 - large values on axes read 10K or 2.5M, and `"tab10"` and other qualitative
   maps give their first colours in order;
+- a share that is not quite 0% or 100% no longer reads as that: 99.6% was
+  labelled 100% in `stacked_percentages`;
+- integer labels in `bullet` read 2023, not 2023.0, next to decimal values;
 - long labels are shortened in `profile_bars`, `profile_boxes` and `bullet`;
 - `calendar_heatmap` leaves out years without data, and `upset` notes how many
   intersections it hides.
