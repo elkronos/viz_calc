@@ -409,7 +409,8 @@ def test_macos_has_a_workflow_that_neither_ci_nor_docs_waits_for():
     on_macos = {name for name, text in workflows.items() if re.search(r"^[^#\n]*\bmacos-", text, re.M)}
     assert on_macos == {"macos.yml"}
     on = re.search(r"^on:\n((?:  .*\n)+)", workflows["macos.yml"], re.M).group(1)
-    assert "  push:\n    branches: [main]\n" in on and "  pull_request:\n" in on
+    assert "  push:\n    branches: [main]\n" in on and "  workflow_dispatch:\n" in on
+    assert "pull_request" not in on, "a pull request would wait for a macOS machine"
     jobs = _jobs(workflows["macos.yml"])
     assert len(jobs) == 1
     job = jobs["test"]
@@ -418,38 +419,41 @@ def test_macos_has_a_workflow_that_neither_ci_nor_docs_waits_for():
     assert "continue-on-error" not in job, "a failed test on macOS would not show"
 
 
-@pytest.mark.parametrize(("conclusion", "attempt", "retries"), [
-    ("failure", 1, True), ("failure", 4, True), ("failure", 5, False), ("cancelled", 1, False), ("success", 1, False)])
-def test_macos_retry_stops_after_five_attempts(conclusion, attempt, retries):
+@pytest.mark.parametrize(("conclusion", "looks"), [("failure", True), ("cancelled", False), ("success", False)])
+def test_macos_retry_looks_only_at_failed_runs(conclusion, looks):
     workflow = _workflows()["macos-retry.yml"]
     assert "    workflows: [macOS]\n    types: [completed]\n" in workflow
-    run = {"github.event.workflow_run.conclusion": conclusion, "github.event.workflow_run.run_attempt": attempt}
-    assert _evaluate(_condition(_jobs(workflow)["retry"]), run) is retries
+    run = {"github.event.workflow_run.conclusion": conclusion}
+    assert _evaluate(_condition(_jobs(workflow)["retry"]), run) is looks
 
 
-@pytest.mark.parametrize(("job", "retried"), [
+@pytest.mark.parametrize(("attempt", "request_"), [
+    (1, "POST repos/o/r/actions/runs/12/rerun-failed-jobs\n"),
+    (4, "POST repos/o/r/actions/runs/12/rerun-failed-jobs\n"),
+    (5, "DELETE repos/o/r/actions/runs/12\n")])
+@pytest.mark.parametrize(("job", "no_machine"), [
     ({"conclusion": "cancelled", "runner_name": "", "steps": []}, True),  # what GitHub reports without a machine
     ({"conclusion": "cancelled", "runner_name": None, "steps": []}, True),
     ({"conclusion": "failure", "runner_name": "GitHub Actions 7", "steps": [{"conclusion": "failure"}]}, False),
 ])
-def test_macos_retry_starts_only_runs_that_got_no_machine(tmp_path, job, retried):
+def test_macos_retry_handles_only_runs_that_got_no_machine(tmp_path, job, no_machine, attempt, request_):
     if os.name == "nt" or not all(map(shutil.which, ("bash", "jq"))):
         pytest.skip("needs bash and jq")
-    script = _step_script(_workflows()["macos-retry.yml"], "Start the run again if no machine took its job")
-    # Stands in for the gh command: a POST is recorded, and a read applies the --jq filter to the jobs.
+    script = _step_script(_workflows()["macos-retry.yml"], "Start the run again, or remove it, if no machine took its job")
+    # Stands in for the gh command: a POST or DELETE is recorded, and a read applies the --jq filter to the jobs.
     (tmp_path / "jobs.json").write_text(json.dumps({"jobs": [job]}), encoding="utf-8")
     gh = tmp_path / "gh"
     gh.write_text('#!/bin/bash\nif [ "$2" = -X ]; then echo "$3 $4" >> "$HERE/posts"; '
                   'else echo "$2" >> "$HERE/reads"; jq "$4" "$HERE/jobs.json"; fi\n', encoding="utf-8")
     gh.chmod(0o755)
     env = {**os.environ, "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}", "HERE": str(tmp_path),
-           "GITHUB_REPOSITORY": "o/r", "RUN": "12", "ATTEMPT": "2"}
+           "GITHUB_REPOSITORY": "o/r", "RUN": "12", "ATTEMPT": str(attempt), "SHA": "0123456789"}
     subprocess.run(["bash", "-e", "-c", script], env=env, check=True, capture_output=True)
-    assert (tmp_path / "reads").read_text(encoding="utf-8") == "repos/o/r/actions/runs/12/attempts/2/jobs\n"
+    assert (tmp_path / "reads").read_text(encoding="utf-8") == f"repos/o/r/actions/runs/12/attempts/{attempt}/jobs\n"
     posts = tmp_path / "posts"
-    assert posts.exists() is retried
-    if retried:
-        assert posts.read_text(encoding="utf-8") == "POST repos/o/r/actions/runs/12/rerun-failed-jobs\n"
+    assert posts.exists() is no_machine
+    if no_machine:
+        assert posts.read_text(encoding="utf-8") == request_
 
 
 def test_ci_builds_the_docs_site_for_pull_requests():

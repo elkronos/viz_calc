@@ -1437,10 +1437,11 @@
   systems, Git Bash on Windows.
 - A macOS workflow runs the test suite on macOS (check `test (3.13, macos)`)
   with the newest releases and every extra. When GitHub has no macOS machine
-  free it cancels the job and fails the run, so the job is not part of CI: CI
-  stays green, and the Docs workflow publishes. The macOS retry workflow starts
-  such a run again, up to five attempts in all. A test that fails on macOS still
-  fails the macOS check and is not retried.
+  free it cancels the job and fails the run, so the job is not part of CI, which
+  stays green, and runs after a merge, weekly and by hand, not on pull requests.
+  The macOS retry workflow starts such a run again, up to five attempts in all,
+  and then removes it with a warning, so a missing machine leaves no failed
+  check. A test that fails on macOS still fails the check and is not retried.
 - CI builds the documentation with `mkdocs build --strict` for every change,
   pull requests included (check `docs`). The Docs workflow builds the site only
   after CI passes on `main`.
@@ -1475,11 +1476,11 @@
   name is the object its module defines, the `image` extra's floors and docs,
   PNG and SVG export with kaleido installed, the Windows, macOS, docs, gallery
   and pre-release jobs, that macOS is outside CI and that only a macOS run
-  without a machine is started again, the gallery comparison against eight kinds
-  of change in a scratch repository, that the gallery draws the same image under
-  another matplotlibrc, that an older Docs run leaves the newer site in place,
-  that a Docs run that cannot read the head of `main` publishes nothing, and
-  that CI's check of the built wheel imports every module.
+  without a machine is started again or removed, the gallery comparison against
+  eight kinds of change in a scratch repository, that the gallery draws the same
+  image under another matplotlibrc, that an older Docs run leaves the newer site
+  in place, that a Docs run that cannot read the head of `main` publishes
+  nothing, and that CI's check of the built wheel imports every module.
 
 ## 1.1.0
 

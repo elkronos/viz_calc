@@ -1,7 +1,8 @@
 name: macOS retry
 
-# Starts a macOS run again when GitHub had no machine for its job, up to five attempts in all. A job that got
-# a machine and failed is a real failure and stays as it is.
+# Starts a macOS run again when GitHub had no machine for its job, up to five attempts in all. After the fifth
+# it removes the run, which tested nothing, so that a missing machine does not mark the commit as failed. A job
+# that got a machine and failed is a real failure and stays as it is.
 
 on:
   workflow_run:
@@ -13,24 +14,30 @@ permissions:
 
 jobs:
   retry:
-    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 5
+    if: github.event.workflow_run.conclusion == 'failure'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # Checks out nothing and runs no code from the pull request.
     permissions:
       actions: write
     steps:
-      - name: Start the run again if no machine took its job
+      - name: Start the run again, or remove it, if no machine took its job
         env:
           GH_TOKEN: ${{ github.token }}
           RUN: ${{ github.event.workflow_run.id }}
           ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           # A job that no machine took is cancelled and has no runner name.
           waiting=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/attempts/$ATTEMPT/jobs" \
             --jq '[.jobs[] | select(.conclusion == "cancelled" and (.runner_name // "") == "")] | length')
           if [ "$waiting" -eq 0 ]; then
             echo "A machine ran the job, so its failure stands."
+            exit 0
+          fi
+          if [ "$ATTEMPT" -ge 5 ]; then
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/runs/$RUN"
+            echo "::warning::No macOS machine was free in $ATTEMPT attempts, so ${SHA::7} is not tested on macOS."
             exit 0
           fi
           gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$RUN/rerun-failed-jobs"
