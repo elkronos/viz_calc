@@ -193,6 +193,13 @@ def test_float32_steps_and_stages_read_with_their_own_digits(dtype):
 LATE = {"s": ["2024-01-31", "2024-02-28"], "e": ["2024-01-01", "2024-02-01"]}  # every end before its start
 
 
+def _inner_windows_outside(labels):
+    # the inner window of the first row starts before its window, that of the second ends after it
+    frame = pd.DataFrame({"t": labels, "s": ["2024-01-01", "2024-02-01"], "e": ["2024-01-31", "2024-02-28"],
+                          "is": ["2023-12-25", "2024-02-02"], "ie": ["2024-01-10", "2024-03-05"]})
+    return vc.duration_plot(frame, "t", "s", "e", "is", "ie")
+
+
 @pytest.mark.parametrize(("draw", "text"), [
     (lambda: vc.lollipop(pd.DataFrame({"g": [1, 2, 3] * 4, "y": np.arange(12.0)}), x="g", y="y",
                          stat=np.str_("avg")), "got 'avg'"),
@@ -216,6 +223,14 @@ LATE = {"s": ["2024-01-31", "2024-02-28"], "e": ["2024-01-01", "2024-02-01"]}  #
     (lambda: vc.ridgeplot(datasets.trial(), x="score", group="arm", bw_method=np.float64(-1.0)), "got -1.0"),
     (lambda: vc.lollipop(pd.DataFrame({"g": [1, 1, 2], "y": [1e308, 1e308, 1.0]}), x="g", y="y", stat="sum"),
      "the 'y' values of 1 add up"),
+    (lambda: vc.period_bars(pd.DataFrame({"d": ["2024-01-01", "2024-01-02", "2024-13-01"], "v": [1.0, 2, 3]},
+                                         index=pd.Index([10, 11, 12])), date="d", value="v"), "'2024-13-01' (row 12)"),
+    (lambda: vc.period_bars(pd.DataFrame({"d": ["2024-01-01", "1/2", "2024-01-03"], "v": [1.0, 2, 3]},
+                                         index=pd.Index([0.5, 1.5, 2.5])), date="d", value="v"), "'1/2' (row 1.5)"),
+    (lambda: vc.gantt(datasets.projects(), task="task", start="start", end="end", today=np.int64(2024)), "got 2024"),
+    (lambda: _inner_windows_outside(pd.Series([np.str_("a"), np.str_("b")], dtype=object)), "for row(s): ['a', 'b']"),
+    (lambda: _inner_windows_outside(np.array([0.1, 0.2], dtype=np.float32)), "for row(s): [0.1, 0.2]"),
+    (lambda: _inner_windows_outside(pd.array([1, None], dtype="Int64")), "for row(s): [1, <NA>]"),
     (lambda: vc.gantt(pd.DataFrame({"t": pd.Series([np.str_("a"), np.str_("b")], dtype=object), **LATE}), task="t",
                       start="s", end="e"), "for task(s): ['a', 'b']"),
     (lambda: vc.duration_plot(pd.DataFrame({"t": np.array([0.1, 0.2], dtype=np.float32), **LATE}), "t", "s", "e",
