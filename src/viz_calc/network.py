@@ -18,6 +18,8 @@ from matplotlib.patches import Patch
 from ._core import (
     NEUTRAL,
     VizResult,
+    _sorted,
+    abbreviate,
     check_cartesian,
     check_choice,
     check_dataframe,
@@ -27,8 +29,10 @@ from ._core import (
     check_seed,
     cleanup_on_error,
     foreground,
+    level_label,
     palette,
     require,
+    safe_sum,
     text_color,
 )
 
@@ -36,13 +40,13 @@ __all__ = ["network_map", "sankey"]
 
 
 def _plotly_text(value: object) -> str:
-    """*value* as text that Plotly shows as written.
+    """*value* (a node) as text that Plotly shows as written, worded as :func:`level_label` words it.
 
     Plotly reads labels and hover text as a subset of HTML, so a node named
     ``<a href=...>`` would become a link; ``&``, ``<`` and ``>`` are escaped
     and Plotly turns them back into the characters.
     """
-    return html.escape(str(value), quote=False)
+    return html.escape(level_label(value), quote=False)
 
 
 _PRIME = 2**127 - 1  # a Mersenne prime: path lengths are compared exactly through their residues modulo it
@@ -332,7 +336,11 @@ def network_map(
     ``info["betweenness_arithmetic"]`` says which was used and
     ``info["betweenness_tolerance"]`` gives the tolerance. For directed
     graphs, communities are found on the undirected graph with reciprocal
-    weights summed.
+    weights summed. Communities are numbered from 0, largest first, and
+    communities of the same size in the sorted order of their nodes. Louvain
+    and the layout visit the nodes in the order they first appear in the
+    rows, so with the same seed a different row order can give a different
+    partition or layout.
 
     Node labels are black or white, whichever reads better on the node's
     colour; a label wider than its node is drawn in the axes foreground.
@@ -465,7 +473,10 @@ def network_map(
                 U.add_edge(u, v, w=w)
         if U.size(weight="w") > 0:
             comms = nx.community.louvain_communities(U, weight="w", seed=None if seed is None else int(seed))
-            cmap = {n: i for i, c in enumerate(sorted(comms, key=len, reverse=True)) for n in c}
+            # Numbered by size, largest first; communities of the same size in the sorted order of their nodes.
+            rank = {n: i for i, n in enumerate(_sorted(nodes))}
+            comms = sorted(comms, key=lambda c: (-len(c), min(rank[n] for n in c)))
+            cmap = {n: i for i, c in enumerate(comms) for n in c}
             table["community"] = [cmap[n] for n in nodes]
         else:  # no positive weights: modularity is undefined
             table["community"] = 0
@@ -510,7 +521,7 @@ def network_map(
                 fig.add_trace(go.Scatter(x=[pos[u][0], pos[v][0]], y=[pos[u][1], pos[v][1]], mode="lines",
                                          line={"width": float(wdt), "color": "#aaaaaa"}, hoverinfo="skip",
                                          showlegend=False))
-        hover = [f"<b>{_plotly_text(r.node)}</b><br>degree {r.degree}<br>strength {r.strength:.3g}<br>"
+        hover = [f"<b>{_plotly_text(r.node)}</b><br>degree {r.degree}<br>strength {abbreviate(r.strength)}<br>"
                  f"betweenness {r.betweenness:.3f}<br>community {r.community}" for r in table.itertuples()]
         fig.add_trace(go.Scatter(x=[pos[n][0] for n in nodes], y=[pos[n][1] for n in nodes],
                                  mode="markers+text" if labels else "markers",
@@ -540,7 +551,7 @@ def network_map(
         nx.draw_networkx_edges(G, pos, ax=ax, width=widths, edge_color="#aaaaaa", arrows=False)
     nx.draw_networkx_nodes(G, pos, ax=ax, node_size=sizes, node_color=node_colors, edgecolors="white")
     if labels:
-        texts = nx.draw_networkx_labels(G, pos, ax=ax, font_size=8)
+        texts = nx.draw_networkx_labels(G, pos, labels={n: level_label(n) for n in nodes}, ax=ax, font_size=8)
         # A label that fits inside its node is read against the node's colour; a wider one mostly against the face.
         diameter = dict(zip(nodes, np.sqrt(sizes) * fig.dpi / 72))  # node_size is an area in points²
         fill = dict(zip(nodes, node_colors))
@@ -567,7 +578,9 @@ def sankey(
     Repeated source→target rows are summed; a missing source, target or flow
     value, or a negative, infinite or complex flow, raises an error (dropping
     the row would silently change the totals). The table reports each node's
-    total inflow and outflow.
+    total inflow and outflow; integer totals are exact unless they could
+    leave the int64 range (then they are floats), and totals beyond the
+    largest float raise ``ValueError``.
 
     Node names are shown as written: ``<``, ``>`` and ``&`` are escaped so
     that Plotly does not read them as HTML markup. *title* is passed to
@@ -591,7 +604,8 @@ def sankey(
         raise ValueError(f"flow values in {value!r} must be finite")
     if (data[value] < 0).any():
         raise ValueError(f"flow values in {value!r} must be non-negative")
-    flows = data[value].groupby([data[source], data[target]], sort=False, observed=True).sum().reset_index()
+    # safe_sum: integer totals that cannot wrap around, float16 summed in float64, an error for overflowing totals
+    flows = safe_sum(data[value], [data[source], data[target]]).reset_index()
     nodes = list(pd.unique(pd.concat([flows[source], flows[target]])))
     index = {n: i for i, n in enumerate(nodes)}
     with plt.rc_context({"axes.facecolor": "white"}):  # Plotly's background, whatever the Matplotlib style
@@ -602,8 +616,8 @@ def sankey(
               "color": "rgba(150,150,150,0.35)"},
     ))
     fig.update_layout(title_text=title, font_size=12)
-    inflow = flows[value].groupby(flows[target], observed=True).sum()
-    outflow = flows[value].groupby(flows[source], observed=True).sum()
+    inflow = safe_sum(flows[value], flows[target])
+    outflow = safe_sum(flows[value], flows[source])
     # get_indexer finds each node by its label; Series.get falls back to position on pandas 2 for an int node
     # missing from an object index (a step 1 next to "b")
     at_in, at_out = inflow.index.get_indexer(nodes), outflow.index.get_indexer(nodes)

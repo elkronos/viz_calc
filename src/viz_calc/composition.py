@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 import numbers
 from collections.abc import Iterable, Mapping, Sequence
@@ -23,7 +24,11 @@ from ._core import (
     AbbrevFormatter,
     VizResult,
     _level_key,
+    _plain,
+    _scalars,
+    _sorted,
     abbreviate,
+    abbreviate_axes,
     center_labels,
     check_choice,
     check_color,
@@ -32,6 +37,7 @@ from ._core import (
     check_distinct,
     check_finite,
     check_has_values,
+    check_labels,
     check_not_reserved,
     check_numeric,
     check_unique_labels,
@@ -44,11 +50,13 @@ from ._core import (
     group_label,
     group_mask,
     is_number_column,
+    legend_label,
     level_codes,
     level_label,
     level_mask,
     level_percent,
     new_column,
+    numpy_values,
     palette,
     plain_index,
     safe_sum,
@@ -76,8 +84,18 @@ def _check_real(name: str, value: Any, minimum: float = -math.inf) -> float:
     number = float(value) if real else math.nan
     if not minimum <= number < math.inf:
         at_least = f" >= {minimum:g}" if minimum > -math.inf else ""
-        raise ValueError(f"{name} must be a finite number{at_least}, got {value!r}")
+        raise ValueError(f"{name} must be a finite number{at_least}, got {_plain(value)!r}")
     return number
+
+
+def _labelled(share: float, min_label: float) -> bool:
+    """Whether a *share* in percent reaches *min_label*, counting a share short of it only by rounding as equal.
+
+    In floating point 57 / 100 * 100 is 56.99999999999999, which would leave a 57 % share unlabelled at
+    ``min_label=57``.
+    """
+    limit = float(min_label)  # a NumPy float32 would round the margin away
+    return share >= limit - 1e-12 * abs(limit)
 
 
 def _missing_rows(data: pd.DataFrame, columns: Sequence[str], label: str | None = None) -> list[Any]:
@@ -115,7 +133,9 @@ def waffle(
     or under-fill it. With *value* omitted, rows are counted. Values must be
     non-negative; missing values count as zero, but *category* and *value*
     each need at least one non-missing value. Categories are drawn largest
-    first unless *order* is given. *order* must list every category that
+    first unless *order* is given; equal totals keep the sorted order (the
+    category order for a ``Categorical``), and the first of them gets any
+    extra tile, whatever the row order. *order* must list every category that
     occurs and may add unused ones (drawn with zero tiles); unused categories
     of a ``Categorical`` are left out otherwise. Rows with a missing
     *category* are not dropped: they are drawn last, in grey, as
@@ -136,15 +156,20 @@ def waffle(
     if order is not None:  # must list every category, or the shares would be renormalized over a subset
         levels = _levels(data[category], order, complete=True, allow_absent=True)
     else:
-        levels = list(totals.sort_values(ascending=False, kind="stable").index)
-    values = totals.reindex(levels).fillna(0).to_numpy()
+        try:  # equal totals in level order, not row order: the first of them gets any extra tile
+            totals = totals.sort_index()
+        except TypeError:  # levels that cannot be compared are sorted one type at a time, as category_order does
+            totals = totals.reindex(_sorted(list(totals.index)))
+        levels = _scalars(totals.sort_values(ascending=False, kind="stable").index)
+    check_labels(category, levels, missing=unknown.any())
+    values = totals.reindex(levels, fill_value=0).to_numpy()  # integer totals stay exact
     cols = palette(len(levels), colors)
-    names = [level_label(lvl) for lvl in levels]
+    names = [legend_label(lvl) for lvl in levels]
     if unknown.any():
         levels, names, cols = levels + [np.nan], names + ["(missing)"], cols + [NEUTRAL]
         values = np.append(values, unknown_total)
     n_tiles = rows * columns
-    tiles = st.largest_remainder(values.astype(float), n_tiles)
+    tiles = st.largest_remainder(values, n_tiles)
 
     fig, ax = get_ax(ax, figsize=(columns * 0.45 + 3, rows * 0.45 + 1))
     idx = 0
@@ -301,7 +326,8 @@ def stacked_percentages(
         import warnings
 
         if category_order is not None:
-            raise TypeError("give category_order only; category_order_ is its deprecated alias")
+            raise TypeError("give category_order only; category_order_ is its deprecated alias, and the two cannot "
+                            "both be given")
         # stacklevel 3: past cleanup_on_error's wrapper to the caller's line
         warnings.warn("category_order_ is deprecated; use category_order", FutureWarning, stacklevel=3)
         category_order = category_order_
@@ -331,9 +357,9 @@ def stacked_percentages(
     base = np.zeros(len(groups))
     for c, col in zip(cats, cols):
         vals = pct[c].to_numpy()
-        bars = (ax.barh(pos, vals, left=base, color=col, label=level_label(c), edgecolor="white")
-                if horizontal else ax.bar(pos, vals, bottom=base, color=col, label=level_label(c), edgecolor="white"))
-        center_labels(ax, bars, [f"{v:.0f}%" if v >= min_label else "" for v in vals], fontsize=8,
+        bars = (ax.barh(pos, vals, left=base, color=col, label=legend_label(c), edgecolor="white")
+                if horizontal else ax.bar(pos, vals, bottom=base, color=col, label=legend_label(c), edgecolor="white"))
+        center_labels(ax, bars, [f"{v:.0f}%" if _labelled(v, min_label) else "" for v in vals], fontsize=8,
                       color=text_color(col))
         base += vals
     ticks = [f"{group_label(g)}\n(n={n})" for g, n in zip(groups, counts.sum(axis=1))]
@@ -346,7 +372,7 @@ def stacked_percentages(
         ax.set_xticks(pos, ticks)
         ax.yaxis.set_major_formatter(PercentFormatter())
         ax.set_ylim(0, 100)
-    ax.legend(title=str(category), frameon=False, loc="upper left", bbox_to_anchor=(1.01, 1))
+    ax.legend(title=level_label(category), frameon=False, loc="upper left", bbox_to_anchor=(1.01, 1))
     ax.spines[["top", "right"]].set_visible(False)
     table = counts.stack().rename("n").reset_index()
     # counts.stack() lists each group's categories in turn; a groupby would sort levels pandas cannot compare
@@ -406,13 +432,19 @@ def donut_grid(
     # layout="none": tight_layout below lays it out, and it warns if rcParams gave the figure constrained layout
     fig, axes = plt.subplots(nrow, ncol, figsize=(3.3 * ncol + 1.5, 3.3 * nrow), squeeze=False, layout="none")
     for ax, idx, vals in zip(axes.flat, data.index, values):
-        total = vals.sum()
+        with np.errstate(over="ignore"):  # reported below
+            total = vals.sum()
+        if np.isinf(total):
+            raise ValueError(f"the values of row {idx!r} add up to more than the largest float")
+        # Wedges from the values divided by a power of two (exact): Matplotlib 3.7 draws float32 wedge sizes, which
+        # are 0 below about 1e-45 and infinite above about 3e38.
+        sizes = np.ldexp(vals, -int(np.frexp(vals.max())[1])) if total else np.ones_like(vals)
         share = vals / total * 100 if total else vals
-        wedges, _ = ax.pie(vals if total else np.ones_like(vals), colors=cols if total else ["#eeeeee"] * len(vals),
+        wedges, _ = ax.pie(sizes, colors=cols if total else ["#eeeeee"] * len(vals),
                            startangle=90, counterclock=False, wedgeprops={"width": 0.4, "edgecolor": "white"})
         if labels and total:
             for w, sh, c in zip(wedges, share, cols):
-                if sh >= min_label:
+                if _labelled(sh, min_label):
                     ang = np.deg2rad((w.theta1 + w.theta2) / 2)
                     ax.text(0.8 * np.cos(ang), 0.8 * np.sin(ang), f"{sh:.0f}%", ha="center", va="center", fontsize=8,
                             color=text_color(c))
@@ -420,7 +452,7 @@ def donut_grid(
         ax.set_title(level_label(idx), fontsize="medium")
     for ax in list(axes.flat)[n:]:
         ax.set_visible(False)
-    fig.legend(handles=[Patch(color=c, label=level_label(k)) for k, c in zip(columns, cols)], frameon=False,
+    fig.legend(handles=[Patch(color=c, label=legend_label(k)) for k, c in zip(columns, cols)], frameon=False,
                loc="center left", bbox_to_anchor=(1.0, 0.5))
     fig.tight_layout()
     totals = values.sum(axis=1)
@@ -478,6 +510,8 @@ def nested_pie(
     if not (agg["value"] > 0).any():  # not agg["value"].sum(), which can overflow
         raise ValueError("nested_pie needs a positive total; every value is zero or missing")
     parents = list(pd.unique(agg[outer].dropna()))
+    check_labels(outer, parents, missing=agg[outer].isna().any())
+    check_labels(inner, list(pd.unique(agg[inner].dropna())), missing=agg[inner].isna().any())
     base_cols = palette(len(parents), colors)
     # Match rows to parents by value (as codes), which also works for nullable dtypes; -1 marks a missing parent.
     codes = level_codes(parents, agg[outer])
@@ -487,6 +521,9 @@ def nested_pie(
     rank = np.argsort(codes, kind="stable")
     agg, codes = agg.iloc[rank].reset_index(drop=True), codes[rank]
     weights = pd.Series(agg["value"].to_numpy(dtype=float))  # totals of large integers would wrap around in int64
+    # Divided by a power of two (exact), so the totals cannot overflow and Matplotlib 3.7, which draws float32 wedge
+    # sizes, gets neither zeros (below about 1e-45) nor infinities (above about 3e38); the shares do not change.
+    weights = pd.Series(np.ldexp(weights.to_numpy(), -int(np.frexp(weights.max())[1])))
     parent_tot = weights.groupby(codes).sum()
     child_cols = []
     for i, c in enumerate(base_cols):
@@ -495,17 +532,14 @@ def nested_pie(
         child_cols += [tuple(rgb + (end - rgb) * t) for t in np.linspace(0.25, 0.65, int((codes == i).sum()))]
     child_cols = [NEUTRAL if gap else c for c, gap in zip(child_cols, agg[inner].isna())]
 
-    def name(v: Any) -> str:
-        return "(missing)" if pd.isna(v) else level_label(v)
-
     fig, ax = get_ax(ax, figsize=(7, 7))
     wedges, texts = ax.pie(parent_tot, radius=0.7, colors=base_cols,
-                           labels=[name(p) for p in parents] if labels else None,
+                           labels=[level_label(p) for p in parents] if labels else None,
                            labeldistance=0.75, wedgeprops={"width": 0.35, "edgecolor": "white"}, startangle=90,
                            counterclock=False, textprops={"weight": "bold", "ha": "center", "fontsize": 9})
     for t, c in zip(texts, base_cols):
         t.set_color(text_color(c))
-    ax.pie(weights, radius=1.0, colors=child_cols, labels=[name(v) for v in agg[inner]] if labels else None,
+    ax.pie(weights, radius=1.0, colors=child_cols, labels=[level_label(v) for v in agg[inner]] if labels else None,
            labeldistance=1.06, wedgeprops={"width": 0.3, "edgecolor": "white"}, startangle=90, counterclock=False,
            textprops={"fontsize": 8})
     ax.set_aspect("equal")
@@ -571,13 +605,14 @@ def circular_bar(
     # Match rows to groups by value (as codes), which also works for nullable dtypes; -1 marks a missing group.
     codes = level_codes(groups, d[group]) if group is not None else np.zeros(len(d), dtype=int)
     if (codes < 0).any():  # rows without a group are drawn grey, not dropped
+        check_labels(group, groups, missing=True)
         groups, cols = groups + [None], cols + [NEUTRAL]
         codes = np.where(codes < 0, len(groups) - 1, codes)
     parts, part_codes, slot_idx, slot = [], [], [], 0
     for i in range(len(groups)):
         sub = d[codes == i]
         if sort:
-            sub = sub.sort_values(value, ascending=False)
+            sub = sub.sort_values(value, ascending=False, kind="stable")  # ties keep row order
         parts.append(sub)
         part_codes.append(np.full(len(sub), i))
         slot_idx += range(slot, slot + len(sub))
@@ -610,13 +645,13 @@ def circular_bar(
         for i, (g, c) in enumerate(zip(groups, cols)):
             th = theta[ordered_codes == i]
             ax.plot(np.linspace(th.min(), th.max(), 30), np.full(30, inner_radius - 0.05), color=c, lw=2)
-            ax.text(th.mean(), inner_radius - 0.16, "(missing)" if g is None else level_label(g), ha="center",
+            ax.text(th.mean(), inner_radius - 0.16, group_label(g), ha="center",
                     va="center", fontsize=9, weight="bold")
     ax.set_ylim(0, inner_radius + 1.35)
     ax.set_theta_zero_location("N")
     ax.set_theta_direction(-1)
     ax.axis("off")
-    ax.set_title(f"{value} (bar length relative to max = {abbreviate(top)})", fontsize="medium")
+    ax.set_title(f"{level_label(value)} (bar length relative to max = {abbreviate(top)})", fontsize="medium")
     return VizResult(fig, ax, ordered)
 
 
@@ -639,7 +674,9 @@ def waterfall(
         Column naming each step; it needs at least one non-missing value.
     value
         Numeric column; every row needs a value, since one gap would make
-        every later running total unknown.
+        every later running total unknown. An integer column gives exact
+        int64 changes and running totals, unless one of them could leave the
+        int64 range; then they are floats.
     values_are
         ``"changes"``: each row is an increment (the first row may be the
         starting value, see *start_label*). ``"levels"``: each row is a running
@@ -649,7 +686,9 @@ def waterfall(
         this label. With ``values_are="levels"`` it defaults to the first
         row's label.
     total_label
-        Label for a final total bar; ``None`` omits it.
+        Label for a final total bar; ``None`` omits it. A *start_label* or
+        *total_label* that reads like a step drawn, or like the other total,
+        raises an error.
     colors
         A tuple of three colours: ``(increase, decrease, total)``.
     """
@@ -663,23 +702,39 @@ def waterfall(
     if missing:
         raise ValueError(f"{value!r} is missing for {missing}; a waterfall needs every step "
                          "(fill or drop those rows first)")
-    labels = data[label].astype(str).tolist()
-    vals = data[value].to_numpy(dtype=float)
-    if values_are == "levels":
-        changes = np.r_[vals[0], np.diff(vals)]
-        if start_label is None:
-            start_label = labels[0]
+    # The text drawn for each step; a missing label stays missing in the table and reads "(missing)" on the chart.
+    labels = [np.nan if pd.api.types.is_scalar(v) and pd.isna(v) else level_label(v) for v in _scalars(data[label])]
+    if start_label is not None and total_label is not None and str(start_label) == str(total_label):
+        raise ValueError(f"start_label and total_label are both {_plain(total_label)!r}; give the two totals "
+                         "different names")
+    drawn = labels if start_label is None else labels[1:]  # a given start_label takes the first step's place
+    for name, given, steps in (("start_label", start_label, labels[1:]), ("total_label", total_label, drawn)):
+        if given is not None and str(given) in steps:  # the two bars could not be told apart
+            raise ValueError(f"{name}={_plain(given)!r} is also the label of a step; choose another {name} or rename "
+                             "the step")
+    column = data[value]
+    if pd.api.types.is_integer_dtype(column) and not pd.api.types.is_bool_dtype(column):
+        # Python ints: exact above 2**53, where floats drop whole units, and no int64 wrap-around
+        vals = [int(v) for v in column.tolist()]
+        changes = [vals[0], *(b - a for a, b in zip(vals, vals[1:]))] if values_are == "levels" else vals
+        ends = list(itertools.accumulate(changes))
+        exact = max(abs(v) for v in changes + ends) < 2**62  # then int64, else floats as before
+        changes, ends = (np.array(a, dtype=np.int64 if exact else float) for a in (changes, ends))
     else:
-        changes = vals.copy()
+        vals = column.to_numpy(dtype=float)
+        changes = np.r_[vals[0], np.diff(vals)] if values_are == "levels" else vals.copy()
+        ends = np.cumsum(changes)
+    if values_are == "levels" and start_label is None:
+        start_label = group_label(labels[0])
     if start_label is not None:
         labels[0] = str(start_label)
     kinds = ["total" if (i == 0 and start_label is not None) else "change" for i in range(len(changes))]
-    ends = np.cumsum(changes)
-    starts = np.r_[0, ends[:-1]]
-    rows = [{"label": lab, "kind": k, "change": c, "start": 0.0 if k == "total" else s, "end": e}
+    starts = np.r_[ends.dtype.type(0), ends[:-1]]
+    rows = [{"label": lab, "kind": k, "change": c, "start": ends.dtype.type(0) if k == "total" else s, "end": e}
             for lab, k, c, s, e in zip(labels, kinds, changes, starts, ends)]
     if total_label is not None:
-        rows.append({"label": total_label, "kind": "total", "change": ends[-1], "start": 0.0, "end": ends[-1]})
+        rows.append({"label": total_label, "kind": "total", "change": ends[-1], "start": ends.dtype.type(0),
+                     "end": ends[-1]})
     table = pd.DataFrame(rows)
 
     fig, ax = get_ax(ax, figsize=(max(6, 0.8 * len(table) + 2), 5))
@@ -693,9 +748,10 @@ def waterfall(
     for i in range(len(table) - 1):
         ax.plot([i + 0.33, i + 1 - 0.33], [table["end"][i]] * 2, color=NEUTRAL, lw=0.8)
     ax.axhline(0, color=foreground(ax), lw=0.8)
-    ax.set_xticks(pos, table["label"], rotation=30, ha="right")
+    ax.set_xticks(pos, [lab if isinstance(lab, str) else group_label(lab) for lab in table["label"]], rotation=30,
+                  ha="right")
     ax.yaxis.set_major_formatter(AbbrevFormatter())
-    ax.set_ylabel(value)
+    ax.set_ylabel(level_label(value))
     ax.legend(handles=[Patch(color=colors[0], label="increase"), Patch(color=colors[1], label="decrease"),
                        Patch(color=colors[2], label="total")], frameon=False, loc="upper left", bbox_to_anchor=(1, 1))
     ax.spines[["top", "right"]].set_visible(False)
@@ -714,10 +770,11 @@ def funnel(
     """Conversion funnel with step-to-step and overall conversion rates.
 
     Stages are drawn in row order. The table reports ``pct_of_first`` and
-    ``pct_of_previous`` (step conversion) and the ``drop_off`` count, so
-    *stage* and *value* may not use those names; they must also be different
-    columns. Every stage needs a non-negative, non-missing value, and *stage*
-    needs at least one non-missing name. A rate after a zero stage is
+    ``pct_of_previous`` (step conversion) and the ``drop_off`` count (exact
+    int64 for an integer *value*), so *stage* and *value* may not use those
+    names; they must also be different columns. Every stage needs a
+    non-negative, non-missing value, and *stage* needs at least one
+    non-missing name. A rate after a zero stage is
     undefined: it is ``NaN`` in the table and shown as "–" on the chart.
     The chart labels rates in whole percent, with more digits where that
     would show a non-zero rate as 0 % or a rate short of 100 % as 100 %.
@@ -743,7 +800,13 @@ def funnel(
     t[new_column(t, "pct_of_first")] = v / v[0] * 100 if len(v) and v[0] else np.nan
     t[new_column(t, "pct_of_previous")] = (np.r_[100.0, v[1:] / np.where(v[:-1] == 0, np.nan, v[:-1]) * 100]
                                            if len(v) else [])
-    t[new_column(t, "drop_off")] = np.r_[0.0, v[:-1] - v[1:]] if len(v) else []
+    counts = t[value]
+    if (pd.api.types.is_integer_dtype(counts) and not pd.api.types.is_bool_dtype(counts)
+            and int(counts.max()) < 2**63):  # exact: floats drop whole units above 2**53
+        whole = counts.to_numpy(dtype=np.int64)  # non-negative, so the differences cannot wrap around
+        t[new_column(t, "drop_off")] = np.r_[np.int64(0), whole[:-1] - whole[1:]]
+    else:
+        t[new_column(t, "drop_off")] = np.r_[0.0, v[:-1] - v[1:]] if len(v) else []
     vmax = float(v.max()) or 1.0  # all-zero stages still get a usable axis
     fig, ax = get_ax(ax, figsize=(8, 0.7 * len(t) + 1.5))
     pos = np.arange(len(t))[::-1]
@@ -769,7 +832,7 @@ def funnel(
                     fontsize=9)
         if p != pos[0]:
             ax.text(vmax / 2 * 1.02, p + 0.5, f"↓ {pct(pp)} of previous", va="center", fontsize=8, color=NEUTRAL)
-    ax.set_yticks(pos, t[stage].astype(str))
+    ax.set_yticks(pos, [level_label(v) for v in _scalars(t[stage])])
     ax.set_xlim(-vmax / 2 * 1.05, vmax / 2 * 1.6)
     ax.set_xticks([])
     ax.spines[["top", "right", "bottom", "left"]].set_visible(False)
@@ -838,9 +901,9 @@ def bullet(
     band_cols = names if len(names) == len(bands) else [b for b in bands if isinstance(b, str)]
     if band_cols and len(band_cols) < len(bands):
         raise ValueError("bands must be a list of column names or a list of numbers, not a mix of both; "
-                         f"got {bands!r}")
+                         f"got {_plain(bands)!r}")
     if not band_cols and not all(isinstance(b, numbers.Real) and math.isfinite(b) for b in bands):
-        raise ValueError(f"bands must be a list of column names or of finite numbers, got {bands!r}")
+        raise ValueError(f"bands must be a list of column names or of finite numbers, got {_plain(bands)!r}")
     column_list("bands", band_cols, distinct=True)  # a column named twice would draw an empty band
     check_dataframe(data, [label, value, target, *band_cols])
     reserved = ["value"] + (["target", "pct_of_target"] if target is not None else [])
@@ -895,15 +958,21 @@ def bullet(
         if bottom < 0:
             ax.axvline(0, color="black" if 0 <= reach else ink, lw=0.8)
         ax.set_yticks([0], [level_label(row[label])])
+        abbreviate_axes(ax.xaxis)
         ax.set_ylim(-0.5, 0.5)
         ax.spines[["top", "right", "left"]].set_visible(False)
-        rec = {label: row[label], "value": row[value]}
+        rec = {label: row[label], "value": None}
         if target is not None:
-            rec.update(target=row[target], pct_of_target=vals[i] / targets[i] * 100 if targets[i] else np.nan)
+            rec.update(target=None, pct_of_target=vals[i] / targets[i] * 100 if targets[i] else np.nan)
         rows.append(rec)
     if own_figure:  # leave the layout of the caller's figure alone
         fig.tight_layout()
-    return VizResult(fig, axes, pd.DataFrame(rows))
+    table = pd.DataFrame(rows)
+    # Whole columns, not the rows above, whose mixed types made a nullable or Arrow value column object dtype
+    table["value"] = numpy_values(data[value])
+    if target is not None:
+        table["target"] = numpy_values(data[target])
+    return VizResult(fig, axes, table)
 
 
 @cleanup_on_error
@@ -939,7 +1008,10 @@ def upset(
         ``None`` shows all).
     sort_by
         Display order: ``"size"`` (largest first) or ``"degree"`` (number of
-        sets involved, then size).
+        sets involved, then size). Intersections with the same size and
+        degree are ordered by their sets, in the order the sets are given
+        (``A`` and ``B`` before ``A`` and ``C``, before ``B`` and ``C``), and
+        *max_intersections* keeps the first of them in that order.
     color
         Colour of the intersection bars and of the member dots and their
         links. ``None`` is ``"#333333"`` on a light axes face and
@@ -954,7 +1026,7 @@ def upset(
     """
     check_choice("sort_by", sort_by, ["size", "degree"])
     if isinstance(min_size, bool) or not (isinstance(min_size, numbers.Real) and math.isfinite(min_size)):
-        raise ValueError(f"min_size must be a finite number, got {min_size!r}")
+        raise ValueError(f"min_size must be a finite number, got {_plain(min_size)!r}")
     if max_intersections is not None:
         check_count("max_intersections", max_intersections)
     if color is not None:
@@ -979,7 +1051,8 @@ def upset(
                                   index=sets.index)
     else:
         # A missing value is not a member, as in a DataFrame (one shared NaN would be a fake common member).
-        sets = {k: {e for e in v if not (pd.api.types.is_scalar(e) and pd.isna(e))} for k, v in sets.items()}
+        # A numpy.datetime64 and the equal Timestamp are one member (on NumPy 1.x they hash differently).
+        sets = {k: {_level_key(e) for e in v if not (pd.api.types.is_scalar(e) and pd.isna(e))} for k, v in sets.items()}
         universe = sorted(set().union(*sets.values()), key=str)
         membership = pd.DataFrame({k: [e in s for e in universe] for k, s in sets.items()}, index=universe)
     names = list(membership.columns)
@@ -997,11 +1070,15 @@ def upset(
     table["size"] = counts.to_numpy()
     table["degree"] = select_columns(table, names).sum(axis=1)  # by label: False/True set names are not a mask
     table = table[table["size"] >= min_size]
-    table = table.sort_values(["size", "degree"], ascending=[False, False], ignore_index=True)
+    # Ties in size and degree are broken by the positions of the member sets, so the intersections kept and their
+    # order do not depend on the order of the rows (value_counts lists ties in order of first appearance).
+    members = [tuple(np.flatnonzero(row)) for row in select_columns(table, names).to_numpy(dtype=bool)]
+    rank = sorted(range(len(table)), key=lambda j: (-table["size"].iat[j], -table["degree"].iat[j], members[j]))
+    table = table.iloc[rank].reset_index(drop=True)
     if max_intersections is not None:  # keep the largest intersections, then apply the requested display order
         table = table.head(max_intersections)
     if sort_by == "degree":
-        table = table.sort_values(["degree", "size"], ascending=[True, False], ignore_index=True)
+        table = table.sort_values(["degree", "size"], ascending=[True, False], ignore_index=True, kind="stable")
     set_sizes = membership.sum().reindex(names)
 
     k, m = len(names), len(table)
@@ -1013,7 +1090,8 @@ def upset(
     xs = np.arange(m)
     color = foreground(ax_bar, "#333333") if color is None else color
     bars = ax_bar.bar(xs, table["size"], color=color, width=0.6)
-    ax_bar.bar_label(bars, fontsize=8, padding=1)
+    ax_bar.bar_label(bars, labels=[f"{v:,}" for v in table["size"]], fontsize=8, padding=1)  # exact counts
+    abbreviate_axes(ax_bar.yaxis)
     ax_bar.set_ylabel("Intersection size")
     ax_bar.spines[["top", "right", "bottom"]].set_visible(False)
     ax_bar.tick_params(axis="x", bottom=False, labelbottom=False)
@@ -1023,7 +1101,7 @@ def upset(
         ax_mat.scatter([j] * len(on), on, s=60, color=color, zorder=2)
         if len(on) > 1:
             ax_mat.plot([j, j], [min(on), max(on)], color=color, lw=2, zorder=1)
-    ax_mat.set_yticks(range(k), names)
+    ax_mat.set_yticks(range(k), [level_label(nme) for nme in names])
     ax_mat.tick_params(axis="y", left=False, labelleft=False)
     ax_mat.set_xticks([])
     ax_mat.set_ylim(-0.6, k - 0.4)
@@ -1033,7 +1111,8 @@ def upset(
     ax_set.barh(range(k), set_sizes, color=NEUTRAL, height=0.5)
     ax_set.invert_xaxis()
     ax_set.yaxis.tick_right()
-    ax_set.set_yticks(range(k), names)
+    ax_set.set_yticks(range(k), [level_label(nme) for nme in names])
+    abbreviate_axes(ax_set.xaxis)
     ax_set.tick_params(axis="y", length=0, pad=6)
     ax_set.set_xlabel("Set size")
     ax_set.spines[["top", "left", "right"]].set_visible(False)

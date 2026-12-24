@@ -1188,6 +1188,7 @@ TUPLE_CALLS = {
     "duration_plot": ("projects", lambda d, c: vc.duration_plot(d, *c("task", "start", "end", "work_start",
                                                                       "work_end"))),
     "donut_grid": ("small", lambda d, c: vc.donut_grid(d, columns=c("a", "b"))),
+    "animated_bubble": ("sales", lambda d, c: vc.animated_bubble(d.head(30), *c("date", "online", "store", "online"))),
 }
 
 
@@ -1466,6 +1467,17 @@ def test_stacked_percentages_takes_levels_pandas_cannot_sort(levels):
         warnings.simplefilter("error")
         table = vc.stacked_percentages(d, group="g", category="c").table
     assert table["g"].nunique() == 2
+
+
+@pytest.mark.parametrize("levels", UNSORTABLE)
+def test_lollipop_takes_levels_pandas_cannot_sort(levels):
+    # pandas cannot sort a number against a date or a tuple against a number, and pads a tuple next to text
+    d = pd.DataFrame({"g": pd.Series(levels * 3, dtype=object), "y": np.arange(6.0)})
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        for stat in ("mean", "sum", "median", "count"):
+            assert len(vc.lollipop(d, x="g", y="y", stat=stat).table) == 2
+        assert vc.lollipop(d, x="g", stat="count").table["value"].tolist() == [3, 3]
 
 
 # --- upset input forms ----------------------------------------------------------------------------------------------

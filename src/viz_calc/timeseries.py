@@ -23,6 +23,8 @@ from ._core import (
     OKABE_ITO,
     AbbrevFormatter,
     VizResult,
+    _plain,
+    _scalars,
     category_order,
     check_choice,
     check_cmap,
@@ -32,6 +34,7 @@ from ._core import (
     check_dataframe,
     check_finite,
     check_has_values,
+    check_labels,
     check_not_reserved,
     check_numeric,
     check_range,
@@ -39,6 +42,8 @@ from ._core import (
     column_list,
     foreground,
     get_ax,
+    group_mean,
+    legend_label,
     level_codes,
     level_label,
     palette,
@@ -214,7 +219,8 @@ def period_bars(
 
     The table has one row per period: ``value`` (the statistic), ``n`` (the
     number of non-missing values behind it, which is what ``count`` counts),
-    ``trend`` and ``period_start``.
+    ``trend`` and ``period_start``. A mean is correctly rounded, so it does
+    not depend on the order of the rows.
 
     Parameters
     ----------
@@ -237,8 +243,13 @@ def period_bars(
     if not d["v"].notna().any():
         raise ValueError(f"no row has both a date in {date!r} and a value in {value!r}")
     grouped = d.groupby("period")["v"]
-    agg = pd.DataFrame({"value": _sum_by(d["v"], d["period"]) if stat == "sum" else grouped.agg(stat),
-                        "n": grouped.count()})
+    if stat == "sum":
+        bars = _sum_by(d["v"].rename(value), d["period"])  # an overflow error names the user's column
+    elif stat == "mean":  # correctly rounded: the same values in another row order give the same bar
+        bars = group_mean(d["v"], d["period"], sort=True)
+    else:
+        bars = grouped.agg(stat)
+    agg = pd.DataFrame({"value": bars, "n": grouped.count()})
     full = pd.period_range(agg.index.min(), agg.index.max(), freq=agg.index.freq)
     agg = agg.reindex(full)
     agg["n"] = agg["n"].fillna(0).astype(int)
@@ -256,7 +267,7 @@ def period_bars(
         ax.plot(mids, agg["trend"], color=OKABE_ITO[5], lw=2, label=f"{trend_window}-{freq} moving average")
     _date_axis(ax)
     ax.yaxis.set_major_formatter(AbbrevFormatter())
-    ax.set_ylabel(f"{stat} of {value}")
+    ax.set_ylabel(f"{stat} of {level_label(value)}")
     ax.legend(frameon=False, loc="upper left")
     ax.spines[["top", "right"]].set_visible(False)
     table = agg.rename_axis("period").reset_index()
@@ -278,16 +289,17 @@ def timeseries_fill(
     """Two series with the gap between them shaded by which one leads.
 
     Shading is interpolated at the crossing points, so the colour switches
-    exactly where the lines cross. Duplicate time stamps are averaged. The
-    ``info`` reports the number of crossovers.
+    exactly where the lines cross. Duplicate time stamps are averaged, with
+    correctly rounded means, so their row order cannot change the leader.
+    The ``info`` reports the number of crossovers.
 
     Parameters
     ----------
     series
         A list of the two numeric columns to compare.
     labels
-        A list of two legend names, one per series (default: the column
-        names).
+        A list of two different legend names, one per series (default: the
+        column names); neither may be missing.
     colors
         A tuple of two colours: ``(first series, second series)``. Each is
         used for its series' line and for the shading where it leads.
@@ -304,7 +316,7 @@ def timeseries_fill(
     """
     series = column_list("series", series)
     if len(series) != 2:
-        raise ValueError(f"timeseries_fill needs exactly two series, got {series!r}")
+        raise ValueError(f"timeseries_fill needs exactly two series, got {_plain(series)!r}")
     a, b = series
     check_dataframe(data, [time, a, b])
     if a == b or time in (a, b):
@@ -319,7 +331,13 @@ def timeseries_fill(
     else:  # a lone string or number is one name, not a list of them
         names = list(labels) if isinstance(labels, Iterable) and not isinstance(labels, str) else [labels]
     if len(names) != 2:
-        raise ValueError(f"labels must be a list of two names, one per series, got {labels!r}")
+        raise ValueError(f"labels must be a list of two names, one per series, got {_plain(labels)!r}")
+    if any(pd.api.types.is_scalar(n) and pd.isna(n) for n in names) or str(names[0]) == str(names[1]):
+        if labels is None:
+            raise ValueError(f"the series {_plain(a)!r} and {_plain(b)!r} need two different names, so the legend "
+                             "and the table's leader column tell them apart; pass them as labels")
+        raise ValueError(f"labels must be two different names, so the legend and the table's leader column tell "
+                         f"the series apart, got {_plain(labels)!r}")
     colors = slot_colors(colors, ("first series", "second series"))
     check_has_values(data, time, a, b)
     d = data[[time, a, b]].copy()
@@ -339,9 +357,12 @@ def timeseries_fill(
         col = numeric if numeric is not None else _dates(col, time, keep_tz=True)
     d[time] = _numpy_numbers(col)
     check_finite(d, time)  # a numeric time column too, also years stored as objects or in a Categorical
-    d = plain_index(d).dropna(subset=[time]).groupby(time, as_index=False).mean().sort_values(time)
+    d = plain_index(d).dropna(subset=[time])
+    # Rows sharing a time stamp are averaged, correctly rounded, so their row order cannot move the leader
+    d = pd.DataFrame({c: group_mean(d[c], d[time], sort=True) for c in (a, b)}).rename_axis([time])
+    d = d.reset_index().sort_values(time)
     if not (d[a].notna() & d[b].notna()).any():
-        raise ValueError(f"no time has values of both {a!r} and {b!r}, so there is nothing to compare")
+        raise ValueError(f"no time has values of both {_plain(a)!r} and {_plain(b)!r}, so there is nothing to compare")
     t = d[time]
     tz = getattr(t.dtype, "tz", None)
     # Matplotlib converts tz-aware values one Timestamp at a time; their UTC date numbers draw the same, fast
@@ -349,15 +370,16 @@ def timeseries_fill(
     ya = d[a].to_numpy(dtype=float, na_value=np.nan)  # nullable dtypes with NA on pandas 2.0
     yb = d[b].to_numpy(dtype=float, na_value=np.nan)
     fig, ax = get_ax(ax, figsize=(10, 4.5))
-    ax.plot(x, ya, color=colors[0], lw=1.8, label=str(names[0]))  # a tuple label is one name
-    ax.plot(x, yb, color=colors[1], lw=1.8, label=str(names[1]))
+    shown = [str(n) for n in names] if labels is not None else [legend_label(a), legend_label(b)]  # a tuple is one name
+    ax.plot(x, ya, color=colors[0], lw=1.8, label=shown[0])
+    ax.plot(x, yb, color=colors[1], lw=1.8, label=shown[1])
     ax.fill_between(x, ya, yb, where=ya >= yb, interpolate=True, color=colors[0], alpha=alpha, lw=0)
     ax.fill_between(x, ya, yb, where=ya < yb, interpolate=True, color=colors[1], alpha=alpha, lw=0)
     if tz is not None:
         ax.xaxis_date(tz)  # a date axis in the data's zone, as plotting the values themselves gives
     if pd.api.types.is_datetime64_any_dtype(t):
         _date_axis(ax, tz=tz)
-    ax.set_xlabel(time)
+    ax.set_xlabel(level_label(time))
     ax.legend(frameon=False, loc="upper left")
     ax.spines[["top", "right"]].set_visible(False)
     diff = ya - yb
@@ -390,9 +412,9 @@ def calendar_heatmap(
     Parameters
     ----------
     stat
-        How each day's values of *value* are combined. Without *value* each
-        day shows its number of rows, so only ``"sum"`` (the default) and
-        ``"count"`` are accepted then.
+        How each day's values of *value* are combined; a mean is correctly
+        rounded. Without *value* each day shows its number of rows, so only
+        ``"sum"`` (the default) and ``"count"`` are accepted then.
     """
     check_dataframe(data, [date, value])
     check_choice("stat", stat, ["sum", "mean", "count", "max", "min"])
@@ -413,7 +435,8 @@ def calendar_heatmap(
     else:
         d["v"] = _numpy_numbers(data[value]).to_numpy()  # nullable Int64 sums guarded against wrapping too
         grouped = d.groupby("day")["v"]
-        daily = (_sum_by(d["v"], d["day"]) if stat == "sum" else grouped.agg(stat)).astype(float)
+        daily = (_sum_by(d["v"].rename(value), d["day"]) if stat == "sum" else group_mean(d["v"], d["day"], sort=True)
+                 if stat == "mean" else grouped.agg(stat)).astype(float)
         if stat != "count":
             daily[grouped.count() == 0] = np.nan  # a day whose values are all missing is "no data", not 0
     if daily.empty or daily.isna().all():
@@ -440,7 +463,7 @@ def calendar_heatmap(
             s.set_visible(False)
         ax.set_ylabel(str(year), rotation=0, ha="right", va="center", fontsize=11, weight="bold")
     fig.colorbar(mesh, ax=axes[:, 0].tolist(), orientation="horizontal", fraction=0.04, pad=0.08,
-                 label=f"{stat}{f' of {value}' if value is not None else ''} per day")
+                 label=f"{stat}{f' of {level_label(value)}' if value is not None else ''} per day")
     return VizResult(fig, axes[:, 0], daily.rename("value").rename_axis("date").reset_index())
 
 
@@ -532,14 +555,14 @@ def gantt(
     check_complete(d, start, end)  # text such as "" or "NaT" reads as missing only once parsed
     bad = d[d[end] < d[start]]
     if len(bad):
-        raise ValueError(f"end is before start for task(s): {bad[task].tolist()}")
+        raise ValueError(f"end is before start for task(s): {_plain(_scalars(bad[task]))}")
     if today is not None:  # parsed before drawing, so a bad value fails early with a clear message
         try:
             t = pd.Timestamp.now(tz=tz) if isinstance(today, str) and today == "now" else pd.Timestamp(today)
         except (ValueError, TypeError) as exc:
-            raise ValueError(f"today must be a date or 'now', got {today!r}") from exc
+            raise ValueError(f"today must be a date or 'now', got {_plain(today)!r}") from exc
         if pd.isna(t):
-            raise ValueError(f"today must be a date or 'now', got {today!r}")
+            raise ValueError(f"today must be a date or 'now', got {_plain(today)!r}")
         if tz is not None and t.tzinfo is None:
             # a plain date/time means local time in the data's zone; on DST-change days pick a valid instant
             t = t.tz_localize(tz, nonexistent="shift_forward", ambiguous=False)
@@ -552,6 +575,8 @@ def gantt(
     cols = palette(len(groups), colors)
     # An Index matches datetime-like groups by value; a missing group (-1) is drawn grey.
     codes = level_codes(groups, d[group]) if group is not None else np.zeros(len(d), dtype=int)
+    if group is not None:
+        check_labels(group, groups, missing=(codes < 0).any())
     col = [cols[c] if c >= 0 else NEUTRAL for c in codes]
     names = [level_label(v) for v in d[task]]
     fig, ax = get_ax(ax, figsize=(10, 0.45 * len(d) + 1.5))
@@ -562,10 +587,10 @@ def gantt(
     if today is not None:
         ax.axvline(mdates.date2num(_instant(t)), color=OKABE_ITO[5], lw=1.5, ls="--")
     if group is not None:
-        handles = [Patch(color=c, label=level_label(g)) for g, c in zip(groups, cols)]
+        handles = [Patch(color=c, label=legend_label(g)) for g, c in zip(groups, cols)]
         if (codes < 0).any():
             handles.append(Patch(color=NEUTRAL, label="(missing)"))
-        ax.legend(handles=handles, title=str(group), frameon=False,
+        ax.legend(handles=handles, title=level_label(group), frameon=False,
                   loc="upper left", bbox_to_anchor=(1.01, 1))
     ax.grid(axis="x", color=foreground(ax, "#eeeeee"))
     ax.set_axisbelow(True)
@@ -626,7 +651,7 @@ def duration_plot(
     for s, e in ((start, end), (inner_start, inner_end)):
         bad = d[d[e] < d[s]]  # missing dates compare False, so empty inner windows pass
         if len(bad):
-            raise ValueError(f"{e!r} is before {s!r} for row(s): {bad[label].tolist()}")
+            raise ValueError(f"{e!r} is before {s!r} for row(s): {_plain(_scalars(bad[label]))}")
     if sort:
         d = d.sort_values(start, kind="stable")
     names = [level_label(v) for v in d[label]]
@@ -760,13 +785,14 @@ def _stamps(frames: list[Any]) -> list[str]:
             if ts.tz is not None:
                 fmt += " %Z"
             return [t.strftime(fmt).rstrip() for t in ts]
-    return [str(int(f)) if isinstance(f, (float, np.floating)) and float(f).is_integer() else str(f) for f in frames]
+    return [str(int(f)) if isinstance(f, (float, np.floating)) and float(f).is_integer() else level_label(f)
+            for f in frames]
 
 
 def _check_positive(name: str, value: Any) -> None:
     """Raise unless *value* is a finite number above zero."""
     if isinstance(value, bool) or not isinstance(value, numbers.Real) or not 0 < value < np.inf:
-        raise ValueError(f"{name} must be a positive number, got {value!r}")
+        raise ValueError(f"{name} must be a positive number, got {_plain(value)!r}")
 
 
 @cleanup_on_error
@@ -807,8 +833,8 @@ def animated_bubble(
     Returns a :class:`VizResult` whose ``info["animation"]`` is a Matplotlib
     ``FuncAnimation`` (kept alive by the figure, so ``plt.show()`` plays it)
     and ``info["frames"]`` the time values in playing order; the table has
-    one row per frame, in the same order, with the mean of *x*, *y* and
-    *size* (a column used for two of these appears once). *time* must be a
+    one row per frame, in the same order, with the correctly rounded mean of
+    *x*, *y* and *size* (a column used for two of these appears once). *time* must be a
     different column from *x*, *y* and *size*. Save the animation with
     ``anim.save("out.gif")`` or show it in a notebook with
     ``IPython.display.HTML(anim.to_jshtml())``. A ``FuncAnimation`` cannot
@@ -840,13 +866,15 @@ def animated_bubble(
     cats = category_order(data[color]) if color is not None else [None]
     cols = palette(len(cats), colors)
     if color is not None and data[color].isna().any():  # rows without a colour category are drawn grey, not dropped
+        check_labels(color, cats, missing=True)
         cats, cols = cats + [None], cols + [NEUTRAL]
     smax = float(data[size].max()) or 1.0
     # layout="none": tight_layout below lays it out, and it warns if rcParams gave the figure constrained layout
     fig, ax = plt.subplots(figsize=(9, 6), layout="none")
     # Missing values are skipped (pandas min/max ignore NaN) so the fixed limits stay finite.
-    pad_x = 0.08 * ((data[x].max() - data[x].min()) or 1)
-    pad_y = 0.08 * ((data[y].max() - data[y].min()) or 1)
+    # At least a few float steps of the values: 0.08 is lost in rounding next to a constant such as 1e17.
+    pad_x = max(0.08 * ((data[x].max() - data[x].min()) or 1), 4 * float(np.spacing(data[x].abs().max())))
+    pad_y = max(0.08 * ((data[y].max() - data[y].min()) or 1), 4 * float(np.spacing(data[y].abs().max())))
     xlim = (data[x].min() - pad_x, data[x].max() + pad_x)
     ylim = (data[y].min() - pad_y, data[y].max() + pad_y)
 
@@ -860,7 +888,7 @@ def animated_bubble(
             elif c is None:
                 sub, name = cur[cur[color].isna()], "(missing)"
             else:
-                sub, name = cur[cur[color] == c], level_label(c)
+                sub, name = cur[cur[color] == c], legend_label(c)
             # A bubble without a position or size is not drawn: a scatter whose sizes are all missing fails when the
             # figure is rendered. An empty scatter still draws, and keeps the group's legend entry in every frame.
             sub = sub.dropna(subset=list(dict.fromkeys([x, y, size])))
@@ -869,14 +897,14 @@ def animated_bubble(
             if label is not None:  # label only the bubbles that are drawn, and only when there is a label
                 shown = sub[sub[label].notna()]
                 for text, px, py in zip(shown[label], shown[x], shown[y]):
-                    ax.annotate(str(text), (px, py), fontsize=7, ha="center", va="center")
+                    ax.annotate(level_label(text), (px, py), fontsize=7, ha="center", va="center")
         ax.set_xlim(*xlim)
         ax.set_ylim(*ylim)
-        ax.set_xlabel(x)
-        ax.set_ylabel(y)
+        ax.set_xlabel(level_label(x))
+        ax.set_ylabel(level_label(y))
         ax.text(0.98, 0.04, stamps[i], transform=ax.transAxes, ha="right", fontsize=22, color=NEUTRAL, alpha=0.5)
         if color is not None:
-            ax.legend(title=str(color), frameon=False, loc="upper left", bbox_to_anchor=(1.01, 1))
+            ax.legend(title=level_label(color), frameon=False, loc="upper left", bbox_to_anchor=(1.01, 1))
         ax.spines[["top", "right"]].set_visible(False)
         return ax.collections
 
@@ -890,6 +918,7 @@ def animated_bubble(
     fig.canvas.mpl_connect("close_event", lambda _event, _keep=anim: None)
     anim._draw_was_started = True  # what Animation.save() also sets to silence the warning
     # A shared column once; selected by label, as a groupby would read [True, False] as a mask
-    table = select_columns(data, dict.fromkeys([x, y, size])).groupby(data[time], observed=True).mean()
-    table = table.iloc[table.index.get_indexer(frames)].reset_index()  # rows in playing order
+    columns = select_columns(data, dict.fromkeys([x, y, size]))
+    table = pd.DataFrame({c: group_mean(columns.iloc[:, i], data[time]) for i, c in enumerate(columns.columns)})
+    table = table.iloc[table.index.get_indexer(frames)].rename_axis([time]).reset_index()  # rows in playing order
     return VizResult(fig, ax, table, {"animation": anim, "frames": frames, "area_scale": max_area / smax})
