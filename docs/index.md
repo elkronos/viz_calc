@@ -41,9 +41,9 @@ Each choice is explained, with references, on the [Methodology](methodology.md) 
 ## Install
 
 ```bash
-pip install "viz_calc @ git+https://github.com/elkronos/viz_calc"
+pip install viz_calc
 # optional extras: network graphs, interactive Plotly output, PowerPoint export
-pip install "viz_calc[all] @ git+https://github.com/elkronos/viz_calc"
+pip install "viz_calc[all]"
 ```
 
 The core needs NumPy, pandas, Matplotlib and SciPy. The package also lists

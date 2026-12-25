@@ -3,7 +3,7 @@
 ## Install
 
 ```bash
-pip install "viz_calc @ git+https://github.com/elkronos/viz_calc"
+pip install viz_calc
 ```
 
 Optional extras:
@@ -17,11 +17,14 @@ Optional extras:
 | `image` | kaleido, plotly 6.1.1 or later | PNG, SVG and PDF files of the Plotly charts (`res.save("flow.png")`) |
 
 ```bash
-pip install "viz_calc[all] @ git+https://github.com/elkronos/viz_calc"
+pip install "viz_calc[all]"
 ```
 
 `all` leaves out the `image` extra. Kaleido draws the image in Google Chrome,
 which it finds on the system (`plotly_get_chrome` downloads one).
+
+The unreleased code on `main` installs with
+`pip install "viz_calc @ git+https://github.com/elkronos/viz_calc"`.
 
 Python 3.10+ with NumPy ≥ 1.24.1, pandas ≥ 2.0, Matplotlib ≥ 3.7 and SciPy ≥ 1.11.1.
 The package also lists python-dateutil ≥ 2.8.2 and Pillow, which pandas and

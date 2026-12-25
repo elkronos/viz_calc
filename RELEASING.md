@@ -35,20 +35,27 @@ repository stores no PyPI token.
 
 ## Each release
 
-3. Prepare the release commit on `main`. In `CHANGELOG.md`, rename the
+3. Prepare the release in a pull request. In `CHANGELOG.md`, rename the
    `## Unreleased` heading to the new version and the release date, for
    example `## 1.2.0 - 2026-12-01`. Set `__version__` in
    `src/viz_calc/__init__.py` to the same version; it is the only place the
-   version is written, and `pyproject.toml` reads it from there. Merge the
-   commit and wait for CI to pass on it.
+   version is written, and `pyproject.toml` reads it from there. Change the
+   tag in the README image URL to the new one: the README is the package
+   description on PyPI, which cannot be edited after the upload.
 
-   The first upload needs a version after 1.1.0, because 1.1.0 is the code
-   merged in pull request #3 and `main` has changed since.
+   Merge it only when step 4 can follow at once, wait for CI to pass on `main`
+   and go on. From the merge until the upload, the README names a tag that does
+   not exist yet, and before the first upload its `pip install viz_calc` names
+   a project that does not exist either. So finish the one-time setup before
+   merging the first release, and set the date in `CHANGELOG.md` to the day
+   you publish.
 
 4. Tag and publish the release. On GitHub, open Releases → Draft a new
    release, type the tag `v1.2.0` (`v` and the version) under "Choose a tag"
-   and create it from `main`, title the release `viz_calc 1.2.0`, paste the
-   version's CHANGELOG section as the notes, and publish it.
+   and create it from `main`, title the release `viz_calc 1.2.0`, and publish
+   it. For the notes, paste the "Upgrading from" part of the version's
+   CHANGELOG section and link to `CHANGELOG.md` at the tag; the whole section
+   can run to 100,000 characters.
 
    Publishing starts the Publish workflow on the Actions tab; approve the
    `pypi` deployment there if the environment has required reviewers. If the
@@ -57,28 +64,6 @@ repository stores no PyPI token.
    fix `main`, and publish again. PyPI never accepts a file name twice, even
    after the file is deleted there, so a version that reached PyPI broken is
    fixed with a new version.
-
-## After the first upload
-
-5. Point the documentation at PyPI and pin the README image:
-
-   - In `README.md`, `docs/index.md` and `docs/getting-started.md`, change
-     `pip install "viz_calc @ git+https://github.com/elkronos/viz_calc"` to
-     `pip install viz_calc` and the `[all]` line to
-     `pip install "viz_calc[all]"`. Keep one git line for installing the
-     unreleased `main`.
-   - Change the README image URL from `main` to the tag, for example
-     `https://raw.githubusercontent.com/elkronos/viz_calc/v1.2.0/docs/images/estimation_plot.png`.
-     The README is the package description on PyPI, so a pinned image stays
-     as released when `docs/images` changes on `main`. In each later release
-     commit, change the tag in that URL to the new one.
-   - `install_hint` in `src/viz_calc/_core.py` names an extra's packages, or
-     the git URL, instead of `pip install "viz_calc[extra]"`, because that
-     command could fetch someone else's package while the name was free on
-     PyPI. Once the project is there, its docstring and the comments in
-     `tests/test_validation.py` that give this reason are out of date, and
-     the git URL fallback and its tests can change to
-     `pip install "viz_calc[extra]"`.
 
 ## Tags for 1.0.0 and 1.1.0
 
@@ -94,5 +79,4 @@ git push origin v1.0.0 v1.1.0
 ```
 
 Neither commit has the publish workflow, so a GitHub release made from either
-tag uploads nothing to PyPI. Both were merged on 2026-09-28, so the dated
-CHANGELOG headings are `## 1.1.0 - 2026-09-28` and `## 1.0.0 - 2026-09-28`.
+tag uploads nothing to PyPI.

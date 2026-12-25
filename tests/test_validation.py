@@ -503,7 +503,7 @@ def test_bootstrap_of_constant_samples_is_the_estimate():
 
 
 def test_missing_optional_dependency_hint_is_not_a_bare_pypi_install():
-    # viz_calc is not on PyPI, so 'pip install "viz_calc[pptx]"' would fetch whatever someone else publishes there.
+    # 'pip install "viz_calc[pptx]"' could replace an install from git or a checkout with the release on PyPI.
     with pytest.raises(ImportError, match="optional dependency 'viz_calc_no_such_module'") as info:
         require("viz_calc_no_such_module", "pptx")
     message = str(info.value)
